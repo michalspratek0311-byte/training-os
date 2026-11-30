@@ -329,6 +329,88 @@ button, input, select, textarea {
 .ex-card.partial { border-color: rgba(59, 130, 246, 0.45); }
 .ex-card.done { border-color: rgba(16, 185, 129, 0.55); }
 
+/* ===== Tréninkové sloty & Bottom Sheet přepínač variant ===== */
+.slot-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-bottom: 8px;
+  margin-bottom: 8px;
+  border-bottom: 1px solid var(--border);
+}
+.slot-title {
+  font-size: 12px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  color: var(--text-muted);
+}
+.slot-note {
+  font-size: 12px;
+  color: var(--text-muted);
+  margin-top: 4px;
+}
+.btn-swap-variant {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 28px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  border: 1px solid rgba(59, 130, 246, 0.45);
+  background: var(--accent-soft);
+  color: #60a5fa;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  flex: 0 0 auto;
+}
+.btn-swap-variant:active { transform: scale(0.96); }
+
+.variant-section-title {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.6px;
+  color: var(--text-dim);
+  margin: 12px 0 6px 2px;
+}
+.variant-section-title:first-child { margin-top: 0; }
+
+.variant-item {
+  width: 100%;
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 11px 12px;
+  margin-bottom: 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--bg);
+  cursor: pointer;
+  transition: border-color 0.15s, background 0.15s;
+}
+.variant-item:active { transform: scale(0.99); }
+.variant-item.selected {
+  border-color: var(--accent);
+  background: rgba(59, 130, 246, 0.1);
+}
+.variant-item.other-gym {
+  opacity: 0.82;
+}
+.badge-last-here {
+  background: var(--green-soft);
+  color: #34d399;
+  border-color: rgba(16, 185, 129, 0.5);
+}
+.badge-last-any {
+  background: var(--gold-soft);
+  color: var(--gold);
+  border-color: rgba(245, 158, 11, 0.45);
+}
+
 .setup-box {
   margin-top: 8px;
   padding: 8px 10px;

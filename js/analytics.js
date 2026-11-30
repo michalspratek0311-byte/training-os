@@ -1377,7 +1377,9 @@
         try {
           const parsed = JSON.parse(String(reader.result));
           if (!parsed || !parsed.data || !parsed.settings) throw new Error('Neplatný formát zálohy');
+          const prevTab = TOS.state.ui.activeTab;
           TOS.state = TOS.normalizeState(parsed);
+          TOS.state.ui.activeTab = prevTab || 'settings';
           TOS.save();
           TOS.renderAll();
           TOS.toast('Záloha bezpečně obnovena');

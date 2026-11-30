@@ -68,12 +68,15 @@
         readiness: 'full', // full | mild | high
         readinessDate: todayISO(),
         activeGymId: '',
+        activeSlotChoices: {}, // { [slotId]: exerciseId } pro rozjetý trénink
+        activeSlotChoicesDate: todayISO(),
         lastSyncAt: '',
         syncStatus: 'idle' // idle | syncing | online | pending | error
       },
       data: {
         schedule: DEFAULT_SCHEDULE.slice(),
         planStrength: { F1: [], F3: [], F6: [] },
+        planSlots: [],
         zones: [],
         ideas: [],
         gyms: [],
@@ -96,6 +99,7 @@
       data: {
         schedule: Array.isArray(pData.schedule) && pData.schedule.length ? pData.schedule : def.data.schedule,
         planStrength: Object.assign({ F1: [], F3: [], F6: [] }, pData.planStrength || {}),
+        planSlots: Array.isArray(pData.planSlots) ? pData.planSlots : [],
         zones: Array.isArray(pData.zones) ? pData.zones : [],
         ideas: Array.isArray(pData.ideas) ? pData.ideas : [],
         gyms: Array.isArray(pData.gyms) ? pData.gyms : [],
@@ -106,11 +110,18 @@
       },
       outbox: Array.isArray(p.outbox) ? p.outbox : []
     };
-    // Automatický reset připravenosti (readiness) na nový den
+    if (!normalized.ui.activeSlotChoices || typeof normalized.ui.activeSlotChoices !== 'object') {
+      normalized.ui.activeSlotChoices = {};
+    }
+    // Automatický reset připravenosti (readiness) a denních voleb slotů na nový den
     const today = todayISO();
     if (normalized.ui.readinessDate !== today) {
       normalized.ui.readiness = 'full';
       normalized.ui.readinessDate = today;
+    }
+    if (normalized.ui.activeSlotChoicesDate !== today) {
+      normalized.ui.activeSlotChoices = {};
+      normalized.ui.activeSlotChoicesDate = today;
     }
     return normalized;
   }
@@ -546,6 +557,10 @@
         this.state.ui.readiness = 'full';
         this.state.ui.readinessDate = today;
       }
+      if (this.state.ui.activeSlotChoicesDate !== today) {
+        this.state.ui.activeSlotChoices = {};
+        this.state.ui.activeSlotChoicesDate = today;
+      }
     },
 
     setReadiness: function (level) {
@@ -643,9 +658,261 @@
     },
 
     setActiveGym: function (gymId) {
-      this.state.ui.activeGymId = gymId || '';
+      const nextGymId = gymId || '';
+      this.state.ui.activeGymId = nextGymId;
+      // Přepočítat předvyplněné varianty pro sloty bez dnešní zalogované série
+      this.recomputeEmptySlotChoices(nextGymId);
       this.save();
       this.renderActiveTab();
+    },
+
+    /* ==================== TRÉNINKOVÉ SLOTY (Plan_Sloty) ==================== */
+
+    isExerciseAvailableInGym: function (ex, gymId) {
+      if (!ex) return false;
+      if (!gymId) return true;
+      return ex.resistanceType === 'Volna_Vaha' || !ex.gymId || ex.gymId === gymId;
+    },
+
+    getPlanSlotsForPhase: function (phaseCode) {
+      const slots = this.state.data.planSlots || [];
+      if (!slots.length) return [];
+      const target = String(phaseCode || '').trim().toUpperCase();
+      const phaseNumMatch = target.match(/(\d+)/);
+      const targetNum = phaseNumMatch ? phaseNumMatch[1] : '';
+
+      return slots
+        .filter(function (s) {
+          if (!s || !s.slotId) return false;
+          const p = String(s.phase || '').trim().toUpperCase();
+          if (p === target) return true;
+          if (targetNum) {
+            const m = p.match(/^F(?:ÁZE|AZE)?\s*(\d+)$/);
+            if (m && m[1] === targetNum) return true;
+          }
+          return false;
+        })
+        .slice()
+        .sort(function (a, b) {
+          const oa = toNum(a.order);
+          const ob = toNum(b.order);
+          if (oa !== ob) return oa - ob;
+          return String(a.slotId).localeCompare(String(b.slotId), 'cs');
+        });
+    },
+
+    /**
+     * Vrací unikátní seznam [slot.defaultExerciseId, ...slot.alternativeIds] spárovaný s objekty z katalogu cviků.
+     */
+    getSlotVariants: function (slot) {
+      if (!slot) return [];
+      const rawIds = [];
+      if (slot.defaultExerciseId) rawIds.push(String(slot.defaultExerciseId).trim());
+      if (Array.isArray(slot.alternativeIds)) {
+        slot.alternativeIds.forEach(function (id) {
+          const clean = String(id || '').trim();
+          if (clean) rawIds.push(clean);
+        });
+      }
+      const seen = new Set();
+      const result = [];
+      for (let i = 0; i < rawIds.length; i++) {
+        const id = rawIds[i];
+        if (!id || seen.has(id)) continue;
+        seen.add(id);
+        const cat = this.getCatalogById(id);
+        if (cat) result.push(cat);
+      }
+      return result;
+    },
+
+    hasTodaySetForSlot: function (slot) {
+      if (!slot) return false;
+      const today = todayISO();
+      const variantIds = new Set(this.getSlotVariants(slot).map(function (v) { return v.id; }));
+      const activeChoice = (this.state.ui.activeSlotChoices || {})[slot.slotId];
+      if (activeChoice) variantIds.add(activeChoice);
+
+      return (this.state.data.strengthLogs || []).some(function (l) {
+        if (l.date !== today) return false;
+        if (l.slotId && l.slotId === slot.slotId) return true;
+        if (!l.slotId && l.exerciseId && variantIds.has(l.exerciseId)) return true;
+        return false;
+      });
+    },
+
+    /**
+     * Deterministická kaskáda předvyplnění cviku pro slot:
+     * 1. Poslední zalogovaný exerciseId, kde log.slotId === slot.slotId A log.gymId === gymId.
+     * 2. Zpětná kompatibilita (bez slotId): poslední exerciseId v gymId patřící do variant slotu.
+     * 3. Poslední zalogovaný exerciseId pro daný slotId (příp. variantu slotu) v jakémkoli fitku.
+     * 4. Výchozí slot.defaultExerciseId (pokud pasuje do fitka, příp. první varianta z daného fitka).
+     */
+    resolveDefaultExerciseForSlot: function (slot, gymId) {
+      if (!slot) return '';
+      const gId = gymId !== undefined ? gymId : this.state.ui.activeGymId;
+      const variants = this.getSlotVariants(slot);
+      const variantIds = new Set(variants.map(function (v) { return v.id; }));
+      const logs = this.getEnrichedLogs();
+
+      // 1. Poslední log se stejným slotId a gymId
+      if (gId) {
+        for (let i = logs.length - 1; i >= 0; i--) {
+          const l = logs[i];
+          if (l.slotId === slot.slotId && l.gymId === gId && l.exerciseId && this.getCatalogById(l.exerciseId)) {
+            return l.exerciseId;
+          }
+        }
+        // 2. Zpětná kompatibilita: starší historie bez slotId ve stejném gymId patřící do variant slotu
+        for (let i = logs.length - 1; i >= 0; i--) {
+          const l = logs[i];
+          if (l.gymId === gId && l.exerciseId && variantIds.has(l.exerciseId) && this.getCatalogById(l.exerciseId)) {
+            return l.exerciseId;
+          }
+        }
+      }
+
+      // 3a. Poslední log se stejným slotId v jakémkoli fitku (preferuje cvik dostupný v aktuálním fitku)
+      for (let i = logs.length - 1; i >= 0; i--) {
+        const l = logs[i];
+        const cat = l.exerciseId ? this.getCatalogById(l.exerciseId) : null;
+        if (l.slotId === slot.slotId && cat && this.isExerciseAvailableInGym(cat, gId)) {
+          return l.exerciseId;
+        }
+      }
+      // 3b. Poslední log patřící do variant slotu v jakémkoli fitku (dostupný v aktuálním fitku)
+      for (let i = logs.length - 1; i >= 0; i--) {
+        const l = logs[i];
+        const cat = l.exerciseId ? this.getCatalogById(l.exerciseId) : null;
+        if (cat && variantIds.has(l.exerciseId) && this.isExerciseAvailableInGym(cat, gId)) {
+          return l.exerciseId;
+        }
+      }
+
+      // 4. Výchozí defaultExerciseId (případně první varianta z daného fitka)
+      const defEx = slot.defaultExerciseId ? this.getCatalogById(slot.defaultExerciseId) : null;
+      if (defEx && this.isExerciseAvailableInGym(defEx, gId)) {
+        return defEx.id;
+      }
+      if (gId) {
+        const firstInGym = variants.find((v) => this.isExerciseAvailableInGym(v, gId));
+        if (firstInGym) return firstInGym.id;
+      }
+      // Fallback: pokud v aktuálním fitku není žádná dostupná varianta, vrať poslední z jakéhokoli fitka nebo default
+      for (let i = logs.length - 1; i >= 0; i--) {
+        const l = logs[i];
+        if (l.exerciseId && (l.slotId === slot.slotId || variantIds.has(l.exerciseId)) && this.getCatalogById(l.exerciseId)) {
+          return l.exerciseId;
+        }
+      }
+      if (defEx) return defEx.id;
+      return variants.length ? variants[0].id : (slot.defaultExerciseId || '');
+    },
+
+    getActiveExerciseIdForSlot: function (slot) {
+      if (!slot) return '';
+      this.ensureTodayReadiness();
+      const choices = this.state.ui.activeSlotChoices || {};
+      const chosenId = choices[slot.slotId];
+      if (chosenId && this.getCatalogById(chosenId)) {
+        return chosenId;
+      }
+      return this.resolveDefaultExerciseForSlot(slot, this.state.ui.activeGymId);
+    },
+
+    setActiveSlotChoice: function (slotId, exerciseId) {
+      if (!slotId || !exerciseId) return;
+      this.ensureTodayReadiness();
+      if (!this.state.ui.activeSlotChoices || typeof this.state.ui.activeSlotChoices !== 'object') {
+        this.state.ui.activeSlotChoices = {};
+      }
+      this.state.ui.activeSlotChoices[slotId] = exerciseId;
+      this.state.ui.activeSlotChoicesDate = todayISO();
+      this.save();
+    },
+
+    recomputeEmptySlotChoices: function (gymId) {
+      this.ensureTodayReadiness();
+      const slots = this.state.data.planSlots || [];
+      if (!slots.length) return;
+      if (!this.state.ui.activeSlotChoices || typeof this.state.ui.activeSlotChoices !== 'object') {
+        this.state.ui.activeSlotChoices = {};
+      }
+      slots.forEach((slot) => {
+        if (!slot || !slot.slotId) return;
+        if (!this.hasTodaySetForSlot(slot)) {
+          const resolved = this.resolveDefaultExerciseForSlot(slot, gymId);
+          if (resolved) this.state.ui.activeSlotChoices[slot.slotId] = resolved;
+          else delete this.state.ui.activeSlotChoices[slot.slotId];
+        }
+      });
+      this.state.ui.activeSlotChoicesDate = todayISO();
+    },
+
+    /**
+     * Vrátí, která varianta byla v tomto slotu cvičena naposledy v aktuálním fitku (Minule zde)
+     * a naposledy celkově (Minule).
+     */
+    getLastUsedInSlot: function (slot, gymId) {
+      const res = { lastHereExerciseId: '', lastOverallExerciseId: '' };
+      if (!slot) return res;
+      const gId = gymId !== undefined ? gymId : this.state.ui.activeGymId;
+      const variantIds = new Set(this.getSlotVariants(slot).map(function (v) { return v.id; }));
+      const logs = this.getEnrichedLogs();
+
+      if (gId) {
+        for (let i = logs.length - 1; i >= 0; i--) {
+          const l = logs[i];
+          if (l.gymId === gId && l.exerciseId && (l.slotId === slot.slotId || (!l.slotId && variantIds.has(l.exerciseId)))) {
+            res.lastHereExerciseId = l.exerciseId;
+            break;
+          }
+        }
+      }
+      for (let i = logs.length - 1; i >= 0; i--) {
+        const l = logs[i];
+        if (l.exerciseId && (l.slotId === slot.slotId || (!l.slotId && variantIds.has(l.exerciseId)))) {
+          res.lastOverallExerciseId = l.exerciseId;
+          break;
+        }
+      }
+      return res;
+    },
+
+    /**
+     * Vyhledá poslední výkon pro daný exerciseId + gymId (striktně, s fallbackem na jinou posilovnu).
+     */
+    getLastPerformanceForExercise: function (exerciseId, gymId, excludeDate) {
+      if (!exerciseId) return null;
+      const logs = this.getEnrichedLogs();
+      const cat = this.getCatalogById(exerciseId);
+      const isFree = cat && cat.resistanceType === 'Volna_Vaha';
+      const today = todayISO();
+
+      function findMatch(requireGym, preferTop) {
+        for (let i = logs.length - 1; i >= 0; i--) {
+          const l = logs[i];
+          if (l.exerciseId !== exerciseId) continue;
+          if (excludeDate && l.date === excludeDate) continue;
+          if (preferTop && l.setType !== 'Top Set') continue;
+          if (requireGym && gymId && !isFree && l.gymId !== gymId) continue;
+          return l;
+        }
+        return null;
+      }
+
+      let found = findMatch(true, true) || findMatch(true, false);
+      let fromOtherGym = false;
+      if (!found && gymId && !isFree) {
+        found = findMatch(false, true) || findMatch(false, false);
+        if (found) fromOtherGym = true;
+      }
+      if (!found) return null;
+      return {
+        log: found,
+        daysAgo: daysBetween(found.date, today),
+        fromOtherGym: fromOtherGym
+      };
     },
 
     getGymById: function (id) {
@@ -980,6 +1247,8 @@
       const setupNote = String(payload.setupNote || '').trim();
       const readiness = payload.readiness || this.state.ui.readiness || 'full';
 
+      const slotId = String(payload.slotId || '').trim();
+
       const record = {
         id: id,
         rowNumber: maxRow + 1,
@@ -988,6 +1257,7 @@
         gymName: gymName,
         split: payload.split || (cat ? cat.split : '') || '',
         muscle: payload.muscle || (cat ? cat.muscle : '') || '',
+        slotId: slotId,
         exerciseId: payload.exerciseId || '',
         exerciseName: exName,
         resistanceType: resType,
@@ -1005,6 +1275,16 @@
 
       this.state.data.strengthLogs.push(record);
 
+      // Zamknout vybraný cvik pro tento slot v dnešním tréninku (aby se nepřepnul při změně fitka)
+      if (slotId && record.exerciseId) {
+        this.ensureTodayReadiness();
+        if (!this.state.ui.activeSlotChoices || typeof this.state.ui.activeSlotChoices !== 'object') {
+          this.state.ui.activeSlotChoices = {};
+        }
+        this.state.ui.activeSlotChoices[slotId] = record.exerciseId;
+        this.state.ui.activeSlotChoicesDate = todayISO();
+      }
+
       // Obousměrná aktualizace nastavení stroje v lokálním katalogu
       if (cat && setupNote && cat.machineSetup !== setupNote) {
         cat.machineSetup = setupNote;
@@ -1018,6 +1298,7 @@
         gymName: record.gymName,
         split: record.split,
         muscle: record.muscle,
+        slotId: record.slotId,
         exerciseId: record.exerciseId,
         exerciseName: record.exerciseName,
         resistanceType: record.resistanceType,
@@ -1046,6 +1327,7 @@
       if (patch.reps !== undefined) rec.reps = Math.max(1, Math.round(toNum(patch.reps)));
       if (patch.rir !== undefined) rec.rir = String(patch.rir);
       if (patch.setType !== undefined) rec.setType = patch.setType === 'Back-off Set' ? 'Back-off Set' : 'Top Set';
+      if (patch.slotId !== undefined) rec.slotId = String(patch.slotId || '').trim();
       if (patch.setupNote !== undefined) {
         rec.setupNote = String(patch.setupNote).trim();
         const cat = this.getCatalogById(rec.exerciseId);
@@ -1057,6 +1339,7 @@
       this.enqueue({
         action: 'update_set',
         id: id,
+        slotId: rec.slotId || '',
         weight: rec.weight,
         reps: rec.reps,
         rir: rec.rir,
@@ -1368,6 +1651,7 @@
 
         if (Array.isArray(json.schedule) && json.schedule.length) this.state.data.schedule = json.schedule;
         if (json.strength) this.state.data.planStrength = json.strength;
+        if (Array.isArray(json.planSlots)) this.state.data.planSlots = json.planSlots;
         if (Array.isArray(json.zones)) this.state.data.zones = json.zones;
         if (Array.isArray(json.ideas)) this.state.data.ideas = json.ideas;
         if (Array.isArray(json.gyms)) this.state.data.gyms = json.gyms;
