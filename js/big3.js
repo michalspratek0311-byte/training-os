@@ -181,38 +181,16 @@
         '</details>' +
       '</div>';
 
-    // 2. RAM Warm-up Checklist
+    // 2. Propojení s Fází A v záložce Dnes (jednotný RAMP systém bez duplicitního checklistu)
     html +=
       '<div class="card">' +
-        '<div class="card-header">' +
+        '<div class="row-between" style="gap:10px">' +
           '<div>' +
-            '<h3 class="card-title">RAM Warm-up před silovým tréninkem</h3>' +
-            '<div class="small muted">Splněno ' + checkedCount + ' / ' + RAM_WARMUP_ITEMS.length + ' (' + warmupPct + ' %)</div>' +
+            '<h3 class="card-title">Rozcvičení před silovým tréninkem</h3>' +
+            '<div class="small muted" style="margin-top:3px">Obecná příprava (Fáze A) a dynamické RAMP + PAPE zahřívací série jsou integrované přímo v tréninku (' + TOS.esc(curPhaseCode) + ').</div>' +
           '</div>' +
-          '<button type="button" id="wu-reset" class="btn btn-sm btn-ghost">Reset</button>' +
+          '<button type="button" id="wu-go-workout" class="btn btn-sm btn-primary" style="flex:0 0 auto">Otevřít Dnes →</button>' +
         '</div>' +
-        '<div class="progress-track" style="margin-bottom:10px"><div class="progress-fill" style="width:' + warmupPct + '%;background:var(--green)"></div></div>';
-
-    if (curPhaseCode === 'F3') {
-      html += '<div class="setup-box" style="margin-bottom:8px;border-left-color:var(--gold)"><strong>Kontext F3 Upper:</strong> Nevynechej zahřátí loktů (1–2 lehké série tricepsu na kladce) před dipy.</div>';
-    } else if (curPhaseCode === 'F6') {
-      html += '<div class="setup-box" style="margin-bottom:8px;border-left-color:var(--accent)"><strong>Kontext F6 Full Body B:</strong> Důkladná aktivace hýždí (Glute Bridge) chrání bedra při RDL.</div>';
-    }
-
-    RAM_WARMUP_ITEMS.forEach(function (it) {
-      const isChecked = !!checks[it.id];
-      html +=
-        '<label class="set-row" style="cursor:pointer;align-items:flex-start;' + (isChecked ? 'opacity:0.65;border-color:rgba(16,185,129,0.4)' : '') + '">' +
-          '<input type="checkbox" data-wu-id="' + it.id + '" ' + (isChecked ? 'checked' : '') + ' style="width:20px;height:20px;margin-top:2px;flex:0 0 auto">' +
-          '<div style="flex:1">' +
-            '<div class="row-wrap"><span class="badge">' + it.phase + '</span><strong style="' + (isChecked ? 'text-decoration:line-through' : '') + '">' + TOS.esc(it.title) + '</strong></div>' +
-            '<div class="small muted" style="margin-top:3px">' + TOS.esc(it.detail) + '</div>' +
-          '</div>' +
-        '</label>';
-    });
-
-    html +=
-        '<button type="button" id="wu-go-workout" class="btn btn-primary btn-block" style="margin-top:12px">Hotovo → Přejít na trénink (Dnes)</button>' +
       '</div>';
 
     container.innerHTML = html;

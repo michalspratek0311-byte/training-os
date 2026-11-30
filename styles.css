@@ -906,6 +906,9 @@ button, input, select, textarea {
   transform: translateX(-50%);
   z-index: 80;
   max-width: calc(100vw - 28px);
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
   padding: 10px 16px;
   border-radius: 14px;
   background: #1e293b;
@@ -916,6 +919,56 @@ button, input, select, textarea {
   text-align: center;
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
   transition: bottom 0.15s ease;
+}
+.toast-action {
+  padding: 4px 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(59, 130, 246, 0.5);
+  background: var(--accent-soft);
+  color: #60a5fa;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.chip.phase-done {
+  border-color: rgba(16, 185, 129, 0.5);
+  color: #6ee7b7;
+}
+.chip.phase-done.active {
+  color: #fff;
+}
+.dp-target-btn {
+  margin-top: 7px;
+  width: 100%;
+  text-align: left;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(16, 185, 129, 0.35);
+  background: rgba(16, 185, 129, 0.08);
+  color: #6ee7b7;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.dp-target-btn:active { transform: scale(0.99); }
+.plate-box {
+  margin-bottom: 10px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  font-size: 12px;
+  color: var(--text-muted);
+}
+.cns-sub {
+  font-size: 11.5px;
+  color: var(--text-muted);
+  margin-top: 1px;
 }
 body.has-floating-timer .toast {
   bottom: calc(var(--nav-h) + 84px + env(safe-area-inset-bottom));

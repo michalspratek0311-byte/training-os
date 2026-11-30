@@ -69,6 +69,8 @@
         currentPhaseIdx: 0,
         readiness: 'full', // full | mild | high
         readinessDate: todayISO(),
+        readinessManualOverride: false,
+        cnsCardCollapsed: false,
         activeGymId: '',
         activeSlotChoices: {}, // { [slotId]: exerciseId } pro rozjetý trénink
         activeSlotChoicesDate: todayISO(),
@@ -147,6 +149,13 @@
     if (normalized.ui.readinessDate !== today) {
       normalized.ui.readiness = 'full';
       normalized.ui.readinessDate = today;
+      normalized.ui.readinessManualOverride = false;
+    }
+    if (!normalized.ui.readinessManualOverride && rawLatestWellness && rawLatestWellness.cnsStatus) {
+      const cns = String(rawLatestWellness.cnsStatus).toLowerCase();
+      if (cns === 'green') normalized.ui.readiness = 'full';
+      else if (cns === 'amber') normalized.ui.readiness = 'mild';
+      else if (cns === 'red') normalized.ui.readiness = 'high';
     }
     if (normalized.ui.activeSlotChoicesDate !== today) {
       normalized.ui.activeSlotChoices = {};
@@ -509,17 +518,37 @@
     }
   };
 
-  /* ==================== UI HELPERY (TOAST, MODAL) ==================== */
+  /* ==================== UI HELPERY (TOAST + UNDO, MODAL + ESC/BACK) ==================== */
 
   let toastTimer = null;
-  function toast(msg, ms) {
+  function toast(msg, ms, actionOpts) {
     const el = document.getElementById('toast');
     if (!el) return;
-    el.textContent = msg;
+    el.innerHTML = '';
+    const span = document.createElement('span');
+    span.textContent = msg;
+    el.appendChild(span);
+
+    if (actionOpts && actionOpts.label && typeof actionOpts.onClick === 'function') {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'toast-action';
+      btn.textContent = actionOpts.label;
+      btn.addEventListener('click', function () {
+        if (toastTimer) clearTimeout(toastTimer);
+        el.classList.add('hidden');
+        actionOpts.onClick();
+      });
+      el.appendChild(btn);
+    }
+
     el.classList.remove('hidden');
     if (toastTimer) clearTimeout(toastTimer);
     toastTimer = setTimeout(function () { el.classList.add('hidden'); }, ms || 2600);
   }
+
+  let modalOpenFlag = false;
+  let modalPushedHistory = false;
 
   function openModal(title, htmlContent, onMount) {
     const overlay = document.getElementById('modal-overlay');
@@ -529,12 +558,31 @@
     titleEl.textContent = title;
     bodyEl.innerHTML = htmlContent;
     overlay.classList.remove('hidden');
+    if (!modalOpenFlag) {
+      modalOpenFlag = true;
+      try {
+        if (window.history && window.history.pushState && location.protocol.startsWith('http')) {
+          window.history.pushState({ tosModal: true }, '');
+          modalPushedHistory = true;
+        }
+      } catch (e) {}
+    }
     if (typeof onMount === 'function') onMount(bodyEl);
   }
 
-  function closeModal() {
+  function closeModal(fromPopState) {
     const overlay = document.getElementById('modal-overlay');
     if (overlay) overlay.classList.add('hidden');
+    const wasPushed = modalPushedHistory;
+    modalOpenFlag = false;
+    modalPushedHistory = false;
+    if (!fromPopState && wasPushed) {
+      try {
+        if (window.history && window.history.state && window.history.state.tosModal) {
+          window.history.back();
+        }
+      } catch (e) {}
+    }
   }
 
   /* ==================== HLAVNÍ STORE OBJEKT ==================== */
@@ -585,6 +633,10 @@
       if (this.state.ui.readinessDate !== today) {
         this.state.ui.readiness = 'full';
         this.state.ui.readinessDate = today;
+        this.state.ui.readinessManualOverride = false;
+      }
+      if (!this.state.ui.readinessManualOverride) {
+        this.syncReadinessFromWellness();
       }
       if (this.state.ui.activeSlotChoicesDate !== today) {
         this.state.ui.activeSlotChoices = {};
@@ -592,10 +644,141 @@
       }
     },
 
-    setReadiness: function (level) {
+    syncReadinessFromWellness: function () {
+      const w = this.state.data.latestWellness;
+      if (!w || !w.cnsStatus) return;
+      const cns = String(w.cnsStatus).toLowerCase();
+      if (cns === 'green') this.state.ui.readiness = 'full';
+      else if (cns === 'amber') this.state.ui.readiness = 'mild';
+      else if (cns === 'red') this.state.ui.readiness = 'high';
+    },
+
+    setReadiness: function (level, isManual) {
       this.state.ui.readiness = level;
       this.state.ui.readinessDate = todayISO();
+      this.state.ui.readinessManualOverride = isManual !== false;
       this.save();
+    },
+
+    resetReadinessToAuto: function () {
+      this.state.ui.readinessManualOverride = false;
+      this.state.ui.readinessDate = todayISO();
+      this.syncReadinessFromWellness();
+      this.save();
+    },
+
+    /**
+     * Vrací množinu kódů fází ('F1'..'F7') splněných v aktuálním ISO týdnu.
+     */
+    getCompletedPhasesThisWeek: function () {
+      const done = new Set();
+      const thisWk = getISOWeekInfo(todayISO()).key;
+      if (!thisWk) return done;
+
+      (this.state.data.strengthLogs || []).forEach(function (l) {
+        if (!l.date || getISOWeekInfo(l.date).key !== thisWk) return;
+        const sp = String(l.split || '');
+        if (sp === 'Full Body (A)') done.add('F1');
+        else if (sp === 'Upper') done.add('F3');
+        else if (sp === 'Full Body (B)') done.add('F6');
+      });
+
+      (this.state.data.activityLogs || []).forEach(function (a) {
+        if (!a.date || getISOWeekInfo(a.date).key !== thisWk) return;
+        const t = String(a.type || '').toLowerCase();
+        if (t.indexOf('big3') !== -1) return;
+        const ph = String(a.phase || '').toUpperCase();
+        if (/^F[1-7]$/.test(ph)) done.add(ph);
+        else if (t.indexOf('z2') !== -1) done.add('F2');
+        else if (t.indexOf('vo2') !== -1) done.add('F4');
+        else if (t.indexOf('flush') !== -1) done.add('F5');
+        else if (t.indexOf('kompenz') !== -1) done.add('F7');
+      });
+      return done;
+    },
+
+    /**
+     * Double Progression: vypočítá konkrétní cíl pro dnešní Top Set na základě preskripce, minulého Top Setu a únavy.
+     */
+    computeDoubleProgressionTarget: function (slot, ex, lastTop, readiness) {
+      if (!lastTop || toNum(lastTop.reps) <= 0) return null;
+      const repsStr = String((slot && slot.targetReps) || (ex && ex.targetSetsReps) || '');
+      const rangeMatch = repsStr.match(/(\d+)\s*[–\-]\s*(\d+)/);
+      const singleMatch = !rangeMatch ? repsStr.match(/(?:×|x)?\s*(\d+)\s*$/) : null;
+      const minReps = rangeMatch ? parseInt(rangeMatch[1], 10) : (singleMatch ? parseInt(singleMatch[1], 10) : 6);
+      const maxReps = rangeMatch ? parseInt(rangeMatch[2], 10) : (singleMatch ? parseInt(singleMatch[1], 10) : 10);
+
+      const prevW = Math.max(0, toNum(lastTop.weight));
+      const prevR = Math.max(1, Math.round(toNum(lastTop.reps)));
+
+      if (readiness === 'high') {
+        return {
+          weight: prevW,
+          reps: Math.min(prevR, minReps),
+          rir: '2',
+          mode: 'maintain',
+          label: prevW > 0
+            ? ('Udržet ' + prevW + ' kg × ' + Math.min(prevR, minReps) + ' (RIR 2)')
+            : ('Udržet BW × ' + Math.min(prevR, minReps) + ' (RIR 2)')
+        };
+      }
+
+      if (prevW <= 0) {
+        const nextR = prevR + 1;
+        return {
+          weight: 0,
+          reps: nextR,
+          rir: '1',
+          mode: 'reps',
+          label: 'Vlastní váha × ' + nextR + ' op. (+1)'
+        };
+      }
+
+      if (prevR >= maxReps) {
+        const step = prevW < 25 ? 1.25 : 2.5;
+        const nextW = round2(prevW + step);
+        return {
+          weight: nextW,
+          reps: minReps,
+          rir: '1',
+          mode: 'weight',
+          label: nextW + ' kg × ' + minReps + ' (+' + step + ' kg)'
+        };
+      }
+
+      const nextR = prevR + 1;
+      return {
+        weight: prevW,
+        reps: nextR,
+        rir: '1',
+        mode: 'reps',
+        label: prevW + ' kg × ' + nextR + ' (+1 op.)'
+      };
+    },
+
+    /**
+     * Kalkulačka kotoučů na osu (výchozí olympijská osa 20 kg) — vrací rozpis kotoučů na 1 stranu.
+     */
+    calcBarbellPlates: function (totalWeight, barWeight) {
+      const total = toNum(totalWeight);
+      const bar = barWeight !== undefined ? toNum(barWeight) : 20;
+      if (total <= bar) return { bar: bar, perSide: 0, plates: [], remainder: 0 };
+      let rem = round2((total - bar) / 2);
+      const avail = [25, 20, 15, 10, 5, 2.5, 1.25];
+      const plates = [];
+      avail.forEach(function (p) {
+        const cnt = Math.floor((rem + 0.001) / p);
+        if (cnt > 0) {
+          plates.push({ weight: p, count: cnt });
+          rem = round2(rem - cnt * p);
+        }
+      });
+      return {
+        bar: bar,
+        perSide: round2((total - bar) / 2),
+        plates: plates,
+        remainder: rem > 0.05 ? rem : 0
+      };
     },
 
     save: function () {
@@ -1382,10 +1565,37 @@
       return true;
     },
 
-    deleteSet: function (id) {
-      this.state.data.strengthLogs = this.state.data.strengthLogs.filter(function (l) { return l.id !== id; });
-      this.enqueue({ action: 'delete_set', id: id });
+    deleteSet: function (id, opts) {
+      const o = opts || {};
+      const idx = this.state.data.strengthLogs.findIndex(function (l) { return l.id === id; });
+      if (idx === -1) return;
+      const removed = this.state.data.strengthLogs[idx];
+      this.state.data.strengthLogs.splice(idx, 1);
+      this.save();
       this.renderActiveTab();
+
+      if (o.allowUndo) {
+        let undone = false;
+        const commitTimer = setTimeout(() => {
+          if (!undone) {
+            this.enqueue({ action: 'delete_set', id: id });
+          }
+        }, 5000);
+
+        toast('Série smazána', 5000, {
+          label: 'Vrátit zpět',
+          onClick: () => {
+            undone = true;
+            clearTimeout(commitTimer);
+            this.state.data.strengthLogs.splice(Math.min(idx, this.state.data.strengthLogs.length), 0, removed);
+            this.save();
+            this.renderActiveTab();
+            toast('Série obnovena');
+          }
+        });
+      } else {
+        this.enqueue({ action: 'delete_set', id: id });
+      }
     },
 
     addExercise: function (payload) {
@@ -1696,6 +1906,9 @@
             this.state.settings.bodyWeightKg = round1(wVal);
             this.state.settings.bodyweight = this.state.settings.bodyWeightKg;
           }
+          if (!this.state.ui.readinessManualOverride) {
+            this.syncReadinessFromWellness();
+          }
         }
         if (Array.isArray(json.big3Dates)) this.state.data.big3Dates = json.big3Dates;
 
@@ -1906,15 +2119,25 @@
         }
       });
 
-      // Modální okno
+      // Modální okno (včetně klávesy Escape a Android gesta Zpět)
       const closeBtn = document.getElementById('modal-close');
       const overlay = document.getElementById('modal-overlay');
-      if (closeBtn) closeBtn.addEventListener('click', closeModal);
+      if (closeBtn) closeBtn.addEventListener('click', function () { closeModal(false); });
       if (overlay) {
         overlay.addEventListener('click', function (e) {
-          if (e.target === overlay) closeModal();
+          if (e.target === overlay) closeModal(false);
         });
       }
+      document.addEventListener('keydown', function (e) {
+        if (e.key === 'Escape' && modalOpenFlag) {
+          closeModal(false);
+        }
+      });
+      window.addEventListener('popstate', function () {
+        if (modalOpenFlag) {
+          closeModal(true);
+        }
+      });
 
       // Automatické odeslání fronty při návratu signálu
       window.addEventListener('online', function () {

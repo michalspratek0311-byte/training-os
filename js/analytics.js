@@ -9,6 +9,7 @@
     gymFilter: 'active',      // 'active' | 'all' | 'free' | '<gymId>'
     selectedMachineKey: '',
     selectedChartIdx: -1,
+    strengthWindowDays: 0,    // 0 = Vše, 90, 30
     showAllStrengthHist: false,
     selectedEfIdx: -1,
     selectedHrvIdx: -1,
@@ -290,19 +291,29 @@
       const cur = dailyBestMap[l.date];
       if (!cur || (l.score || 0) >= (cur.score || 0)) dailyBestMap[l.date] = l;
     });
-    const series = Object.keys(dailyBestMap).sort().map(function (d) { return dailyBestMap[d]; });
-    const isPureBW = series.length > 0 && series.every(function (p) { return p.isBW; });
-    const usesBW = series.some(function (p) { return p.usesBW; });
+    const allSeries = Object.keys(dailyBestMap).sort().map(function (d) { return dailyBestMap[d]; });
+    const today = TOS.todayISO();
+    const series = local.strengthWindowDays > 0
+      ? allSeries.filter(function (p) {
+          const d = TOS.daysBetween(p.date, today);
+          return d !== null && d <= local.strengthWindowDays;
+        })
+      : allSeries;
+    const displaySeries = series.length ? series : allSeries;
+    const isPureBW = displaySeries.length > 0 && displaySeries.every(function (p) { return p.isBW; });
+    const usesBW = displaySeries.some(function (p) { return p.usesBW; });
 
-    const first = series[0];
-    const latest = series[series.length - 1];
-    const best = series.reduce(function (m, p) {
+    const first = displaySeries[0];
+    const latest = displaySeries[displaySeries.length - 1];
+    const best = allSeries.reduce(function (m, p) {
       return (p.score || 0) > (m.score || 0) ? p : m;
-    }, series[0]);
+    }, allSeries[0]);
 
-    const delta = series.length > 1
+    const delta = displaySeries.length > 1
       ? Math.round(((latest.score - first.score)) * 10) / 10
       : 0;
+    const spanDays = displaySeries.length > 1 ? Math.max(1, TOS.daysBetween(first.date, latest.date) || 1) : 0;
+    const monthlyTrend = spanDays >= 14 ? Math.round((delta / spanDays) * 30 * 10) / 10 : null;
 
     const musclesOrder = {};
     keys.forEach(function (k) {
@@ -330,9 +341,14 @@
         '<div class="grid-3" style="margin-bottom:10px">' +
           '<div class="stat-box"><div class="stat-val">' + (isPureBW ? (latest.reps + ' op.') : (latest.e1rm + ' kg')) + '</div><div class="stat-lbl">Poslední ' + (isPureBW ? 'výkon' : '1RM') + '</div></div>' +
           '<div class="stat-box"><div class="stat-val" style="color:var(--gold)">' + (isPureBW ? (best.reps + ' op.') : (best.e1rm + ' kg')) + '</div><div class="stat-lbl">Absolutní PR</div></div>' +
-          '<div class="stat-box"><div class="stat-val" style="color:' + (delta >= 0 ? 'var(--green)' : 'var(--red)') + '">' + (delta >= 0 ? '+' : '') + delta + (isPureBW ? '' : ' kg') + '</div><div class="stat-lbl">Změna celkem</div></div>' +
+          '<div class="stat-box"><div class="stat-val" style="color:' + (delta >= 0 ? 'var(--green)' : 'var(--red)') + '">' + (delta >= 0 ? '+' : '') + delta + (isPureBW ? '' : ' kg') + '</div><div class="stat-lbl">' + (monthlyTrend !== null ? ('Trend ' + (monthlyTrend >= 0 ? '+' : '') + monthlyTrend + '/m') : 'Změna v okně') + '</div></div>' +
         '</div>' +
-        buildStrengthSVG(series, isPureBW, usesBW, local.selectedChartIdx) +
+        '<div class="row-wrap" style="margin-bottom:6px">' +
+          [{ d: 30, l: '30 dní' }, { d: 90, l: '90 dní' }, { d: 0, l: 'Vše' }].map(function (o) {
+            return '<button type="button" class="chip ' + (local.strengthWindowDays === o.d ? 'active' : '') + '" style="padding:4px 10px;font-size:12px" data-strwin="' + o.d + '">' + o.l + '</button>';
+          }).join('') +
+        '</div>' +
+        buildStrengthSVG(displaySeries, isPureBW, usesBW, local.selectedChartIdx) +
       '</div>';
 
     const reversedLogs = activeGroup.logs.slice().reverse();
@@ -1090,6 +1106,14 @@
       });
     });
 
+    container.querySelectorAll('[data-strwin]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        local.strengthWindowDays = parseInt(btn.dataset.strwin, 10);
+        local.selectedChartIdx = -1;
+        renderAnalytics(container);
+      });
+    });
+
     container.querySelectorAll('[data-swin]').forEach(function (btn) {
       btn.addEventListener('click', function () {
         local.statsWindowDays = parseInt(btn.dataset.swin, 10);
@@ -1471,7 +1495,21 @@
           '<button type="button" id="set-export" class="btn btn-sm">Exportovat JSON</button>' +
           '<label class="btn btn-sm" style="cursor:pointer">Importovat JSON<input id="set-import" type="file" accept="application/json" style="display:none"></label>' +
         '</div>' +
-        (outbox.length > 0 ? '<button type="button" id="set-clear-outbox" class="btn btn-sm btn-danger btn-block" style="margin-bottom:8px">Vymazat uvízlou frontu (' + outbox.length + ')</button>' : '') +
+        (outbox.length > 0
+          ? '<details style="margin-bottom:8px"><summary>Detail čekající fronty (' + outbox.length + ')</summary>' +
+            '<div style="margin-top:6px">' +
+              outbox.map(function (it, idx) {
+                const desc = it.exerciseName
+                  ? (it.exerciseName + (it.weight !== undefined ? (' ' + it.weight + '×' + it.reps) : ''))
+                  : (it.detail || it.name || it.id || '');
+                return '<div class="set-row" style="padding:6px 8px">' +
+                  '<div class="small"><span class="badge">' + TOS.esc(it.action || 'item') + '</span> ' + TOS.esc(desc) + '</div>' +
+                  '<button type="button" class="btn btn-sm btn-ghost" data-drop-outbox="' + idx + '" aria-label="Odstranit položku z fronty">×</button>' +
+                '</div>';
+              }).join('') +
+            '</div></details>' +
+            '<button type="button" id="set-clear-outbox" class="btn btn-sm btn-danger btn-block" style="margin-bottom:8px">Vymazat celou uvízlou frontu (' + outbox.length + ')</button>'
+          : '') +
         '<button type="button" id="set-reset-cache" class="btn btn-sm btn-ghost btn-block">Znovu načíst čistá data ze Sheetu</button>' +
       '</div>';
 
@@ -1560,6 +1598,19 @@
         }
       };
       reader.readAsText(file);
+    });
+
+    container.querySelectorAll('[data-drop-outbox]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        const i = parseInt(btn.dataset.dropOutbox, 10);
+        if (!isNaN(i) && i >= 0 && i < TOS.state.outbox.length) {
+          TOS.state.outbox.splice(i, 1);
+          TOS.state.ui.syncStatus = TOS.state.outbox.length ? 'pending' : 'online';
+          TOS.save();
+          renderSettings(container);
+          TOS.toast('Položka odstraněna z fronty');
+        }
+      });
     });
 
     const clearOutBtn = container.querySelector('#set-clear-outbox');
