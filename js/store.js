@@ -107,7 +107,9 @@
       : null;
     const normalized = {
       settings: Object.assign({}, def.settings, p.settings || {}),
-      ui: Object.assign({}, def.ui, p.ui || {}),
+      ui: Object.assign({}, def.ui, p.ui || {}, {
+        activeTab: (p.ui && p.ui.activeTab === 'big3') ? 'workout' : ((p.ui && p.ui.activeTab) || def.ui.activeTab)
+      }),
       data: {
         schedule: Array.isArray(pData.schedule) && pData.schedule.length ? pData.schedule : def.data.schedule,
         planStrength: Object.assign({ F1: [], F3: [], F6: [] }, pData.planStrength || {}),
@@ -396,6 +398,8 @@
     if (m.durationMin > 0) pills.push('<span class="badge tabular">' + m.durationMin + ' min</span>');
     if (m.avgHr > 0) pills.push('<span class="badge badge-red tabular">' + m.avgHr + ' bpm</span>');
     if (m.avgWatts > 0) pills.push('<span class="badge badge-gold tabular">' + m.avgWatts + ' W</span>');
+    const bw = TOS && TOS.state && TOS.state.settings ? toNum(TOS.state.settings.bodyWeightKg || TOS.state.settings.bodyweight) : 0;
+    if (m.avgWatts > 0 && bw > 0) pills.push('<span class="badge badge-blue tabular">' + (m.avgWatts / bw).toFixed(2) + ' W/kg</span>');
     if (m.npWatts > 0 && m.npWatts !== m.avgWatts) pills.push('<span class="badge badge-purple tabular">NP ' + m.npWatts + ' W</span>');
     if (m.ef > 0) pills.push('<span class="badge badge-green tabular">EF ' + m.ef.toFixed(2) + '</span>');
     if (m.decouplingPct !== null) {
@@ -1589,10 +1593,7 @@
         this.state.ui.activeSlotChoicesDate = todayISO();
       }
 
-      // Obousměrná aktualizace nastavení stroje v lokálním katalogu
-      if (cat && setupNote && cat.machineSetup !== setupNote) {
-        cat.machineSetup = setupNote;
-      }
+      // Poznámka k dnešní sérii (setupNote) zůstává jen u série; trvalé nastavení stroje se upravuje odděleně přes updateExerciseSetup()
 
       this.enqueue({
         action: 'log_set',
@@ -1634,8 +1635,6 @@
       if (patch.slotId !== undefined) rec.slotId = String(patch.slotId || '').trim();
       if (patch.setupNote !== undefined) {
         rec.setupNote = String(patch.setupNote).trim();
-        const cat = this.getCatalogById(rec.exerciseId);
-        if (cat && rec.setupNote) cat.machineSetup = rec.setupNote;
       }
       rec.e1rm = calcE1RM(rec.weight, rec.reps);
       rec.tonnage = calcTonnage(rec.weight, rec.reps);

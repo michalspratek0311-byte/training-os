@@ -592,7 +592,7 @@
       }
       const r = ref ? ref.reps : 8;
       const rir = ref && ref.rir !== '' ? String(ref.rir) : (exercise.targetRir && exercise.targetRir.indexOf('0') !== -1 ? '0' : '1');
-      return { weight: w, reps: r, rir: rir, setup: exercise.machineSetup || (ref ? ref.setupNote : '') || '' };
+      return { weight: w, reps: r, rir: rir, note: '' };
     }
 
     const initVals = defaultValsForType(setTypeInit);
@@ -668,9 +668,15 @@
       '<div id="m-live-calc" class="small muted tabular" style="margin-bottom:8px"></div>' +
       (showPlates ? '<div id="m-plate-box" class="plate-box tabular"></div>' : '') +
       '<div class="field">' +
-        '<label>Nastavení stroje / poznámka <span class="muted">(uloží se zpět do katalogu)</span></label>' +
-        '<input id="m-setup" class="input" value="' + TOS.esc(initVals.setup) + '" placeholder="Sedák 4, opěrka 2, adaptér...">' +
-      '</div>';
+        '<label>Poznámka k dnešní sérii <span class="muted">(nepřepisuje katalog)</span></label>' +
+        '<input id="m-setup" class="input" value="' + TOS.esc(editLog ? (editLog.setupNote || '') : '') + '" placeholder="Pocit, tempo, tahalo rameno...">' +
+      '</div>' +
+      '<details style="margin-bottom:10px">' +
+        '<summary class="small muted">Trvalé nastavení stroje v katalogu' + (exercise.machineSetup ? (': ' + TOS.esc(exercise.machineSetup)) : ' (prázdné)') + '</summary>' +
+        '<div class="field" style="margin-top:6px;margin-bottom:0">' +
+          '<input id="m-cat-setup" class="input" value="' + TOS.esc(exercise.machineSetup || '') + '" placeholder="Sedák 4, opěrka 2, adaptér...">' +
+        '</div>' +
+      '</details>';
 
     if (!editLog) {
       html +=
@@ -811,6 +817,11 @@
         const w = Math.max(0, TOS.toNum(wIn.value));
         const r = Math.max(1, Math.round(TOS.toNum(rIn.value)));
         const setupNote = bodyEl.querySelector('#m-setup').value.trim();
+        const catSetupEl = bodyEl.querySelector('#m-cat-setup');
+        const newCatSetup = catSetupEl ? catSetupEl.value.trim() : (exercise.machineSetup || '');
+        if (exercise.id && newCatSetup !== String(exercise.machineSetup || '').trim()) {
+          TOS.updateExerciseSetup(exercise.id, { machineSetup: newCatSetup });
+        }
 
         if (editLog) {
           TOS.updateSet(editLog.id, {
@@ -855,40 +866,6 @@
           TOS.deleteSet(editLog.id, { allowUndo: true });
         });
       }
-    });
-  }
-
-  function openRampUpModal(exercise, defaultWorkWeight) {
-    const initW = defaultWorkWeight > 0 ? defaultWorkWeight : 80;
-    function calcHtml(workW) {
-      const round25 = function (x) { return Math.max(0, Math.round(x / 2.5) * 2.5); };
-      const rows = [
-        { lbl: '1. Aktivace (50 %)', w: round25(workW * 0.5), reps: '6–8 op.', note: 'Dynamická technika, RIR 6+' },
-        { lbl: '2. Aklimatizace (70 %)', w: round25(workW * 0.7), reps: '4–5 op.', note: 'Kontrola dráhy a tempa' },
-        { lbl: '3. CNS Primer (85 %)', w: round25(workW * 0.85), reps: '2–3 op.', note: 'Bez únavy, 90s pauza před Top Setem' },
-        { lbl: 'TOP SET (100 %)', w: workW, reps: exercise.targetSetsReps || 'cílový rozsah', note: exercise.targetRir || 'RIR 1' }
-      ];
-      return rows.map(function (r, idx) {
-        return '<div class="set-row ' + (idx === 3 ? 'top-set' : '') + '">' +
-          '<div><strong>' + r.lbl + '</strong><div class="small muted">' + TOS.esc(r.note) + '</div></div>' +
-          '<div class="tabular" style="text-align:right"><strong>' + r.w + ' kg</strong><div class="small muted">' + TOS.esc(r.reps) + '</div></div>' +
-          '</div>';
-      }).join('');
-    }
-
-    const html =
-      '<div class="field">' +
-        '<label>Cílová pracovní váha Top Setu (kg)</label>' +
-        '<input id="ramp-work-w" class="input tabular" type="number" step="2.5" min="0" value="' + initW + '">' +
-      '</div>' +
-      '<div id="ramp-list">' + calcHtml(initW) + '</div>';
-
-    TOS.openModal('Ramp-up rozcvičení — ' + exercise.name, html, function (bodyEl) {
-      const inp = bodyEl.querySelector('#ramp-work-w');
-      const list = bodyEl.querySelector('#ramp-list');
-      inp.addEventListener('input', function () {
-        list.innerHTML = calcHtml(Math.max(0, TOS.toNum(inp.value)));
-      });
     });
   }
 
@@ -1415,15 +1392,18 @@
         '</div>' +
       '</div>';
 
-    // Chytrý cíl pro dnešní Top Set (Double Progression)
+    // Chytrý cíl pro dnešní Top Set (Double Progression) + 1-tap rychlý zápis
     const dpTarget = doneSets === 0 ? TOS.computeDoubleProgressionTarget(slot, ex, lastTop, TOS.state.ui.readiness) : null;
     if (dpTarget) {
       html +=
-        '<button type="button" class="dp-target-btn tabular" data-dp-ex="' + TOS.esc(ex.id) + '"' + slotAttr +
-          ' data-dp-w="' + dpTarget.weight + '" data-dp-r="' + dpTarget.reps + '" data-dp-rir="' + TOS.esc(dpTarget.rir) + '">' +
-          '<span>🎯 Cíl dnes: <strong>' + TOS.esc(dpTarget.label) + '</strong></span>' +
-          '<span class="small">Zapsat →</span>' +
-        '</button>';
+        '<div class="row" style="gap:6px;margin-top:8px">' +
+          '<button type="button" class="dp-target-btn tabular" style="flex:1;margin-top:0" data-dp-ex="' + TOS.esc(ex.id) + '"' + slotAttr +
+            ' data-dp-w="' + dpTarget.weight + '" data-dp-r="' + dpTarget.reps + '" data-dp-rir="' + TOS.esc(dpTarget.rir) + '">' +
+            '<span>🎯 Cíl: <strong>' + TOS.esc(dpTarget.label) + '</strong></span>' +
+          '</button>' +
+          '<button type="button" class="btn btn-sm btn-green" style="flex:0 0 auto;white-space:nowrap" data-dp-quick="' + TOS.esc(ex.id) + '"' + slotAttr +
+            ' data-dp-w="' + dpTarget.weight + '" data-dp-r="' + dpTarget.reps + '" data-dp-rir="' + TOS.esc(dpTarget.rir) + '">✓ 1-tap</button>' +
+        '</div>';
     }
 
     if (ex.machineSetup) {
@@ -1478,6 +1458,7 @@
               '</div>' +
               (diffEx ? '<div class="small muted" style="margin-top:2px">Cvik: ' + TOS.esc(s.exerciseName) + '</div>' : '') +
               (s.e1rm > 0 ? '<div class="small muted tabular" style="margin-top:2px">1RM: ' + s.e1rm + ' kg • Tonáž: ' + s.tonnage + ' kg</div>' : '') +
+              (s.setupNote && s.setupNote !== ex.machineSetup ? '<div class="small muted" style="margin-top:2px">📝 ' + TOS.esc(s.setupNote) + '</div>' : '') +
             '</div>' +
             (isTop
               ? '<button type="button" class="btn btn-sm" data-backoff-ex="' + TOS.esc(ex.id) + '"' + slotAttr + '>+ Back-off</button>'
@@ -1740,7 +1721,7 @@
           '</div>' +
         '</div>' +
         '<div class="row-wrap" style="margin-bottom:10px">' +
-          '<span class="badge badge-blue">FTP: ' + ftp + ' W</span>' +
+          '<span class="badge badge-blue">FTP: ' + ftp + ' W' + (TOS.toNum(TOS.state.settings.bodyWeightKg || TOS.state.settings.bodyweight) > 0 ? (' (' + (ftp / TOS.toNum(TOS.state.settings.bodyWeightKg || TOS.state.settings.bodyweight)).toFixed(2) + ' W/kg)') : '') + '</span>' +
           '<span class="badge badge-green">Strop VT1: ≤ ' + vt1 + ' t/m</span>' +
           (adj < 0 ? '<span class="badge badge-gold">Autoregulace: ' + adj + ' W</span>' : '') +
         '</div>' +
@@ -2111,6 +2092,11 @@
     // 2b. Sjednocená sbalitelná karta CNS & Readiness + Připravenost
     html += renderCnsReadinessCardHtml();
 
+    // 2c. Kompaktní denní widget McGill Big 3 (nahrazuje samostatnou záložku ve spodní liště)
+    if (typeof TOS.renderBig3QuickWidgetHtml === 'function') {
+      html += TOS.renderBig3QuickWidgetHtml();
+    }
+
     // 3. Obsah podle typu fáze
     if (splitKey) {
       html += renderStrengthPhase(idx, phaseCode, splitKey);
@@ -2381,16 +2367,44 @@
       });
     });
 
-    container.querySelectorAll('[data-ramp-ex]').forEach(function (btn) {
+    container.querySelectorAll('[data-dp-quick]').forEach(function (btn) {
       btn.addEventListener('click', function () {
-        const ex = TOS.getCatalogById(btn.dataset.rampEx);
+        const ex = TOS.getCatalogById(btn.dataset.dpQuick);
         if (!ex) return;
+        const w = Math.max(0, TOS.toNum(btn.dataset.dpW));
+        const r = Math.max(1, Math.round(TOS.toNum(btn.dataset.dpR) || 8));
+        const rir = btn.dataset.dpRir !== undefined ? String(btn.dataset.dpRir) : '1';
         const activeGym = TOS.getActiveGym();
-        const mKey = TOS.computeMachineKey(ex.resistanceType, ex.gymName || (activeGym ? activeGym.name : ''), ex.name);
-        const lastTop = TOS.getLastSetForMachine(mKey, 'Top Set', TOS.todayISO()) || TOS.getLastSetForMachine(mKey, 'Top Set');
-        openRampUpModal(ex, lastTop ? lastTop.weight : 80);
+        const gymId = ex.resistanceType === 'Volna_Vaha' ? '' : (ex.gymId || (activeGym ? activeGym.id : ''));
+        const splitForSet = splitKey || ex.split || 'Upper';
+        TOS.logSet({
+          date: TOS.todayISO(),
+          gymId: gymId,
+          split: splitForSet,
+          muscle: ex.muscle,
+          slotId: btn.dataset.slotId || '',
+          exerciseId: ex.id,
+          exerciseName: ex.name,
+          setType: 'Top Set',
+          weight: w,
+          reps: r,
+          rir: rir,
+          setupNote: ''
+        });
+        const defaultRest = (ex.cnsPriority || 99) <= 7 ? TOS.state.settings.restCompound : TOS.state.settings.restIso;
+        TOS.toast('1-tap zapsáno: ' + (w > 0 ? (w + ' kg × ' + r) : ('BW × ' + r)) + ' (RIR ' + rir + ')');
+        TOS.restTimer.start(defaultRest, 'PAUZA • ' + ex.name);
       });
     });
+
+    const b3ModalBtn = container.querySelector('#btn-open-big3-modal');
+    const b3DetBtn = container.querySelector('#btn-open-big3-detail');
+    if (b3ModalBtn && typeof TOS.openBig3Modal === 'function') b3ModalBtn.addEventListener('click', function () { TOS.openBig3Modal(); });
+    if (b3DetBtn && typeof TOS.openBig3Modal === 'function') b3DetBtn.addEventListener('click', function () { TOS.openBig3Modal(); });
+    const b3QuickDone = container.querySelector('#btn-quick-big3-done');
+    if (b3QuickDone && typeof TOS.toggleBig3Today === 'function') {
+      b3QuickDone.addEventListener('click', function () { TOS.toggleBig3Today(); });
+    }
 
     const addExtraBtn = container.querySelector('#btn-add-extra-ex');
     if (addExtraBtn) {

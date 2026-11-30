@@ -18,6 +18,8 @@
     endHistFilter: 'all',     // 'all' | 'plan' | 'extra'
     selectedHrvIdx: -1,
     selectedTsbIdx: -1,
+    selectedWeightIdx: -1,
+    selectedSleepIdx: -1,
     statsWindowDays: 7,       // 7 (výchozí týdenní objem) | 30 | 0 (vše)
     calYear: new Date().getFullYear(),
     calMonth: new Date().getMonth(), // 0-11
@@ -588,40 +590,60 @@
     return html;
   }
 
-  /* ==================== WELLNESS 28D MINI-GRAFY (HRV & TSB) ==================== */
+  /* ==================== WELLNESS 28D MINI-GRAFY (HRV, TSB, VÁHA, SPÁNEK) ==================== */
 
   function buildWellnessMiniSVG(points, mode, selectedIdx) {
     const W = 560;
     const H = 175;
-    const padL = 40;
+    const padL = 42;
     const padR = 14;
     const padT = 14;
     const padB = 30;
     const plotW = W - padL - padR;
     const plotH = H - padT - padB;
     const isHrv = mode === 'hrv';
-    const valOf = function (p) { return isHrv ? TOS.toNum(p.hrv) : TOS.toNum(p.tsb); };
+    const isTsb = mode === 'tsb';
+    const isWeight = mode === 'weight';
+    const isSleep = mode === 'sleep';
+    const valOf = function (p) {
+      if (isHrv) return TOS.toNum(p.hrv);
+      if (isWeight) return TOS.toNum(p.weight);
+      if (isSleep) return TOS.toNum(p.sleepHours);
+      return TOS.toNum(p.tsb);
+    };
+    const emptyName = isHrv ? 'HRV' : (isWeight ? 'tělesnou váhu' : (isSleep ? 'spánek' : 'TSB'));
 
     if (!points.length) {
-      return '<div class="muted small" style="padding:12px 0;text-align:center">Za posledních 28 dní zatím nejsou data pro ' + (isHrv ? 'HRV' : 'TSB') + '.</div>';
+      return '<div class="muted small" style="padding:12px 0;text-align:center">Za posledních 28 dní zatím nejsou data pro ' + emptyName + '.</div>';
     }
 
     const activeIdx = (selectedIdx >= 0 && selectedIdx < points.length) ? selectedIdx : (points.length - 1);
     const vals = points.map(valOf);
+    // 7denní klouzavý průměr pro tělesnou váhu
+    const ma7 = isWeight ? vals.map(function (v, idx) {
+      const start = Math.max(0, idx - 6);
+      const slice = vals.slice(start, idx + 1);
+      return slice.reduce(function (a, b) { return a + b; }, 0) / slice.length;
+    }) : [];
+
     let minV = Math.min.apply(null, vals);
     let maxV = Math.max.apply(null, vals);
-    if (!isHrv) {
+    if (isTsb) {
       minV = Math.min(minV, 0);
       maxV = Math.max(maxV, 0);
+    } else if (isSleep) {
+      minV = Math.min(minV, 5);
+      maxV = Math.max(maxV, 8.5);
     }
     if (minV === maxV) {
-      minV -= 5;
-      maxV += 5;
+      const pad = isWeight || isSleep ? 1 : 5;
+      minV -= pad;
+      maxV += pad;
     } else {
       const m = (maxV - minV) * 0.14;
       minV -= m;
       maxV += m;
-      if (isHrv) minV = Math.max(0, minV);
+      if (isHrv || isSleep) minV = Math.max(0, minV);
     }
     const range = maxV - minV || 1;
     const avgVal = vals.reduce(function (a, b) { return a + b; }, 0) / vals.length;
@@ -638,36 +660,51 @@
     for (let g = 0; g <= 3; g++) {
       const val = minV + (range * (3 - g)) / 3;
       const y = padT + (plotH * g) / 3;
+      const lbl = (isWeight || isSleep) ? TOS.round1(val).toFixed(1) : String(Math.round(val));
       svg += '<line x1="' + padL + '" y1="' + y.toFixed(1) + '" x2="' + (W - padR) + '" y2="' + y.toFixed(1) + '" stroke="#27344a" stroke-dasharray="3,3" stroke-width="1"/>';
-      svg += '<text x="' + (padL - 6) + '" y="' + (y + 4).toFixed(1) + '" fill="#94a3b8" font-size="10.5" text-anchor="end">' + Math.round(val) + '</text>';
+      svg += '<text x="' + (padL - 6) + '" y="' + (y + 4).toFixed(1) + '" fill="#94a3b8" font-size="10.5" text-anchor="end">' + lbl + '</text>';
     }
 
-    // Referenční linka: průměr u HRV, nula (TSB = 0) u TSB
+    // Referenční linka: průměr u HRV, nula u TSB, 7.5 h u spánku
     if (isHrv) {
       const yAvg = yAt(avgVal);
       svg += '<line x1="' + padL + '" y1="' + yAvg.toFixed(1) + '" x2="' + (W - padR) + '" y2="' + yAvg.toFixed(1) + '" stroke="#60a5fa" stroke-dasharray="4,4" stroke-width="1.2" opacity="0.7"/>';
-    } else {
+    } else if (isTsb) {
       const yZero = yAt(0);
       svg += '<line x1="' + padL + '" y1="' + yZero.toFixed(1) + '" x2="' + (W - padR) + '" y2="' + yZero.toFixed(1) + '" stroke="#94a3b8" stroke-width="1.2" opacity="0.7"/>';
+    } else if (isSleep) {
+      const yGoal = yAt(7.5);
+      svg += '<line x1="' + padL + '" y1="' + yGoal.toFixed(1) + '" x2="' + (W - padR) + '" y2="' + yGoal.toFixed(1) + '" stroke="#10b981" stroke-dasharray="4,4" stroke-width="1.2" opacity="0.7"/>';
     }
 
     if (points.length > 1) {
       const d = points.map(function (p, i) {
         return (i === 0 ? 'M' : 'L') + xAt(i).toFixed(1) + ',' + yAt(valOf(p)).toFixed(1);
       }).join(' ');
-      svg += '<path d="' + d + '" fill="none" stroke="' + (isHrv ? '#3b82f6' : '#a855f7') + '" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round"/>';
+      const strokeCol = isHrv ? '#3b82f6' : (isWeight ? '#64748b' : (isSleep ? '#06b6d4' : '#a855f7'));
+      svg += '<path d="' + d + '" fill="none" stroke="' + strokeCol + '" stroke-width="' + (isWeight ? '1.6' : '2.4') + '" stroke-linejoin="round" stroke-linecap="round"' + (isWeight ? ' opacity="0.65"' : '') + '/>';
+
+      if (isWeight && ma7.length > 1) {
+        const dMa = ma7.map(function (v, i) {
+          return (i === 0 ? 'M' : 'L') + xAt(i).toFixed(1) + ',' + yAt(v).toFixed(1);
+        }).join(' ');
+        svg += '<path d="' + dMa + '" fill="none" stroke="#f59e0b" stroke-width="2.6" stroke-linejoin="round" stroke-linecap="round"/>';
+      }
     }
 
     const labelStep = Math.max(1, Math.ceil(points.length / 6));
-    const attrName = isHrv ? 'data-hrv-pt' : 'data-tsb-pt';
+    const attrName = isHrv ? 'data-hrv-pt' : (isWeight ? 'data-wt-pt' : (isSleep ? 'data-slp-pt' : 'data-tsb-pt'));
     points.forEach(function (p, i) {
       const v = valOf(p);
       const x = xAt(i);
       const y = yAt(v);
       const isSel = i === activeIdx;
-      const dotColor = isHrv
-        ? (v >= avgVal ? '#10b981' : '#f59e0b')
-        : (v >= 0 ? '#10b981' : (v < -20 ? '#ef4444' : '#f59e0b'));
+      let dotColor = '#10b981';
+      if (isHrv) dotColor = v >= avgVal ? '#10b981' : '#f59e0b';
+      else if (isTsb) dotColor = v >= 0 ? '#10b981' : (v < -20 ? '#ef4444' : '#f59e0b');
+      else if (isWeight) dotColor = '#f59e0b';
+      else if (isSleep) dotColor = v >= 7.5 ? '#10b981' : (v < 6.5 ? '#ef4444' : '#f59e0b');
+
       svg += '<circle cx="' + x.toFixed(1) + '" cy="' + y.toFixed(1) + '" r="' + (isSel ? '5.5' : '3.5') + '" fill="' + dotColor + '" stroke="' + (isSel ? '#fff' : '#0b0f17') + '" stroke-width="1.5"/>';
       svg += '<circle class="chart-point-hit" ' + attrName + '="' + i + '" cx="' + x.toFixed(1) + '" cy="' + y.toFixed(1) + '" r="14" fill="transparent"/>';
       if (i === 0 || i === points.length - 1 || i % labelStep === 0) {
@@ -686,6 +723,21 @@
             (TOS.toNum(sel.rhr) > 0 ? ('RHR ' + Math.round(TOS.toNum(sel.rhr)) + ' t/m') : '') +
             (TOS.toNum(sel.sleepHours) > 0 ? (' • Spánek ' + TOS.round1(TOS.toNum(sel.sleepHours)) + ' h') : '') +
           '</span>' +
+        '</div>';
+      } else if (isWeight) {
+        const wCur = TOS.round1(TOS.toNum(sel.weight));
+        const wMa = ma7[activeIdx] ? TOS.round1(ma7[activeIdx]) : wCur;
+        const ftp = TOS.toNum(TOS.state.settings.ftp);
+        tip = '<div class="chart-tooltip tabular">' +
+          '<span><strong>' + TOS.formatDateCZ(sel.date) + '</strong> • Váha <strong>' + wCur.toFixed(1) + ' kg</strong> (7d Ø ' + wMa.toFixed(1) + ' kg)</span>' +
+          '<span>' + (ftp > 0 && wCur > 0 ? ('FTP ' + (ftp / wCur).toFixed(2) + ' W/kg') : '') + '</span>' +
+        '</div>';
+      } else if (isSleep) {
+        const sh = TOS.round1(TOS.toNum(sel.sleepHours));
+        const sc = TOS.toNum(sel.sleepScore);
+        tip = '<div class="chart-tooltip tabular">' +
+          '<span><strong>' + TOS.formatDateCZ(sel.date) + '</strong> • Spánek <strong>' + sh.toFixed(1) + ' h</strong> (28d Ø ' + TOS.round1(avgVal).toFixed(1) + ' h)</span>' +
+          '<span>' + (sc > 0 ? ('Skóre ' + Math.round(sc) + '/100') : '') + '</span>' +
         '</div>';
       } else {
         const t = Math.round(TOS.toNum(sel.tsb));
@@ -748,6 +800,8 @@
     });
     const hrvPts = last28Wellness.filter(function (w) { return TOS.toNum(w.hrv) > 0; });
     const tsbPts = last28Wellness.filter(function (w) { return w.tsb !== null && w.tsb !== undefined && w.tsb !== ''; });
+    const weightPts = last28Wellness.filter(function (w) { return TOS.toNum(w.weight) > 0; });
+    const sleepPts = last28Wellness.filter(function (w) { return TOS.toNum(w.sleepHours) > 0; });
 
     html +=
       '<div class="card">' +
@@ -759,6 +813,14 @@
         buildWellnessMiniSVG(hrvPts, 'hrv', local.selectedHrvIdx) +
         '<div class="small muted" style="font-weight:700;margin-top:12px">Forma (TSB)</div>' +
         buildWellnessMiniSVG(tsbPts, 'tsb', local.selectedTsbIdx) +
+        (weightPts.length ? (
+          '<div class="small muted" style="font-weight:700;margin-top:12px">Tělesná váha (kg + zlatý 7d průměr)</div>' +
+          buildWellnessMiniSVG(weightPts, 'weight', local.selectedWeightIdx)
+        ) : '') +
+        (sleepPts.length ? (
+          '<div class="small muted" style="font-weight:700;margin-top:12px">Spánek (hodiny, cíl 7,5 h)</div>' +
+          buildWellnessMiniSVG(sleepPts, 'sleep', local.selectedSleepIdx)
+        ) : '') +
       '</div>';
 
     // 2. Týdenní tonáž a týdenní frekvence (posledních 8 týdnů)
@@ -1118,9 +1180,9 @@
       { id: 'endurance', lbl: 'Vytrvalost' },
       { id: 'stats', lbl: 'Statistiky' },
       { id: 'pr', lbl: 'Síň slávy (PR)' },
-      { id: 'calendar', lbl: 'Kalendář' },
       { id: 'zones', lbl: 'Zóny & Podněty' }
     ];
+    if (local.analyticsSub === 'calendar') local.analyticsSub = 'strength';
 
     let html = '<div class="scroll-strip">' +
       tabs.map(function (t) {
@@ -1132,7 +1194,6 @@
     else if (local.analyticsSub === 'endurance') html += renderSubEndurance();
     else if (local.analyticsSub === 'stats') html += renderSubStats(allLogs);
     else if (local.analyticsSub === 'pr') html += renderSubPR(allLogs);
-    else if (local.analyticsSub === 'calendar') html += renderSubCalendar(allLogs);
     else html += renderSubZones();
 
     container.innerHTML = html;
@@ -1212,6 +1273,20 @@
     container.querySelectorAll('[data-tsb-pt]').forEach(function (pt) {
       pt.addEventListener('click', function () {
         local.selectedTsbIdx = parseInt(pt.dataset.tsbPt, 10);
+        renderAnalytics(container);
+      });
+    });
+
+    container.querySelectorAll('[data-wt-pt]').forEach(function (pt) {
+      pt.addEventListener('click', function () {
+        local.selectedWeightIdx = parseInt(pt.dataset.wtPt, 10);
+        renderAnalytics(container);
+      });
+    });
+
+    container.querySelectorAll('[data-slp-pt]').forEach(function (pt) {
+      pt.addEventListener('click', function () {
+        local.selectedSleepIdx = parseInt(pt.dataset.slpPt, 10);
         renderAnalytics(container);
       });
     });
@@ -1576,7 +1651,7 @@
     // Připojení API
     html +=
       '<div class="card">' +
-        '<h3 class="card-title" style="margin-bottom:10px">Google Apps Script API v2.3</h3>' +
+        '<h3 class="card-title" style="margin-bottom:10px">Google Apps Script API v2.5</h3>' +
         '<div class="field"><label>Web App URL (/exec)</label><input id="set-url" class="input" value="' + TOS.esc(s.apiUrl) + '"></div>' +
         '<div class="field"><label>API Token (uloží se jen lokálně)</label><input id="set-token" class="input" type="password" placeholder="Zadej svůj tajný API token" value="' + TOS.esc(s.apiToken) + '"></div>' +
         '<button type="button" id="set-save-api" class="btn btn-green btn-block">Uložit připojení & otestovat</button>' +
@@ -1779,6 +1854,71 @@
     });
   }
 
+  function renderCalendarTab(container) {
+    const allLogs = TOS.getEnrichedLogs();
+    container.innerHTML = renderSubCalendar(allLogs);
+
+    const prevM = container.querySelector('#cal-prev');
+    const nextM = container.querySelector('#cal-next');
+    if (prevM) {
+      prevM.addEventListener('click', function () {
+        local.calMonth--;
+        if (local.calMonth < 0) { local.calMonth = 11; local.calYear--; }
+        renderCalendarTab(container);
+      });
+    }
+    if (nextM) {
+      nextM.addEventListener('click', function () {
+        local.calMonth++;
+        if (local.calMonth > 11) { local.calMonth = 0; local.calYear++; }
+        renderCalendarTab(container);
+      });
+    }
+
+    container.querySelectorAll('[data-cal-day]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        local.calSelectedDate = btn.dataset.calDay;
+        renderCalendarTab(container);
+      });
+    });
+
+    const calB3 = container.querySelector('#cal-toggle-b3');
+    if (calB3) {
+      calB3.addEventListener('click', function () {
+        const iso = local.calSelectedDate;
+        const done = (TOS.state.data.big3Dates || []).indexOf(iso) !== -1;
+        if (done) {
+          if (confirm('Zrušit McGill Big 3 pro ' + TOS.formatDateCZ(iso) + '?')) {
+            TOS.deleteActivity('', iso, 'big3');
+            TOS.toast('Big 3 zrušeno');
+          }
+        } else {
+          TOS.logActivity({
+            id: 'big3_' + iso,
+            date: iso,
+            type: 'big3',
+            phase: TOS.phaseIdxToCode(TOS.state.ui.currentPhaseIdx),
+            detail: 'McGill Big 3 (zapsáno z kalendáře)',
+            value: 'hotovo'
+          });
+          TOS.toast('Big 3 dopsáno pro ' + TOS.formatDateShortCZ(iso));
+        }
+      });
+    }
+
+    container.querySelectorAll('[data-cal-edit-set]').forEach(function (el) {
+      el.addEventListener('click', function () { openEditStrengthById(el.dataset.calEditSet); });
+    });
+
+    container.querySelectorAll('[data-cal-edit-act]').forEach(function (el) {
+      el.addEventListener('click', function () {
+        const act = (TOS.state.data.activityLogs || []).find(function (a) { return a.id === el.dataset.calEditAct; });
+        if (act && typeof TOS.openEnduranceLogModal === 'function') TOS.openEnduranceLogModal({ editActivity: act });
+      });
+    });
+  }
+
+  TOS.registerView('calendar', renderCalendarTab);
   TOS.registerView('analytics', renderAnalytics);
   TOS.registerView('catalog', renderCatalog);
   TOS.registerView('settings', renderSettings);
