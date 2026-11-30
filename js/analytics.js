@@ -15,6 +15,7 @@
     efPhaseFilter: 'z2',      // 'z2' (výchozí) | 'vo2' | 'all'
     efPowerMode: 'avg',       // 'avg' (výchozí) | 'np'
     efMin30: true,            // výchozí zapnuto (jen >= 30 min)
+    endHistFilter: 'all',     // 'all' | 'plan' | 'extra'
     selectedHrvIdx: -1,
     selectedTsbIdx: -1,
     statsWindowDays: 7,       // 7 (výchozí týdenní objem) | 30 | 0 (vše)
@@ -393,6 +394,7 @@
   }
 
   function classifyEnduranceBucket(a) {
+    if (TOS.isExtraActivity(a)) return 'extra';
     const ph = String(a.phase || '').toUpperCase();
     const t = String(a.type || '').toLowerCase();
     const d = String(a.detail || '').toLowerCase();
@@ -548,17 +550,32 @@
     }
     html += '</div>';
 
-    // Historie aktivit se strukturovanými pilulkami metrik
-    html += '<div class="section-label">Historie aktivit (' + acts.length + ') — klikni pro úpravu</div>';
+    // Historie aktivit se strukturovanými pilulkami metrik a filtrem Plán / Extra
+    const planCount = acts.filter(function (a) { return !TOS.isExtraActivity(a); }).length;
+    const extraCount = acts.length - planCount;
+    const histActs = acts.filter(function (a) {
+      if (local.endHistFilter === 'plan') return !TOS.isExtraActivity(a);
+      if (local.endHistFilter === 'extra') return TOS.isExtraActivity(a);
+      return true;
+    });
+
+    html += '<div class="section-label">Historie aktivit (' + histActs.length + ') — klikni pro úpravu / přiřazení fáze</div>';
+    html +=
+      '<div class="row-wrap" style="margin-bottom:8px">' +
+        [{ id: 'all', lbl: 'Vše (' + acts.length + ')' }, { id: 'plan', lbl: 'Plán (' + planCount + ')' }, { id: 'extra', lbl: 'Extra (' + extraCount + ')' }].map(function (f) {
+          return '<button type="button" class="chip ' + (local.endHistFilter === f.id ? 'active' : '') + '" style="padding:4px 10px;font-size:12px" data-end-hfilt="' + f.id + '">' + f.lbl + '</button>';
+        }).join('') +
+      '</div>';
     html += '<div class="card" style="padding:8px 12px">';
-    if (!acts.length) {
-      html += '<div class="small muted">Zatím bez záznamů.</div>';
+    if (!histActs.length) {
+      html += '<div class="small muted">Pro zvolený filtr zatím bez záznamů.</div>';
     } else {
-      acts.slice().reverse().slice(0, 25).forEach(function (a) {
+      histActs.slice().reverse().slice(0, 25).forEach(function (a) {
+        const isEx = TOS.isExtraActivity(a);
         html +=
-          '<div class="set-row" style="cursor:pointer;border-left:3px solid var(--gold);flex-direction:column;align-items:stretch;gap:5px" data-end-edit="' + TOS.esc(a.id) + '">' +
+          '<div class="set-row" style="cursor:pointer;border-left:3px solid ' + (isEx ? 'var(--border)' : 'var(--gold)') + ';flex-direction:column;align-items:stretch;gap:5px" data-end-edit="' + TOS.esc(a.id) + '">' +
             '<div class="row-between">' +
-              '<div class="row-wrap"><span class="small muted tabular">' + TOS.formatDateCZ(a.date) + '</span><strong>' + TOS.esc(a.detail || a.type) + '</strong></div>' +
+              '<div class="row-wrap">' + TOS.renderActivityPhaseBadge(a) + '<span class="small muted tabular">' + TOS.formatDateCZ(a.date) + '</span><strong>' + TOS.esc(a.detail || a.type) + '</strong></div>' +
               '<span class="small muted">✎</span>' +
             '</div>' +
             '<div class="row-wrap">' + TOS.renderActivityMetricPills(a) + '</div>' +
@@ -976,9 +993,10 @@
       html += '<div class="small muted">V tento den není žádný záznam.</div>';
     } else {
       sel.activities.forEach(function (a) {
+        const isEx = TOS.isExtraActivity(a);
         html +=
-          '<div class="set-row" style="cursor:pointer;border-left:3px solid var(--gold);flex-direction:column;align-items:stretch;gap:5px" data-cal-edit-act="' + TOS.esc(a.id) + '">' +
-            '<div class="row-between"><strong>' + TOS.esc(a.detail || a.type) + '</strong><span class="small muted">' + TOS.esc(a.phase) + ' ✎</span></div>' +
+          '<div class="set-row" style="cursor:pointer;border-left:3px solid ' + (isEx ? 'var(--border)' : 'var(--gold)') + ';flex-direction:column;align-items:stretch;gap:5px" data-cal-edit-act="' + TOS.esc(a.id) + '">' +
+            '<div class="row-between"><div class="row-wrap">' + TOS.renderActivityPhaseBadge(a) + '<strong>' + TOS.esc(a.detail || a.type) + '</strong></div><span class="small muted">✎</span></div>' +
             '<div class="row-wrap">' + TOS.renderActivityMetricPills(a) + '</div>' +
             (a.note ? '<div class="small muted">' + TOS.esc(a.note) + '</div>' : '') +
           '</div>';
@@ -1214,6 +1232,13 @@
       el.addEventListener('click', function () {
         const act = (TOS.state.data.activityLogs || []).find(function (a) { return a.id === el.dataset.endEdit; });
         if (act && typeof TOS.openEnduranceLogModal === 'function') TOS.openEnduranceLogModal({ editActivity: act });
+      });
+    });
+
+    container.querySelectorAll('[data-end-hfilt]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        local.endHistFilter = btn.dataset.endHfilt;
+        renderAnalytics(container);
       });
     });
 

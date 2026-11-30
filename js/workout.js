@@ -368,18 +368,33 @@
     const editAct = o.editActivity || null;
     const parsed = editAct ? TOS.parseEnduranceMetrics(editAct) : null;
 
-    const phase = editAct ? editAct.phase : (o.phase || TOS.phaseIdxToCode(TOS.state.ui.currentPhaseIdx));
-    const type = editAct ? editAct.type : (o.type || 'Z2');
+    const rawPhase = editAct ? (TOS.isExtraActivity(editAct) ? 'EXTRA' : String(editAct.phase || '').toUpperCase()) : (o.phase || TOS.phaseIdxToCode(TOS.state.ui.currentPhaseIdx));
+    const phaseInit = ['F2', 'F4', 'F5', 'F7', 'EXTRA'].indexOf(rawPhase) !== -1 ? rawPhase : (editAct ? 'EXTRA' : rawPhase);
+    const typeInit = editAct ? (editAct.type || 'Extra') : (o.type || 'Z2');
     const dateVal = editAct ? editAct.date : (o.date || TOS.todayISO());
-    const sportInit = parsed ? parsed.sport : (o.sport || (type === 'Kompenzace' ? 'Kompenzace' : 'Kolo'));
+    const sportInit = parsed ? parsed.sport : (o.sport || (typeInit === 'Kompenzace' ? 'Kompenzace' : 'Kolo'));
     const durInit = parsed && parsed.durationMin ? parsed.durationMin : (o.durationMin || 60);
     const wattsInit = parsed && parsed.avgWatts ? parsed.avgWatts : (o.avgWatts || '');
     const hrInit = parsed && parsed.avgHr ? parsed.avgHr : (o.avgHr || '');
     const noteInit = editAct ? (editAct.note || '') : (o.note || '');
-    const detailBase = editAct ? editAct.detail : (o.detail || (phase + ' ' + type));
-    const isKomp = type === 'Kompenzace' || phase === 'F7';
+    const detailBase = editAct ? editAct.detail : (o.detail || (phaseInit + ' ' + typeInit));
+    const isKomp = typeInit === 'Kompenzace' || phaseInit === 'F7';
+    const phaseChoices = [
+      { id: 'F2', lbl: 'F2 (Z2)', type: 'Z2' },
+      { id: 'F4', lbl: 'F4 (VO2)', type: 'VO2max' },
+      { id: 'F5', lbl: 'F5 (Flush)', type: 'Flush' },
+      { id: 'F7', lbl: 'F7 (Komp)', type: 'Kompenzace' },
+      { id: 'EXTRA', lbl: 'Extra (mimo plán)', type: 'Extra' }
+    ];
 
     let html =
+      '<div class="field"><label>Tréninková fáze</label>' +
+        '<div class="row-wrap">' +
+          phaseChoices.map(function (pc) {
+            return '<button type="button" class="chip ' + (phaseInit === pc.id ? 'active' : '') + '" style="padding:5px 10px;font-size:12px" data-end-phase="' + pc.id + '" data-end-ptype="' + pc.type + '">' + pc.lbl + '</button>';
+          }).join('') +
+        '</div>' +
+      '</div>' +
       '<div class="field"><label>Datum</label><input id="end-date" class="input tabular" type="date" value="' + TOS.esc(dateVal) + '"></div>' +
       '<div class="field"><label>Popis aktivity</label><input id="end-detail" class="input" value="' + TOS.esc(detailBase) + '"></div>';
 
@@ -407,8 +422,10 @@
         (editAct ? '<button type="button" id="end-del" class="btn btn-danger">Smazat</button>' : '') +
       '</div>';
 
-    TOS.openModal(editAct ? 'Upravit aktivitu' : ('Zapsat ' + phase), html, function (bodyEl) {
+    TOS.openModal(editAct ? 'Upravit aktivitu' : ('Zapsat ' + phaseInit), html, function (bodyEl) {
       let curSport = sportInit;
+      let curPhase = phaseInit;
+      let curType = typeInit;
       const durIn = bodyEl.querySelector('#end-dur');
       const wIn = bodyEl.querySelector('#end-w');
       const hrIn = bodyEl.querySelector('#end-hr');
@@ -420,7 +437,7 @@
         const hr = TOS.toNum(hrIn.value);
         if (w > 0 && hr > 0) {
           const ef = TOS.round2(w / hr);
-          const vt1Warn = hr > TOS.state.settings.vt1 && (type === 'Z2' || type === 'Flush')
+          const vt1Warn = hr > TOS.state.settings.vt1 && (curType === 'Z2' || curType === 'Flush')
             ? ' • <span style="color:var(--gold)">Tep nad VT1 (' + TOS.state.settings.vt1 + ')</span>'
             : '';
           efEl.innerHTML = 'Aerobní efektivita (EF): <strong>' + ef + ' W/t/m</strong>' + vt1Warn;
@@ -431,6 +448,17 @@
       updateEf();
       if (wIn) wIn.addEventListener('input', updateEf);
       if (hrIn) hrIn.addEventListener('input', updateEf);
+
+      bodyEl.querySelectorAll('[data-end-phase]').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          curPhase = btn.dataset.endPhase;
+          curType = btn.dataset.endPtype || curType;
+          bodyEl.querySelectorAll('[data-end-phase]').forEach(function (b) {
+            b.className = 'chip ' + (b.dataset.endPhase === curPhase ? 'active' : '');
+          });
+          updateEf();
+        });
+      });
 
       bodyEl.querySelectorAll('[data-end-sport]').forEach(function (btn) {
         btn.addEventListener('click', function () {
@@ -446,7 +474,7 @@
         const w = wIn ? Math.max(0, Math.round(TOS.toNum(wIn.value))) : 0;
         const hr = hrIn ? Math.max(0, Math.round(TOS.toNum(hrIn.value))) : 0;
         const note = bodyEl.querySelector('#end-note').value.trim();
-        let detail = bodyEl.querySelector('#end-detail').value.trim() || (phase + ' ' + type);
+        let detail = bodyEl.querySelector('#end-detail').value.trim() || (curPhase + ' ' + curType);
         if (!isKomp && curSport) {
           detail = detail.replace(/\s*•\s*(Kolo|Běh|Airbike)\s*$/i, '').trim();
           if (detail.toLowerCase().indexOf(curSport.toLowerCase()) === -1) {
@@ -463,6 +491,8 @@
         if (editAct) {
           TOS.updateActivity(editAct.id, {
             date: chosenDate,
+            phase: curPhase,
+            type: curType,
             detail: detail,
             value: valueStr,
             note: note,
@@ -472,12 +502,12 @@
             ef: efVal
           });
           TOS.closeModal();
-          TOS.toast('Aktivita upravena');
+          TOS.toast('Aktivita upravena (' + (curPhase === 'EXTRA' ? 'Extra' : curPhase) + ')');
         } else {
           TOS.logActivity({
             date: chosenDate,
-            type: type,
-            phase: phase,
+            type: curType,
+            phase: curPhase,
             detail: detail,
             value: valueStr,
             note: note,
@@ -1640,6 +1670,7 @@
     const list = (TOS.state.data.activityLogs || []).filter(function (a) {
       if (a.date !== today) return false;
       if (String(a.type || '').toLowerCase().indexOf('big3') !== -1) return false;
+      if (TOS.isExtraActivity(a)) return false;
       return a.phase === phaseCode || (typeHint && String(a.type || '').toLowerCase() === typeHint.toLowerCase());
     });
     if (!list.length) return '';
@@ -1655,11 +1686,37 @@
     '</div>';
   }
 
+  function renderUnassignedActivitiesForPhase(phaseCode, targetType) {
+    const today = TOS.todayISO();
+    const extras = (TOS.state.data.activityLogs || []).filter(function (a) {
+      if (!a.date || String(a.type || '').toLowerCase().indexOf('big3') !== -1) return false;
+      if (!TOS.isExtraActivity(a)) return false;
+      const d = TOS.daysBetween(a.date, today);
+      return d !== null && d >= 0 && d <= 2;
+    }).sort(function (a, b) { return String(b.date).localeCompare(String(a.date)); });
+
+    if (!extras.length) return '';
+    return '<div style="margin-top:10px;border-top:1px dashed var(--border);padding-top:8px">' +
+      '<div class="small muted" style="font-weight:700;margin-bottom:5px">Nezařazené aktivity z posledních 2 dnů (Extra) — 1 klikem přiřaď:</div>' +
+      extras.map(function (a) {
+        const when = a.date === today ? 'Dnes' : TOS.formatDateShortCZ(a.date);
+        return '<div class="set-row" style="border-left:3px solid var(--border);flex-direction:column;align-items:stretch;gap:6px">' +
+          '<div class="row-between" style="gap:8px">' +
+            '<div><span class="small muted tabular">' + TOS.esc(when) + '</span> <strong>' + TOS.esc(a.detail || a.type || 'Aktivita') + '</strong></div>' +
+            '<button type="button" class="btn btn-sm btn-primary" data-assign-extra="' + TOS.esc(a.id) + '" data-assign-phase="' + TOS.esc(phaseCode) + '" data-assign-type="' + TOS.esc(targetType) + '">Přiřadit jako ' + TOS.esc(phaseCode) + '</button>' +
+          '</div>' +
+          '<div class="row-wrap">' + TOS.renderActivityMetricPills(a) + '</div>' +
+        '</div>';
+      }).join('') +
+    '</div>';
+  }
+
   function hasTodayPhaseActivity(phaseCode, typeHint) {
     const today = TOS.todayISO();
     return (TOS.state.data.activityLogs || []).some(function (a) {
       if (a.date !== today) return false;
       if (String(a.type || '').toLowerCase().indexOf('big3') !== -1) return false;
+      if (TOS.isExtraActivity(a)) return false;
       return a.phase === phaseCode || (typeHint && String(a.type || '').toLowerCase() === typeHint.toLowerCase());
     });
   }
@@ -1702,6 +1759,7 @@
           (doneToday ? '+ Zapsat další F2 aktivitu (W / HR)' : 'Zapsat splněnou F2 (délka, W, HR)') +
         '</button>' +
         renderTodayPhaseActivities('F2', 'Z2') +
+        renderUnassignedActivitiesForPhase('F2', 'Z2') +
       '</div>'
     );
   }
@@ -1762,6 +1820,7 @@
           '<button type="button" id="btn-log-endurance" class="btn ' + (doneToday ? 'btn-ghost' : 'btn-green') + '">' + (doneToday ? '+ Zapsat další' : 'Zapsat F4 (W/HR)') + '</button>' +
         '</div>' +
         renderTodayPhaseActivities('F4', 'VO2max') +
+        renderUnassignedActivitiesForPhase('F4', 'VO2max') +
       '</div>' +
       '<div id="iv-timer-box"></div>'
     );
@@ -1798,6 +1857,7 @@
           (doneToday ? '+ Zapsat další F5 aktivitu' : 'Zapsat splněnou F5 (délka, W, HR)') +
         '</button>' +
         renderTodayPhaseActivities('F5', 'Flush') +
+        renderUnassignedActivitiesForPhase('F5', 'Flush') +
       '</div>'
     );
   }
@@ -2478,6 +2538,17 @@
       el.addEventListener('click', function () {
         const act = (TOS.state.data.activityLogs || []).find(function (a) { return a.id === el.dataset.editAct; });
         if (act) openEnduranceLogModal({ editActivity: act });
+      });
+    });
+
+    container.querySelectorAll('[data-assign-extra]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        const id = btn.dataset.assignExtra;
+        const ph = btn.dataset.assignPhase;
+        const tp = btn.dataset.assignType;
+        if (TOS.updateActivity(id, { phase: ph, type: tp })) {
+          TOS.toast('Aktivita přiřazena k ' + ph + ' ✓');
+        }
       });
     });
   }

@@ -408,6 +408,35 @@
     return pills.join('');
   }
 
+  /**
+   * Vrací true, pokud aktivita nespadá do žádné plánované fáze F1–F7 (např. EXTRA / rekreace z Intervals.icu).
+   */
+  function isExtraActivity(act) {
+    if (!act) return true;
+    const ph = String(act.phase || '').trim().toUpperCase();
+    const t = String(act.type || '').trim().toLowerCase();
+    if (ph === 'EXTRA' || ph === 'REKREACE' || ph === 'MIMO' || t === 'extra') return true;
+    if (/^F[1-7]$/.test(ph)) return false;
+    // Zpětná kompatibilita pro starší záznamy bez vyplněného sloupce phase, které mají explicitní typ
+    if (t.indexOf('big3') !== -1 || t === 'z2' || t.indexOf('vo2') !== -1 || t.indexOf('flush') !== -1 || t.indexOf('kompenz') !== -1) {
+      return false;
+    }
+    return true;
+  }
+
+  function renderActivityPhaseBadge(act) {
+    if (!act) return '';
+    if (isExtraActivity(act)) {
+      return '<span class="badge" style="opacity:.82">Extra</span>';
+    }
+    const ph = String(act.phase || '').trim().toUpperCase();
+    if (ph === 'F2') return '<span class="badge badge-green">F2</span>';
+    if (ph === 'F4') return '<span class="badge badge-gold">F4</span>';
+    if (ph === 'F5') return '<span class="badge badge-blue">F5</span>';
+    if (ph === 'F7') return '<span class="badge badge-purple">F7</span>';
+    return '<span class="badge badge-blue">' + esc(ph || act.type || 'Plán') + '</span>';
+  }
+
   /* ==================== AUDIO, HLAS & WAKE LOCK ==================== */
 
   let audioCtx = null;
@@ -677,6 +706,8 @@
     parseEnduranceMetrics: parseEnduranceMetrics,
     computeActivityEf: computeActivityEf,
     renderActivityMetricPills: renderActivityMetricPills,
+    isExtraActivity: isExtraActivity,
+    renderActivityPhaseBadge: renderActivityPhaseBadge,
     normalizeState: normalizeState,
 
     // Hardware & UI
@@ -746,6 +777,7 @@
         if (!a.date || getISOWeekInfo(a.date).key !== thisWk) return;
         const t = String(a.type || '').toLowerCase();
         if (t.indexOf('big3') !== -1) return;
+        if (isExtraActivity(a)) return;
         const ph = String(a.phase || '').toUpperCase();
         if (/^F[1-7]$/.test(ph)) done.add(ph);
         else if (t.indexOf('z2') !== -1) done.add('F2');
@@ -1460,6 +1492,7 @@
         if (!a.date) return;
         const t = String(a.type || '').toLowerCase();
         if (t.indexOf('big3') !== -1) return; // Big 3 je denní rutina, neposouvá F1–F7
+        if (isExtraActivity(a)) return; // Rekreační / EXTRA aktivity neposouvají tréninkový plán
         const ph = String(a.phase || '').toUpperCase();
         const m = ph.match(/^F([1-7])$/);
         if (m) {
