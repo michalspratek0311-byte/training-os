@@ -56,7 +56,8 @@
         ftp: 265,
         map: 360,
         vt1: 132,
-        bodyweight: 80,
+        bodyWeightKg: 96,
+        bodyweight: 96,
         sound: true,
         voice: true,
         restCompound: 150,
@@ -112,6 +113,18 @@
     };
     if (!normalized.ui.activeSlotChoices || typeof normalized.ui.activeSlotChoices !== 'object') {
       normalized.ui.activeSlotChoices = {};
+    }
+    // Sjednocení bodyWeightKg a bodyweight (výchozí 96 kg)
+    const pSet = p.settings || {};
+    if (pSet.bodyWeightKg !== undefined && toNum(pSet.bodyWeightKg) > 0) {
+      normalized.settings.bodyWeightKg = toNum(pSet.bodyWeightKg);
+      normalized.settings.bodyweight = normalized.settings.bodyWeightKg;
+    } else if (pSet.bodyweight !== undefined && toNum(pSet.bodyweight) > 0 && toNum(pSet.bodyweight) !== 80) {
+      normalized.settings.bodyWeightKg = toNum(pSet.bodyweight);
+      normalized.settings.bodyweight = normalized.settings.bodyWeightKg;
+    } else {
+      normalized.settings.bodyWeightKg = 96;
+      normalized.settings.bodyweight = 96;
     }
     // Automatický reset připravenosti (readiness) a denních voleb slotů na nový den
     const today = todayISO();
@@ -952,7 +965,7 @@
     getEnrichedLogs: function () {
       if (this._enrichedCache) return this._enrichedCache;
 
-      const bw = Math.max(0, toNum(this.state.settings.bodyweight));
+      const bw = Math.max(0, toNum(this.state.settings.bodyWeightKg || this.state.settings.bodyweight));
       const logs = this.state.data.strengthLogs.slice().sort(function (a, b) {
         if (a.date !== b.date) return String(a.date).localeCompare(String(b.date));
         return (a.rowNumber || 0) - (b.rowNumber || 0);

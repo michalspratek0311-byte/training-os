@@ -516,7 +516,7 @@
       return l.date === today && l.machineKey === machineKey && l.setType === 'Top Set';
     }).slice(-1)[0] : null;
     const bestPR = TOS.getBestPRForMachine(machineKey);
-    const bw = Math.max(0, TOS.toNum(TOS.state.settings.bodyweight));
+    const bw = Math.max(0, TOS.toNum(TOS.state.settings.bodyWeightKg || TOS.state.settings.bodyweight || 96));
     const isBwNamed = TOS.isWeightedBodyweightName(exercise.name);
 
     function defaultValsForType(t) {
@@ -1116,6 +1116,170 @@
     });
   }
 
+  /* ==================== RAMP + PAPE ZAHŘÍVÁNÍ (FÁZE A & FÁZE B) ==================== */
+
+  function renderPhaseACardHtml(phaseCode) {
+    if (!window.TOSWarmup) return '';
+    const items = window.TOSWarmup.getPhaseAProtocol(phaseCode);
+    if (!items.length) return '';
+    const daily = window.TOSWarmup.loadDailyState();
+    const isComplete = window.TOSWarmup.isPhaseAComplete(phaseCode, daily);
+    const reqItems = items.filter(function (it) { return !it.optional; });
+    const reqDone = reqItems.filter(function (it) { return !!daily.phaseA[it.id]; }).length;
+    const isOpen = daily.phaseAOpen[phaseCode] !== undefined ? !!daily.phaseAOpen[phaseCode] : !isComplete;
+
+    if (isComplete && !isOpen) {
+      return '<div class="card phase-a-card complete">' +
+        '<button type="button" class="phase-a-toggle" data-phase-a-toggle="' + TOS.esc(phaseCode) + '">' +
+          '<span style="font-weight:700;color:var(--green)">✓ Rozcvička hotova (Fáze A • ' + TOS.esc(phaseCode) + ')</span>' +
+          '<span class="small muted">Rozbalit ▾</span>' +
+        '</button>' +
+      '</div>';
+    }
+
+    let html = '<div class="card phase-a-card' + (isComplete ? ' complete' : '') + '">' +
+      '<button type="button" class="phase-a-toggle" data-phase-a-toggle="' + TOS.esc(phaseCode) + '">' +
+        '<div>' +
+          '<div class="row-wrap">' +
+            '<strong style="font-size:14.5px">Fáze A: Obecná příprava (6–8 min)</strong>' +
+            '<span class="badge ' + (isComplete ? 'badge-green' : 'badge-blue') + '">' + reqDone + '/' + reqItems.length + (isComplete ? ' ✓' : '') + '</span>' +
+          '</div>' +
+          '<div class="small muted">Lokální RAMP příprava pro ' + TOS.esc(phaseCode) + ' (nezapisuje se do Sheetu)</div>' +
+        '</div>' +
+        '<span class="small muted">' + (isOpen ? 'Sbalit ▴' : 'Rozbalit ▾') + '</span>' +
+      '</button>';
+
+    if (isOpen) {
+      html += '<div style="margin-top:8px">';
+      items.forEach(function (it) {
+        const chk = !!daily.phaseA[it.id];
+        html += '<label class="phase-a-item' + (it.optional ? ' optional' : '') + (chk ? ' checked' : '') + '">' +
+          '<input type="checkbox" data-phase-a-item="' + TOS.esc(it.id) + '" data-phase-a-code="' + TOS.esc(phaseCode) + '" ' + (chk ? 'checked' : '') + ' style="width:18px;height:18px;margin-top:2px;flex:0 0 auto">' +
+          '<div style="flex:1">' +
+            '<span class="phase-a-text small" style="color:var(--text)">' + TOS.esc(it.text) + '</span>' +
+            (it.optional ? ' <span class="badge" style="font-size:10px;padding:1px 6px">Volitelné</span>' : '') +
+          '</div>' +
+        '</label>';
+      });
+      html += '</div>';
+    }
+    html += '</div>';
+    return html;
+  }
+
+  function renderWarmupRowsHtml(cardKey, ex, category, targetWeight, isSys, daily) {
+    const bw = TOS.toNum(TOS.state.settings.bodyWeightKg || TOS.state.settings.bodyweight || 96);
+    const sets = window.TOSWarmup.generateWarmupSets({
+      category: category,
+      targetWeight: targetWeight,
+      isSystemWeight: isSys,
+      bodyWeightKg: bw,
+      exerciseName: ex.name,
+      step: 2.5,
+      includePapeB: !!daily.papeBEnabled[cardKey],
+      includeOptD: !!daily.optDEnabled[cardKey]
+    });
+    const checks = (daily.phaseBChecks && daily.phaseBChecks[cardKey]) || {};
+    if (!sets.length) return '';
+
+    return sets.map(function (st) {
+      const isChk = !!checks[st.key];
+      return '<div class="wu-row' + (st.isPape ? ' is-pape' : '') + (isChk ? ' checked' : '') + '">' +
+        '<label class="row" style="flex:1;cursor:pointer;min-width:0">' +
+          '<input type="checkbox" data-wu-chk="' + TOS.esc(st.key) + '" data-wu-card="' + TOS.esc(cardKey) + '" data-wu-total="' + sets.length + '" ' + (isChk ? 'checked' : '') + ' style="width:18px;height:18px;flex:0 0 auto">' +
+          '<div class="wu-row-main" style="min-width:0">' +
+            '<div class="row-wrap" style="gap:5px">' +
+              '<strong class="tabular">' + TOS.esc(st.weightLabel) + '</strong>' +
+              (st.pctLabel ? '<span class="small muted tabular">(' + TOS.esc(st.pctLabel) + ')</span>' : '') +
+              '<span class="tabular">× ' + TOS.esc(st.reps) + '</span>' +
+              (st.tag ? '<span class="badge ' + (st.isPape ? 'badge-gold' : '') + '" style="font-size:10.5px;padding:1px 6px">' + TOS.esc(st.tag) + '</span>' : '') +
+            '</div>' +
+          '</div>' +
+        '</label>' +
+        '<button type="button" class="wu-rest-btn tabular" data-wu-rest="' + st.restSec + '" data-wu-exname="' + TOS.esc(ex.name) + '" title="Spustit pauzu">⏱ ' + TOS.esc(st.restLabel) + '</button>' +
+      '</div>';
+    }).join('');
+  }
+
+  function renderWarmupPanelHtml(ex, slot, mKey, lastTop, exTodaySets) {
+    if (!window.TOSWarmup) return '';
+    const category = window.TOSWarmup.resolveWarmupCategory(slot, ex);
+    const isSys = window.TOSWarmup.isSystemWeightExercise(ex);
+    const daily = window.TOSWarmup.loadDailyState();
+    const cardKey = (slot ? slot.slotId + '__' : '') + (ex.id || mKey);
+    const bw = TOS.toNum(TOS.state.settings.bodyWeightKg || TOS.state.settings.bodyweight || 96);
+
+    // Živá cílová váha: 1) lokální vstup dnešní pracovní váhy, 2) dnešní 1. série, 3) poslední Top Set (latestByKey)
+    let targetW = 0;
+    if (daily.targetWeights && daily.targetWeights[cardKey] !== undefined && daily.targetWeights[cardKey] !== '') {
+      targetW = Math.max(0, TOS.toNum(daily.targetWeights[cardKey]));
+    } else if (exTodaySets && exTodaySets.length > 0) {
+      targetW = Math.max(0, TOS.toNum(exTodaySets[0].weight));
+    } else if (lastTop) {
+      targetW = Math.max(0, TOS.toNum(lastTop.weight));
+    }
+
+    const optD = !!(daily.optDEnabled && daily.optDEnabled[cardKey]);
+    if (category === 'D' && !optD) {
+      return '<div style="margin-top:8px">' +
+        '<button type="button" class="btn btn-sm btn-ghost" data-wu-opt-d="' + TOS.esc(cardKey) + '">+ Volitelná 1 zahřívací série (Kat. D)</button>' +
+      '</div>';
+    }
+
+    const sets = window.TOSWarmup.generateWarmupSets({
+      category: category,
+      targetWeight: targetW,
+      isSystemWeight: isSys,
+      bodyWeightKg: bw,
+      exerciseName: ex.name,
+      step: 2.5,
+      includePapeB: !!(daily.papeBEnabled && daily.papeBEnabled[cardKey]),
+      includeOptD: optD
+    });
+
+    const checks = (daily.phaseBChecks && daily.phaseBChecks[cardKey]) || {};
+    const doneCnt = sets.filter(function (s) { return !!checks[s.key]; }).length;
+    const allDone = sets.length > 0 && doneCnt === sets.length;
+    const isOpen = daily.phaseBOpen && daily.phaseBOpen[cardKey] !== undefined
+      ? !!daily.phaseBOpen[cardKey]
+      : (category === 'A' && !allDone && (!exTodaySets || exTodaySets.length === 0));
+
+    let html = '<div class="wu-panel" data-wu-panel="' + TOS.esc(cardKey) + '" data-wu-cat="' + TOS.esc(category) + '" data-wu-sys="' + (isSys ? '1' : '0') + '" data-wu-exid="' + TOS.esc(ex.id) + '">' +
+      '<button type="button" class="wu-head-btn" data-wu-toggle="' + TOS.esc(cardKey) + '">' +
+        '<span class="row-wrap" style="gap:6px">' +
+          '<span>Zahřívací série</span>' +
+          '<span class="badge" style="font-size:10.5px;padding:1px 6px">Kat. ' + TOS.esc(category) + '</span>' +
+          (isSys ? '<span class="badge badge-purple" style="font-size:10.5px;padding:1px 6px">SW ' + Math.round(bw + targetW) + ' kg</span>' : '') +
+          (allDone
+            ? '<span class="badge badge-green" style="font-size:10.5px;padding:1px 6px">✓</span>'
+            : '<span class="small muted tabular">' + doneCnt + '/' + sets.length + '</span>') +
+        '</span>' +
+        '<span class="small muted">' + (isOpen ? '▴' : '▾') + '</span>' +
+      '</button>';
+
+    if (isOpen) {
+      html += '<div class="wu-body">' +
+        '<div class="wu-controls">' +
+          '<label class="row small muted" style="gap:6px">' +
+            '<span>' + (isSys ? 'Přídavná váha (kg):' : 'Pracovní váha (kg):') + '</span>' +
+            '<input type="number" step="2.5" min="0" class="wu-weight-input tabular" data-wu-weight="' + TOS.esc(cardKey) + '" value="' + (targetW > 0 ? targetW : '') + '" placeholder="%">' +
+          '</label>' +
+          (category === 'B'
+            ? '<button type="button" class="chip ' + (daily.papeBEnabled && daily.papeBEnabled[cardKey] ? 'active-gold' : '') + '" style="padding:3px 9px;font-size:11.5px" data-wu-pape-b="' + TOS.esc(cardKey) + '">' + (daily.papeBEnabled && daily.papeBEnabled[cardKey] ? '✓ ' : '+ ') + 'PAPE 90%</button>'
+            : '') +
+          (category === 'D'
+            ? '<button type="button" class="btn btn-sm btn-ghost" style="min-height:26px;padding:2px 8px;font-size:11px" data-wu-opt-d="' + TOS.esc(cardKey) + '">Skrýt</button>'
+            : '') +
+        '</div>' +
+        '<div data-wu-rows="' + TOS.esc(cardKey) + '">' +
+          renderWarmupRowsHtml(cardKey, ex, category, targetW, isSys, daily) +
+        '</div>' +
+      '</div>';
+    }
+    html += '</div>';
+    return html;
+  }
+
   /* ==================== RENDER SILOVÝCH FÁZÍ (F1, F3, F6) ==================== */
 
   function renderExerciseCardHtml(ex, opts) {
@@ -1206,6 +1370,17 @@
         '</div></details>';
     }
 
+    // Fáze B: Dynamický kalkulátor zahřívacích sérií (lokálně, nezapisuje se do Sheetu)
+    html += renderWarmupPanelHtml(ex, slot, mKey, lastTop, exTodaySets);
+
+    // PAPE diagnostika: pokud u Kat. A/B byla 2. pracovní série silnější než 1. při stejné/vyšší váze
+    if (window.TOSWarmup) {
+      const wuCat = window.TOSWarmup.resolveWarmupCategory(slot, ex);
+      if (window.TOSWarmup.shouldShowPapeDiagnostic(wuCat, exTodaySets)) {
+        html += '<div class="pape-diag-box">⚡ 2. série byla silnější než 1. — příště zvaž těžší PAPE jedničku nebo delší pauzu (2–3 min) před Top Setem.</div>';
+      }
+    }
+
     if (exTodaySets.length > 0) {
       html += '<div style="margin-top:8px">';
       exTodaySets.forEach(function (s) {
@@ -1291,6 +1466,9 @@
     } else if (otherSplitCount > 0) {
       html += '<div class="small muted" style="margin-bottom:10px">Dnes máš zapsáno ' + otherSplitCount + ' sérií v jiném splitu (zobrazují se v příslušné fázi).</div>';
     }
+
+    // Fáze A: Obecná příprava dne (RAMP, 6–8 min)
+    html += renderPhaseACardHtml(phaseCode);
 
     if (useSlots) {
       // ===== REŽIM TRÉNINKOVÝCH SLOTŮ (Plan_Sloty) =====
@@ -1742,6 +1920,122 @@
 
     const warmupBtn = container.querySelector('#btn-w-warmup');
     if (warmupBtn) warmupBtn.addEventListener('click', function () { TOS.switchTab('big3'); });
+
+    // RAMP + PAPE zahřívání — listenery (Fáze A + Fáze B, čistě lokální)
+    if (window.TOSWarmup) {
+      container.querySelectorAll('[data-phase-a-toggle]').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          const code = btn.dataset.phaseAToggle;
+          const daily = window.TOSWarmup.loadDailyState();
+          const curOpen = daily.phaseAOpen[code] !== undefined
+            ? !!daily.phaseAOpen[code]
+            : !window.TOSWarmup.isPhaseAComplete(code, daily);
+          daily.phaseAOpen[code] = !curOpen;
+          window.TOSWarmup.saveDailyState(daily);
+          renderWorkout(container);
+        });
+      });
+
+      container.querySelectorAll('[data-phase-a-item]').forEach(function (cb) {
+        cb.addEventListener('change', function () {
+          const id = cb.dataset.phaseAItem;
+          const code = cb.dataset.phaseACode;
+          const daily = window.TOSWarmup.loadDailyState();
+          const wasComplete = window.TOSWarmup.isPhaseAComplete(code, daily);
+          daily.phaseA[id] = cb.checked;
+          const nowComplete = window.TOSWarmup.isPhaseAComplete(code, daily);
+          if (!wasComplete && nowComplete) {
+            daily.phaseAOpen[code] = false;
+            TOS.toast('Rozcvička (Fáze A) hotova!');
+          }
+          window.TOSWarmup.saveDailyState(daily);
+          renderWorkout(container);
+        });
+      });
+
+      container.querySelectorAll('[data-wu-toggle]').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          const ck = btn.dataset.wuToggle;
+          const panel = btn.closest('[data-wu-panel]');
+          const isCurrentlyOpen = panel && !!panel.querySelector('.wu-body');
+          const daily = window.TOSWarmup.loadDailyState();
+          daily.phaseBOpen[ck] = !isCurrentlyOpen;
+          window.TOSWarmup.saveDailyState(daily);
+          renderWorkout(container);
+        });
+      });
+
+      container.querySelectorAll('[data-wu-pape-b]').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          const ck = btn.dataset.wuPapeB;
+          const daily = window.TOSWarmup.loadDailyState();
+          daily.papeBEnabled[ck] = !daily.papeBEnabled[ck];
+          window.TOSWarmup.saveDailyState(daily);
+          renderWorkout(container);
+        });
+      });
+
+      container.querySelectorAll('[data-wu-opt-d]').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          const ck = btn.dataset.wuOptD;
+          const daily = window.TOSWarmup.loadDailyState();
+          daily.optDEnabled[ck] = !daily.optDEnabled[ck];
+          if (daily.optDEnabled[ck]) daily.phaseBOpen[ck] = true;
+          window.TOSWarmup.saveDailyState(daily);
+          renderWorkout(container);
+        });
+      });
+
+      function bindWarmupRowListeners(scopeEl) {
+        scopeEl.querySelectorAll('[data-wu-chk]').forEach(function (cb) {
+          cb.addEventListener('change', function () {
+            const ck = cb.dataset.wuCard;
+            const sk = cb.dataset.wuChk;
+            const total = parseInt(cb.dataset.wuTotal, 10) || 0;
+            const daily = window.TOSWarmup.loadDailyState();
+            if (!daily.phaseBChecks[ck]) daily.phaseBChecks[ck] = {};
+            daily.phaseBChecks[ck][sk] = cb.checked;
+            const checkedCount = scopeEl.querySelectorAll('[data-wu-chk][data-wu-card="' + ck + '"]:checked').length;
+            if (cb.checked && total > 0 && checkedCount >= total) {
+              daily.phaseBOpen[ck] = false;
+              TOS.toast('Zahřívací série hotovy — jdeme na Top Set!');
+            }
+            window.TOSWarmup.saveDailyState(daily);
+            renderWorkout(container);
+          });
+        });
+
+        scopeEl.querySelectorAll('[data-wu-rest]').forEach(function (btn) {
+          btn.addEventListener('click', function () {
+            const sec = parseInt(btn.dataset.wuRest, 10) || 60;
+            const exName = btn.dataset.wuExname || 'Zahřátí';
+            TOS.restTimer.start(sec, 'ZAHŘÁTÍ • ' + exName);
+          });
+        });
+      }
+
+      bindWarmupRowListeners(container);
+
+      container.querySelectorAll('[data-wu-weight]').forEach(function (inp) {
+        inp.addEventListener('input', function () {
+          const ck = inp.dataset.wuWeight;
+          const panel = inp.closest('[data-wu-panel]');
+          if (!panel) return;
+          const daily = window.TOSWarmup.loadDailyState();
+          daily.targetWeights[ck] = inp.value === '' ? '' : Math.max(0, TOS.toNum(inp.value));
+          window.TOSWarmup.saveDailyState(daily);
+
+          const rowsWrap = panel.querySelector('[data-wu-rows="' + ck + '"]');
+          const ex = TOS.getCatalogById(panel.dataset.wuExid) || { name: '' };
+          const cat = panel.dataset.wuCat || 'B';
+          const isSys = panel.dataset.wuSys === '1';
+          if (rowsWrap) {
+            rowsWrap.innerHTML = renderWarmupRowsHtml(ck, ex, cat, TOS.toNum(inp.value), isSys, daily);
+            bindWarmupRowListeners(rowsWrap);
+          }
+        });
+      });
+    }
 
     // Silové akce
     container.querySelectorAll('[data-swap-slot]').forEach(function (btn) {

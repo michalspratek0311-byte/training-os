@@ -1281,7 +1281,7 @@
           '<div class="field"><label>VT1 (t/m)</label><input id="set-vt1" class="input tabular" type="number" value="' + s.vt1 + '"></div>' +
         '</div>' +
         '<div class="grid-3">' +
-          '<div class="field"><label>Váha těla (kg)</label><input id="set-bw" class="input tabular" type="number" step="0.5" value="' + (s.bodyweight || 80) + '"></div>' +
+          '<div class="field"><label>Váha těla (kg)</label><input id="set-bw" class="input tabular" type="number" step="0.5" value="' + (s.bodyWeightKg || s.bodyweight || 96) + '"></div>' +
           '<div class="field"><label>Pauza těžké (s)</label><input id="set-rc" class="input tabular" type="number" value="' + s.restCompound + '"></div>' +
           '<div class="field"><label>Pauza izolace (s)</label><input id="set-ri" class="input tabular" type="number" value="' + s.restIso + '"></div>' +
         '</div>' +
@@ -1340,7 +1340,9 @@
       TOS.state.settings.ftp = Math.max(100, Math.round(TOS.toNum(container.querySelector('#set-ftp').value) || 265));
       TOS.state.settings.map = Math.max(150, Math.round(TOS.toNum(container.querySelector('#set-map').value) || 360));
       TOS.state.settings.vt1 = Math.max(90, Math.round(TOS.toNum(container.querySelector('#set-vt1').value) || 132));
-      TOS.state.settings.bodyweight = Math.max(35, TOS.round1(TOS.toNum(container.querySelector('#set-bw').value) || 80));
+      const bwVal = Math.max(35, TOS.round1(TOS.toNum(container.querySelector('#set-bw').value) || 96));
+      TOS.state.settings.bodyWeightKg = bwVal;
+      TOS.state.settings.bodyweight = bwVal;
       TOS.state.settings.restCompound = Math.max(30, Math.round(TOS.toNum(container.querySelector('#set-rc').value) || 150));
       TOS.state.settings.restIso = Math.max(20, Math.round(TOS.toNum(container.querySelector('#set-ri').value) || 75));
       TOS.state.settings.sound = container.querySelector('#set-sound').checked;
