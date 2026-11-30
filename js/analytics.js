@@ -11,6 +11,8 @@
     selectedChartIdx: -1,
     showAllStrengthHist: false,
     selectedEfIdx: -1,
+    selectedHrvIdx: -1,
+    selectedTsbIdx: -1,
     statsWindowDays: 7,       // 7 (výchozí týdenní objem) | 30 | 0 (vše)
     calYear: new Date().getFullYear(),
     calMonth: new Date().getMonth(), // 0-11
@@ -468,6 +470,117 @@
     return html;
   }
 
+  /* ==================== WELLNESS 28D MINI-GRAFY (HRV & TSB) ==================== */
+
+  function buildWellnessMiniSVG(points, mode, selectedIdx) {
+    const W = 560;
+    const H = 175;
+    const padL = 40;
+    const padR = 14;
+    const padT = 14;
+    const padB = 30;
+    const plotW = W - padL - padR;
+    const plotH = H - padT - padB;
+    const isHrv = mode === 'hrv';
+    const valOf = function (p) { return isHrv ? TOS.toNum(p.hrv) : TOS.toNum(p.tsb); };
+
+    if (!points.length) {
+      return '<div class="muted small" style="padding:12px 0;text-align:center">Za posledních 28 dní zatím nejsou data pro ' + (isHrv ? 'HRV' : 'TSB') + '.</div>';
+    }
+
+    const activeIdx = (selectedIdx >= 0 && selectedIdx < points.length) ? selectedIdx : (points.length - 1);
+    const vals = points.map(valOf);
+    let minV = Math.min.apply(null, vals);
+    let maxV = Math.max.apply(null, vals);
+    if (!isHrv) {
+      minV = Math.min(minV, 0);
+      maxV = Math.max(maxV, 0);
+    }
+    if (minV === maxV) {
+      minV -= 5;
+      maxV += 5;
+    } else {
+      const m = (maxV - minV) * 0.14;
+      minV -= m;
+      maxV += m;
+      if (isHrv) minV = Math.max(0, minV);
+    }
+    const range = maxV - minV || 1;
+    const avgVal = vals.reduce(function (a, b) { return a + b; }, 0) / vals.length;
+
+    function xAt(i) {
+      if (points.length === 1) return padL + plotW / 2;
+      return padL + (i / (points.length - 1)) * plotW;
+    }
+    function yAt(v) {
+      return padT + plotH - ((v - minV) / range) * plotH;
+    }
+
+    let svg = '<svg viewBox="0 0 ' + W + ' ' + H + '" xmlns="http://www.w3.org/2000/svg">';
+    for (let g = 0; g <= 3; g++) {
+      const val = minV + (range * (3 - g)) / 3;
+      const y = padT + (plotH * g) / 3;
+      svg += '<line x1="' + padL + '" y1="' + y.toFixed(1) + '" x2="' + (W - padR) + '" y2="' + y.toFixed(1) + '" stroke="#27344a" stroke-dasharray="3,3" stroke-width="1"/>';
+      svg += '<text x="' + (padL - 6) + '" y="' + (y + 4).toFixed(1) + '" fill="#94a3b8" font-size="10.5" text-anchor="end">' + Math.round(val) + '</text>';
+    }
+
+    // Referenční linka: průměr u HRV, nula (TSB = 0) u TSB
+    if (isHrv) {
+      const yAvg = yAt(avgVal);
+      svg += '<line x1="' + padL + '" y1="' + yAvg.toFixed(1) + '" x2="' + (W - padR) + '" y2="' + yAvg.toFixed(1) + '" stroke="#60a5fa" stroke-dasharray="4,4" stroke-width="1.2" opacity="0.7"/>';
+    } else {
+      const yZero = yAt(0);
+      svg += '<line x1="' + padL + '" y1="' + yZero.toFixed(1) + '" x2="' + (W - padR) + '" y2="' + yZero.toFixed(1) + '" stroke="#94a3b8" stroke-width="1.2" opacity="0.7"/>';
+    }
+
+    if (points.length > 1) {
+      const d = points.map(function (p, i) {
+        return (i === 0 ? 'M' : 'L') + xAt(i).toFixed(1) + ',' + yAt(valOf(p)).toFixed(1);
+      }).join(' ');
+      svg += '<path d="' + d + '" fill="none" stroke="' + (isHrv ? '#3b82f6' : '#a855f7') + '" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round"/>';
+    }
+
+    const labelStep = Math.max(1, Math.ceil(points.length / 6));
+    const attrName = isHrv ? 'data-hrv-pt' : 'data-tsb-pt';
+    points.forEach(function (p, i) {
+      const v = valOf(p);
+      const x = xAt(i);
+      const y = yAt(v);
+      const isSel = i === activeIdx;
+      const dotColor = isHrv
+        ? (v >= avgVal ? '#10b981' : '#f59e0b')
+        : (v >= 0 ? '#10b981' : (v < -20 ? '#ef4444' : '#f59e0b'));
+      svg += '<circle cx="' + x.toFixed(1) + '" cy="' + y.toFixed(1) + '" r="' + (isSel ? '5.5' : '3.5') + '" fill="' + dotColor + '" stroke="' + (isSel ? '#fff' : '#0b0f17') + '" stroke-width="1.5"/>';
+      svg += '<circle class="chart-point-hit" ' + attrName + '="' + i + '" cx="' + x.toFixed(1) + '" cy="' + y.toFixed(1) + '" r="14" fill="transparent"/>';
+      if (i === 0 || i === points.length - 1 || i % labelStep === 0) {
+        svg += '<text x="' + x.toFixed(1) + '" y="' + (H - 8) + '" fill="#94a3b8" font-size="10" text-anchor="middle">' + TOS.esc(TOS.formatDateShortCZ(p.date)) + '</text>';
+      }
+    });
+    svg += '</svg>';
+
+    const sel = points[activeIdx];
+    let tip = '';
+    if (sel) {
+      if (isHrv) {
+        tip = '<div class="chart-tooltip tabular">' +
+          '<span><strong>' + TOS.formatDateCZ(sel.date) + '</strong> • HRV <strong>' + Math.round(TOS.toNum(sel.hrv)) + ' ms</strong> (28d Ø ' + Math.round(avgVal) + ')</span>' +
+          '<span>' +
+            (TOS.toNum(sel.rhr) > 0 ? ('RHR ' + Math.round(TOS.toNum(sel.rhr)) + ' t/m') : '') +
+            (TOS.toNum(sel.sleepHours) > 0 ? (' • Spánek ' + TOS.round1(TOS.toNum(sel.sleepHours)) + ' h') : '') +
+          '</span>' +
+        '</div>';
+      } else {
+        const t = Math.round(TOS.toNum(sel.tsb));
+        tip = '<div class="chart-tooltip tabular">' +
+          '<span><strong>' + TOS.formatDateCZ(sel.date) + '</strong> • TSB <strong>' + (t > 0 ? '+' : '') + t + '</strong></span>' +
+          '<span>CTL ' + Math.round(TOS.toNum(sel.ctl)) + ' • ATL ' + Math.round(TOS.toNum(sel.atl)) + '</span>' +
+        '</div>';
+      }
+    }
+
+    return '<div class="chart-wrap">' + svg + '</div>' + tip;
+  }
+
   function renderSubStats(allLogs) {
     const rec = TOS.getRecoveryStatus();
     const today = TOS.todayISO();
@@ -505,6 +618,29 @@
           '<div class="stat-box"><div class="stat-val">' + rec.weeklyCounts.twoWeeksAgo + '</div><div class="stat-lbl">Před 2 týdny</div></div>' +
         '</div>' +
         (rec.lastSession ? '<div class="small muted" style="margin-top:8px">Poslední silový trénink: <strong>' + TOS.formatDateCZ(rec.lastSession.date) + '</strong> (' + TOS.esc(rec.lastSession.split || '—') + (rec.lastSession.gymName ? (' • ' + TOS.esc(rec.lastSession.gymName)) : '') + ')</div>' : '') +
+      '</div>';
+
+    // 1b. 28denní SVG mini-grafy HRV (rMSSD) a TSB (Form) z Intervals.icu
+    const rawWellness = (TOS.state.data.wellnessLogs || []).slice().sort(function (a, b) {
+      return String(a.date || '').localeCompare(String(b.date || ''));
+    });
+    const last28Wellness = rawWellness.filter(function (w) {
+      const d = TOS.daysBetween(w.date, today);
+      return d !== null && d >= 0 && d <= 28;
+    });
+    const hrvPts = last28Wellness.filter(function (w) { return TOS.toNum(w.hrv) > 0; });
+    const tsbPts = last28Wellness.filter(function (w) { return w.tsb !== null && w.tsb !== undefined && w.tsb !== ''; });
+
+    html +=
+      '<div class="card">' +
+        '<div class="row-between" style="margin-bottom:6px">' +
+          '<h3 class="card-title">Wellness trend — 28 dní (Intervals.icu)</h3>' +
+          '<span class="small muted tabular">' + last28Wellness.length + ' dnů</span>' +
+        '</div>' +
+        '<div class="small muted" style="font-weight:700;margin-top:4px">HRV (rMSSD, ms)</div>' +
+        buildWellnessMiniSVG(hrvPts, 'hrv', local.selectedHrvIdx) +
+        '<div class="small muted" style="font-weight:700;margin-top:12px">Forma (TSB)</div>' +
+        buildWellnessMiniSVG(tsbPts, 'tsb', local.selectedTsbIdx) +
       '</div>';
 
     // 2. Týdenní tonáž a týdenní frekvence (posledních 8 týdnů)
@@ -921,6 +1057,20 @@
       });
     });
 
+    container.querySelectorAll('[data-hrv-pt]').forEach(function (pt) {
+      pt.addEventListener('click', function () {
+        local.selectedHrvIdx = parseInt(pt.dataset.hrvPt, 10);
+        renderAnalytics(container);
+      });
+    });
+
+    container.querySelectorAll('[data-tsb-pt]').forEach(function (pt) {
+      pt.addEventListener('click', function () {
+        local.selectedTsbIdx = parseInt(pt.dataset.tsbPt, 10);
+        renderAnalytics(container);
+      });
+    });
+
     const toggleAllHist = container.querySelector('#btn-toggle-all-hist');
     if (toggleAllHist) {
       toggleAllHist.addEventListener('click', function () {
@@ -1260,12 +1410,13 @@
           '<button type="button" id="set-sync-now" class="btn btn-primary">Synchronizovat vše</button>' +
           '<button type="button" id="set-push-only" class="btn">Odeslat frontu (' + outbox.length + ')</button>' +
         '</div>' +
+        '<button type="button" id="set-sync-intervals" class="btn btn-gold btn-block" style="margin-top:8px">Stáhnout z Intervals.icu (14 dní)</button>' +
       '</div>';
 
     // Připojení API
     html +=
       '<div class="card">' +
-        '<h3 class="card-title" style="margin-bottom:10px">Google Apps Script API v2.1</h3>' +
+        '<h3 class="card-title" style="margin-bottom:10px">Google Apps Script API v2.3</h3>' +
         '<div class="field"><label>Web App URL (/exec)</label><input id="set-url" class="input" value="' + TOS.esc(s.apiUrl) + '"></div>' +
         '<div class="field"><label>API Token (uloží se jen lokálně)</label><input id="set-token" class="input" type="password" placeholder="Zadej svůj tajný API token" value="' + TOS.esc(s.apiToken) + '"></div>' +
         '<button type="button" id="set-save-api" class="btn btn-green btn-block">Uložit připojení & otestovat</button>' +
@@ -1285,7 +1436,11 @@
           '<div class="field"><label>Pauza těžké (s)</label><input id="set-rc" class="input tabular" type="number" value="' + s.restCompound + '"></div>' +
           '<div class="field"><label>Pauza izolace (s)</label><input id="set-ri" class="input tabular" type="number" value="' + s.restIso + '"></div>' +
         '</div>' +
-        '<div class="small muted" style="margin-bottom:10px">Váha těla slouží k přesnému výpočtu 1RM a grafů u dipů/shybů s přídavnou zátěží (BW + kg).</div>' +
+        '<label class="row small" style="margin-bottom:8px;cursor:pointer">' +
+          '<input id="set-bw-override" type="checkbox" ' + (s.bodyWeightManualOverride ? 'checked' : '') + ' style="width:18px;height:18px">' +
+          '<span>Ruční váha (nepřepisovat automaticky z Intervals.icu)</span>' +
+        '</label>' +
+        '<div class="small muted" style="margin-bottom:10px">Váha těla slouží k výpočtu systémové váhy (SW) u dipů/shybů v RAMP/PAPE zahřívání i pro 1RM.</div>' +
         '<div class="row-between" style="margin-bottom:8px">' +
           '<label class="row small" style="cursor:pointer"><input id="set-sound" type="checkbox" ' + (s.sound ? 'checked' : '') + ' style="width:18px;height:18px"> Zvukové signály</label>' +
           '<label class="row small" style="cursor:pointer"><input id="set-voice" type="checkbox" ' + (s.voice ? 'checked' : '') + ' style="width:18px;height:18px"> Český hlas</label>' +
@@ -1330,6 +1485,20 @@
     container.querySelector('#set-push-only').addEventListener('click', function () {
       TOS.pushOutbox(false);
     });
+    const ivSyncBtn = container.querySelector('#set-sync-intervals');
+    if (ivSyncBtn) {
+      ivSyncBtn.addEventListener('click', async function () {
+        ivSyncBtn.disabled = true;
+        const origTxt = ivSyncBtn.textContent;
+        ivSyncBtn.textContent = 'Stahuji z Intervals.icu...';
+        try {
+          await TOS.syncIntervals(14);
+        } finally {
+          ivSyncBtn.disabled = false;
+          ivSyncBtn.textContent = origTxt;
+        }
+      });
+    }
     container.querySelector('#set-save-api').addEventListener('click', function () {
       TOS.state.settings.apiUrl = container.querySelector('#set-url').value.trim();
       TOS.state.settings.apiToken = container.querySelector('#set-token').value.trim();
@@ -1343,6 +1512,7 @@
       const bwVal = Math.max(35, TOS.round1(TOS.toNum(container.querySelector('#set-bw').value) || 96));
       TOS.state.settings.bodyWeightKg = bwVal;
       TOS.state.settings.bodyweight = bwVal;
+      TOS.state.settings.bodyWeightManualOverride = container.querySelector('#set-bw-override').checked;
       TOS.state.settings.restCompound = Math.max(30, Math.round(TOS.toNum(container.querySelector('#set-rc').value) || 150));
       TOS.state.settings.restIso = Math.max(20, Math.round(TOS.toNum(container.querySelector('#set-ri').value) || 75));
       TOS.state.settings.sound = container.querySelector('#set-sound').checked;

@@ -548,6 +548,61 @@ button, input, select, textarea {
   color: #fcd34d;
 }
 
+/* ===== CNS & Readiness karta (Intervals.icu) ===== */
+.cns-card {
+  padding: 12px;
+}
+.cns-card.cns-green { border-color: rgba(16, 185, 129, 0.45); }
+.cns-card.cns-amber { border-color: rgba(245, 158, 11, 0.45); }
+.cns-card.cns-red { border-color: rgba(239, 68, 68, 0.5); }
+
+.cns-metrics {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+  margin-top: 8px;
+}
+@media (max-width: 420px) {
+  .cns-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+.cns-tile {
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  padding: 7px 8px;
+}
+.cns-val {
+  font-size: 15px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.25;
+}
+.cns-sub {
+  font-size: 11px;
+  color: var(--text-muted);
+  margin-top: 1px;
+}
+.cns-guidance {
+  margin-top: 8px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 600;
+  background: var(--surface-2);
+  border-left: 3px solid var(--text-muted);
+}
+.cns-guidance.cns-green { background: rgba(16, 185, 129, 0.1); border-left-color: var(--green); color: #6ee7b7; }
+.cns-guidance.cns-amber { background: rgba(245, 158, 11, 0.1); border-left-color: var(--gold); color: #fcd34d; }
+.cns-guidance.cns-red { background: rgba(239, 68, 68, 0.1); border-left-color: var(--red); color: #fca5a5; }
+
+.cns-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  display: inline-block;
+  flex: 0 0 auto;
+}
+
 .setup-box {
   margin-top: 8px;
   padding: 8px 10px;

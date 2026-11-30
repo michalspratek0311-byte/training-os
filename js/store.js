@@ -58,6 +58,7 @@
         vt1: 132,
         bodyWeightKg: 96,
         bodyweight: 96,
+        bodyWeightManualOverride: false,
         sound: true,
         voice: true,
         restCompound: 150,
@@ -84,6 +85,8 @@
         catalog: [],
         strengthLogs: [],
         activityLogs: [],
+        wellnessLogs: [],
+        latestWellness: null,
         big3Dates: []
       },
       outbox: []
@@ -94,6 +97,12 @@
     const def = createDefaultState();
     const p = parsed && typeof parsed === 'object' ? parsed : {};
     const pData = p.data && typeof p.data === 'object' ? p.data : {};
+    const rawWellness = Array.isArray(pData.wellnessLogs)
+      ? pData.wellnessLogs
+      : (pData.logs && Array.isArray(pData.logs.wellness) ? pData.logs.wellness : []);
+    const rawLatestWellness = pData.latestWellness && typeof pData.latestWellness === 'object'
+      ? pData.latestWellness
+      : null;
     const normalized = {
       settings: Object.assign({}, def.settings, p.settings || {}),
       ui: Object.assign({}, def.ui, p.ui || {}),
@@ -107,6 +116,8 @@
         catalog: Array.isArray(pData.catalog) ? pData.catalog : [],
         strengthLogs: Array.isArray(pData.strengthLogs) ? pData.strengthLogs : [],
         activityLogs: Array.isArray(pData.activityLogs) ? pData.activityLogs : [],
+        wellnessLogs: rawWellness,
+        latestWellness: rawLatestWellness,
         big3Dates: Array.isArray(pData.big3Dates) ? pData.big3Dates : []
       },
       outbox: Array.isArray(p.outbox) ? p.outbox : []
@@ -114,9 +125,14 @@
     if (!normalized.ui.activeSlotChoices || typeof normalized.ui.activeSlotChoices !== 'object') {
       normalized.ui.activeSlotChoices = {};
     }
-    // Sjednocení bodyWeightKg a bodyweight (výchozí 96 kg)
+    // Sjednocení bodyWeightKg a bodyweight (výchozí 96 kg; automaticky z latestWellness.weight bez ručního override)
     const pSet = p.settings || {};
-    if (pSet.bodyWeightKg !== undefined && toNum(pSet.bodyWeightKg) > 0) {
+    normalized.settings.bodyWeightManualOverride = !!pSet.bodyWeightManualOverride;
+    const wellnessW = rawLatestWellness ? toNum(rawLatestWellness.weight) : 0;
+    if (!normalized.settings.bodyWeightManualOverride && wellnessW >= 35) {
+      normalized.settings.bodyWeightKg = round1(wellnessW);
+      normalized.settings.bodyweight = normalized.settings.bodyWeightKg;
+    } else if (pSet.bodyWeightKg !== undefined && toNum(pSet.bodyWeightKg) > 0) {
       normalized.settings.bodyWeightKg = toNum(pSet.bodyWeightKg);
       normalized.settings.bodyweight = normalized.settings.bodyWeightKg;
     } else if (pSet.bodyweight !== undefined && toNum(pSet.bodyweight) > 0 && toNum(pSet.bodyweight) !== 80) {
@@ -1671,6 +1687,16 @@
         if (Array.isArray(json.catalog)) this.state.data.catalog = json.catalog;
         if (json.logs && Array.isArray(json.logs.strength)) this.state.data.strengthLogs = json.logs.strength;
         if (json.logs && Array.isArray(json.logs.activities)) this.state.data.activityLogs = json.logs.activities;
+        if (json.logs && Array.isArray(json.logs.wellness)) this.state.data.wellnessLogs = json.logs.wellness;
+        if (json.latestWellness !== undefined) {
+          this.state.data.latestWellness = (json.latestWellness && typeof json.latestWellness === 'object') ? json.latestWellness : null;
+          // Automatická aktualizace bodyWeightKg z Intervals.icu, pokud není zapnutý ruční override
+          const wVal = this.state.data.latestWellness ? toNum(this.state.data.latestWellness.weight) : 0;
+          if (!this.state.settings.bodyWeightManualOverride && wVal >= 35) {
+            this.state.settings.bodyWeightKg = round1(wVal);
+            this.state.settings.bodyweight = this.state.settings.bodyWeightKg;
+          }
+        }
         if (Array.isArray(json.big3Dates)) this.state.data.big3Dates = json.big3Dates;
 
         if (!this.state.ui.activeGymId && json.lastGymId) {
@@ -1702,6 +1728,82 @@
         }
       }
       return await this.pullFromServer(silent);
+    },
+
+    getCnsMeta: function (cnsStatus) {
+      const st = String(cnsStatus || 'neutral').toLowerCase();
+      if (st === 'green') {
+        return {
+          status: 'green',
+          badgeCls: 'badge-green',
+          color: 'var(--green)',
+          label: 'CNS připravena',
+          guidance: 'CNS připravena na plný HIT výkon (Top Set RIR 0–1).'
+        };
+      }
+      if (st === 'amber') {
+        return {
+          status: 'amber',
+          badgeCls: 'badge-gold',
+          color: 'var(--gold)',
+          label: 'Mírná únava CNS',
+          guidance: 'Mírná kumulace únavy — hlídej kvalitu PAPE pauz a techniku.'
+        };
+      }
+      if (st === 'red') {
+        return {
+          status: 'red',
+          badgeCls: 'badge-red',
+          color: 'var(--red)',
+          label: 'Zvýšená únava CNS',
+          guidance: 'Zvýšená únava CNS / nízké HRV — zvaž ubrat back-off sérii nebo držet RIR 2.'
+        };
+      }
+      return {
+        status: 'neutral',
+        badgeCls: '',
+        color: 'var(--text-muted)',
+        label: 'CNS neutrální',
+        guidance: 'Neutrální stav CNS — řiď se subjektivním pocitem a rozcvičením.'
+      };
+    },
+
+    syncIntervals: async function (days) {
+      const url = (this.state.settings.apiUrl || '').trim();
+      const token = (this.state.settings.apiToken || '').trim();
+      if (!url) {
+        toast('Nejdřív zadej URL Web App v záložce Sync.');
+        return { ok: false };
+      }
+      if (!navigator.onLine) {
+        toast('Jsi offline — nelze stáhnout data z Intervals.icu.');
+        return { ok: false, offline: true };
+      }
+      try {
+        toast('Stahuji wellness data z Intervals.icu...');
+        const res = await fetch(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+          body: JSON.stringify({
+            token: token,
+            items: [{ action: 'sync_intervals', days: days || 14 }]
+          })
+        });
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        const json = await res.json();
+        if (json.status !== 'ok') throw new Error(json.message || 'Chyba synchronizace Intervals.icu');
+
+        const pullRes = await this.syncAll(true);
+        if (pullRes && pullRes.ok) {
+          toast('Intervals.icu aktualizováno (' + (this.state.data.wellnessLogs || []).length + ' dnů wellness)');
+        } else {
+          toast('Intervals.icu staženo na server, ale nepodařilo se obnovit data.');
+        }
+        return { ok: true, response: json };
+      } catch (err) {
+        toast('Chyba Intervals.icu: ' + err.message, 3800);
+        return { ok: false, error: err.message };
+      }
     },
 
     /* ==================== RYCHLÝ PŘEPÍNAČ POSILOVNY V LIŠTĚ ==================== */

@@ -1786,6 +1786,86 @@
     );
   }
 
+  function renderCnsReadinessCardHtml() {
+    const w = TOS.state.data.latestWellness;
+    if (!w) {
+      return '<div class="card cns-card" style="padding:10px 12px">' +
+        '<div class="row-between" style="gap:8px">' +
+          '<div class="small muted"><strong>CNS & Readiness (Intervals.icu):</strong> zatím bez dat</div>' +
+          '<button type="button" class="btn btn-sm btn-ghost" id="btn-cns-open-sync">Stáhnout v Sync</button>' +
+        '</div>' +
+      '</div>';
+    }
+    const meta = TOS.getCnsMeta(w.cnsStatus);
+    const hrvVal = TOS.toNum(w.hrv);
+    const deltaPct = w.hrvDeltaPct !== null && w.hrvDeltaPct !== undefined && w.hrvDeltaPct !== ''
+      ? Math.round(TOS.toNum(w.hrvDeltaPct))
+      : null;
+    const deltaHtml = deltaPct !== null
+      ? (' <span style="font-size:12px;color:' + (deltaPct >= 0 ? 'var(--green)' : (deltaPct <= -8 ? 'var(--red)' : 'var(--gold)')) + '">(' + (deltaPct >= 0 ? '+' : '') + deltaPct + ' %)</span>')
+      : '';
+    const rhrVal = TOS.toNum(w.rhr);
+    const sleepH = TOS.toNum(w.sleepHours);
+    const sleepSc = TOS.toNum(w.sleepScore);
+    const tsbVal = w.tsb !== null && w.tsb !== undefined && w.tsb !== '' ? Math.round(TOS.toNum(w.tsb)) : null;
+    const ctlVal = TOS.toNum(w.ctl);
+    const atlVal = TOS.toNum(w.atl);
+    const tsbColor = tsbVal === null ? 'var(--text)' : (tsbVal >= 0 ? 'var(--green)' : (tsbVal < -20 ? 'var(--red)' : 'var(--gold)'));
+
+    return '<div class="card cns-card cns-' + meta.status + '">' +
+      '<div class="row-between">' +
+        '<div class="row-wrap" style="gap:6px">' +
+          '<span class="cns-dot" style="background:' + meta.color + '"></span>' +
+          '<strong style="font-size:14px">CNS & Readiness</strong>' +
+          '<span class="badge ' + meta.badgeCls + '">' + TOS.esc(meta.label) + '</span>' +
+        '</div>' +
+        '<span class="small muted tabular">' + TOS.formatDateShortCZ(w.date || w.hrvDate) + '</span>' +
+      '</div>' +
+      '<div class="cns-metrics">' +
+        '<div class="cns-tile">' +
+          '<div class="cns-sub">HRV</div>' +
+          '<div class="cns-val">' + (hrvVal > 0 ? (Math.round(hrvVal) + ' ms') : '—') + deltaHtml + '</div>' +
+          (TOS.toNum(w.hrv7dAvg) > 0 ? '<div class="cns-sub tabular">7d Ø ' + Math.round(TOS.toNum(w.hrv7dAvg)) + ' ms</div>' : '') +
+        '</div>' +
+        '<div class="cns-tile">' +
+          '<div class="cns-sub">RHR</div>' +
+          '<div class="cns-val">' + (rhrVal > 0 ? (Math.round(rhrVal) + ' t/m') : '—') + '</div>' +
+          (TOS.toNum(w.weight) > 0 ? '<div class="cns-sub tabular">' + TOS.round1(TOS.toNum(w.weight)) + ' kg</div>' : '') +
+        '</div>' +
+        '<div class="cns-tile">' +
+          '<div class="cns-sub">Spánek</div>' +
+          '<div class="cns-val">' + (sleepH > 0 ? (TOS.round1(sleepH) + ' h') : '—') + '</div>' +
+          (sleepSc > 0 ? '<div class="cns-sub tabular">Skóre ' + Math.round(sleepSc) + '</div>' : '') +
+        '</div>' +
+        '<div class="cns-tile">' +
+          '<div class="cns-sub">Forma (TSB)</div>' +
+          '<div class="cns-val" style="color:' + tsbColor + '">' + (tsbVal !== null ? ((tsbVal > 0 ? '+' : '') + tsbVal) : '—') + '</div>' +
+          ((ctlVal > 0 || atlVal > 0) ? '<div class="cns-sub tabular">CTL ' + Math.round(ctlVal) + ' • ATL ' + Math.round(atlVal) + '</div>' : '') +
+        '</div>' +
+      '</div>' +
+      '<div class="cns-guidance cns-' + meta.status + '">' + TOS.esc(meta.guidance) + '</div>' +
+    '</div>';
+  }
+
+  function renderStrengthCnsHeaderBadge() {
+    const w = TOS.state.data.latestWellness;
+    if (!w) return '';
+    const meta = TOS.getCnsMeta(w.cnsStatus);
+    const parts = [];
+    if (TOS.toNum(w.hrv) > 0) {
+      const d = w.hrvDeltaPct !== null && w.hrvDeltaPct !== undefined && w.hrvDeltaPct !== ''
+        ? (' (' + (TOS.toNum(w.hrvDeltaPct) >= 0 ? '+' : '') + Math.round(TOS.toNum(w.hrvDeltaPct)) + '%)')
+        : '';
+      parts.push('HRV ' + Math.round(TOS.toNum(w.hrv)) + ' ms' + d);
+    }
+    if (w.tsb !== null && w.tsb !== undefined && w.tsb !== '') {
+      const t = Math.round(TOS.toNum(w.tsb));
+      parts.push('TSB ' + (t > 0 ? '+' : '') + t);
+    }
+    if (!parts.length) return '';
+    return '<span class="badge ' + meta.badgeCls + ' tabular"><span class="cns-dot" style="background:' + meta.color + '"></span>' + TOS.esc(parts.join(' • ')) + '</span>';
+  }
+
   /* ==================== HLAVNÍ RENDER ZÁLOŽKY DNES ==================== */
 
   function renderWorkout(container) {
@@ -1820,7 +1900,7 @@
     });
     html += '</div>';
 
-    // 2. Karta aktivní fáze + autoregulace
+    // 2. Karta aktivní fáze + autoregulace + stručný CNS indikátor v hlavičce silového tréninku
     html +=
       '<div class="card">' +
         '<div class="card-header">' +
@@ -1828,6 +1908,7 @@
             '<div class="row-wrap" style="margin-bottom:4px">' +
               '<span class="badge badge-blue">' + TOS.esc(phase.phase) + '</span>' +
               '<span class="badge">' + TOS.esc(phase.unit) + '</span>' +
+              (splitKey ? renderStrengthCnsHeaderBadge() : '') +
             '</div>' +
             '<h2 class="card-title">' + TOS.esc(phase.focus) + '</h2>' +
           '</div>' +
@@ -1843,6 +1924,9 @@
           '</div>' +
         '</div>' +
       '</div>';
+
+    // 2b. Kompaktní CNS & Readiness karta z Intervals.icu
+    html += renderCnsReadinessCardHtml();
 
     // 3. Obsah podle typu fáze
     if (splitKey) {
@@ -1881,6 +1965,13 @@
     TOS.restTimer.syncExternalBar();
 
     // ==================== EVENT LISTENERS ====================
+    const cnsSyncBtn = container.querySelector('#btn-cns-open-sync');
+    if (cnsSyncBtn) {
+      cnsSyncBtn.addEventListener('click', function () {
+        TOS.switchTab('settings');
+      });
+    }
+
     const sugBtn = container.querySelector('#btn-accept-sug');
     if (sugBtn && suggestion) {
       sugBtn.addEventListener('click', function () {
