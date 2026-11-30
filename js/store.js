@@ -307,48 +307,105 @@
     return 2; // výchozí 2 pracovní série (Top + Back-off)
   }
 
+  function toOptNum(v) {
+    if (v === null || v === undefined || v === '') return null;
+    if (typeof v === 'number') return isNaN(v) ? null : v;
+    const n = parseFloat(String(v).replace(',', '.'));
+    return isNaN(n) ? null : n;
+  }
+
   /**
-   * Parsuje vytrvalostní metriky z jednoho záznamu Log_Aktivity
-   * (100% zpětně kompatibilní se stávajícím sloupcem "Hodnota / Čas" i novým formátem "80 min | 168 W | 129 bpm")
+   * Vrací vytrvalostní metriky z jednoho záznamu Log_Aktivity.
+   * Prioritně čte strukturovaná číselná pole z API v2.4 (avgHr, avgWatts, npWatts, ef, decouplingPct, durationMin),
+   * se zpětně kompatibilním fallbackem pro starší textové záznamy.
    */
   function parseEnduranceMetrics(act) {
-    const detail = String(act.detail || '');
-    const value = String(act.value !== undefined ? act.value : '');
-    const note = String(act.note || '');
+    const a = act || {};
+    const detail = String(a.detail || '');
+    const value = String(a.value !== undefined ? a.value : '');
+    const note = String(a.note || '');
     const combined = detail + ' ' + value + ' ' + note;
 
-    let durationMin = 0;
-    const minMatch = value.match(/(\d+(?:[.,]\d+)?)\s*min/i) || detail.match(/(\d+(?:[.,]\d+)?)\s*min/i);
-    if (minMatch) durationMin = Math.round(toNum(minMatch[1]));
-
-    let avgWatts = 0;
-    // Hledá např. "168 W" (ale ignoruje "100% MAP 360 W" pokud je tam výslovně MAP)
-    const wMatch = value.match(/(?:^|\|\s*|avg\s*)(\d+(?:[.,]\d+)?)\s*W\b/i);
-    if (wMatch && !/MAP\s*\d+\s*W/i.test(value)) {
-      avgWatts = Math.round(toNum(wMatch[1]));
-    } else if (/MAP/i.test(value)) {
-      const explicitAvg = value.match(/(\d+(?:[.,]\d+)?)\s*W\s*(?:\||$|avg)/i);
-      if (explicitAvg && value.indexOf('|') !== -1) avgWatts = Math.round(toNum(explicitAvg[1]));
+    const rawDur = toOptNum(a.durationMin);
+    let durationMin = rawDur !== null && rawDur > 0 ? Math.round(rawDur) : 0;
+    if (!durationMin) {
+      const minMatch = value.match(/(\d+(?:[.,]\d+)?)\s*min/i) || detail.match(/(\d+(?:[.,]\d+)?)\s*min/i);
+      if (minMatch) durationMin = Math.round(toNum(minMatch[1]));
     }
 
-    let avgHr = 0;
-    const hrMatch = value.match(/(\d+(?:[.,]\d+)?)\s*(?:bpm|t\/m|HR)/i) || note.match(/(\d+(?:[.,]\d+)?)\s*(?:bpm|t\/m)/i);
-    if (hrMatch) avgHr = Math.round(toNum(hrMatch[1]));
+    const rawAvgW = toOptNum(a.avgWatts);
+    let avgWatts = rawAvgW !== null && rawAvgW > 0 ? Math.round(rawAvgW) : 0;
+    if (!avgWatts) {
+      const wMatch = value.match(/(?:^|\|\s*|avg\s*)(\d+(?:[.,]\d+)?)\s*W\b/i);
+      if (wMatch && !/MAP\s*\d+\s*W/i.test(value)) {
+        avgWatts = Math.round(toNum(wMatch[1]));
+      } else if (/MAP/i.test(value)) {
+        const explicitAvg = value.match(/(\d+(?:[.,]\d+)?)\s*W\s*(?:\||$|avg)/i);
+        if (explicitAvg && value.indexOf('|') !== -1) avgWatts = Math.round(toNum(explicitAvg[1]));
+      }
+    }
+
+    const rawNpW = toOptNum(a.npWatts);
+    const npWatts = rawNpW !== null && rawNpW > 0 ? Math.round(rawNpW) : 0;
+
+    const rawHr = toOptNum(a.avgHr);
+    let avgHr = rawHr !== null && rawHr > 0 ? Math.round(rawHr) : 0;
+    if (!avgHr) {
+      const hrMatch = value.match(/(\d+(?:[.,]\d+)?)\s*(?:bpm|t\/m|HR)/i) || note.match(/(\d+(?:[.,]\d+)?)\s*(?:bpm|t\/m)/i);
+      if (hrMatch) avgHr = Math.round(toNum(hrMatch[1]));
+    }
+
+    const rawDec = toOptNum(a.decouplingPct);
+    const decouplingPct = rawDec !== null ? round1(rawDec) : null;
 
     let sport = 'Kolo';
     if (/běh|beh|run/i.test(combined)) sport = 'Běh';
     else if (/airbike|assault/i.test(combined)) sport = 'Airbike';
-    else if (/kompenz|dekompres|f7/i.test(combined + ' ' + (act.type || ''))) sport = 'Kompenzace';
+    else if (/kompenz|dekompres|f7/i.test(combined + ' ' + (a.type || ''))) sport = 'Kompenzace';
 
-    const ef = (avgWatts > 0 && avgHr > 0) ? round2(avgWatts / avgHr) : 0;
+    const rawEf = toOptNum(a.ef);
+    const ef = rawEf !== null && rawEf > 0
+      ? round2(rawEf)
+      : ((avgWatts > 0 && avgHr > 0) ? round2(avgWatts / avgHr) : ((npWatts > 0 && avgHr > 0) ? round2(npWatts / avgHr) : 0));
 
     return {
       durationMin: durationMin,
       avgWatts: avgWatts,
+      npWatts: npWatts,
       avgHr: avgHr,
+      decouplingPct: decouplingPct,
       sport: sport,
       ef: ef
     };
+  }
+
+  function computeActivityEf(act, powerMode) {
+    const m = parseEnduranceMetrics(act);
+    if (m.avgHr <= 0) return 0;
+    if (powerMode === 'np') {
+      const p = m.npWatts > 0 ? m.npWatts : m.avgWatts;
+      return p > 0 ? round2(p / m.avgHr) : 0;
+    }
+    const pAvg = m.avgWatts > 0 ? m.avgWatts : m.npWatts;
+    return pAvg > 0 ? round2(pAvg / m.avgHr) : 0;
+  }
+
+  function renderActivityMetricPills(act) {
+    const m = parseEnduranceMetrics(act);
+    const pills = [];
+    if (m.durationMin > 0) pills.push('<span class="badge tabular">' + m.durationMin + ' min</span>');
+    if (m.avgHr > 0) pills.push('<span class="badge badge-red tabular">' + m.avgHr + ' bpm</span>');
+    if (m.avgWatts > 0) pills.push('<span class="badge badge-gold tabular">' + m.avgWatts + ' W</span>');
+    if (m.npWatts > 0 && m.npWatts !== m.avgWatts) pills.push('<span class="badge badge-purple tabular">NP ' + m.npWatts + ' W</span>');
+    if (m.ef > 0) pills.push('<span class="badge badge-green tabular">EF ' + m.ef.toFixed(2) + '</span>');
+    if (m.decouplingPct !== null) {
+      const cls = m.decouplingPct <= 5 ? 'badge-green' : (m.decouplingPct <= 8 ? 'badge-gold' : 'badge-red');
+      pills.push('<span class="badge ' + cls + ' tabular">Drift ' + m.decouplingPct.toFixed(1) + ' %</span>');
+    }
+    if (!pills.length && act && act.value) {
+      pills.push('<span class="badge badge-gold tabular">' + esc(act.value) + '</span>');
+    }
+    return pills.join('');
   }
 
   /* ==================== AUDIO, HLAS & WAKE LOCK ==================== */
@@ -618,6 +675,8 @@
     isWeightedBodyweightName: isWeightedBodyweightName,
     parseTargetSetsCount: parseTargetSetsCount,
     parseEnduranceMetrics: parseEnduranceMetrics,
+    computeActivityEf: computeActivityEf,
+    renderActivityMetricPills: renderActivityMetricPills,
     normalizeState: normalizeState,
 
     // Hardware & UI
@@ -1725,6 +1784,15 @@
 
     logActivity: function (payload) {
       const dateStr = payload.date || todayISO();
+      const durVal = toOptNum(payload.durationMin);
+      const hrVal = toOptNum(payload.avgHr);
+      const wVal = toOptNum(payload.avgWatts);
+      const npVal = toOptNum(payload.npWatts);
+      const decVal = toOptNum(payload.decouplingPct);
+      const efVal = toOptNum(payload.ef) !== null
+        ? round2(toOptNum(payload.ef))
+        : ((wVal && wVal > 0 && hrVal && hrVal > 0) ? round2(wVal / hrVal) : null);
+
       const item = {
         id: payload.id || uid('act'),
         timestamp: new Date().toISOString(),
@@ -1734,7 +1802,13 @@
         detail: payload.detail || '',
         value: payload.value !== undefined ? payload.value : '',
         readiness: payload.readiness || this.state.ui.readiness,
-        note: payload.note || ''
+        note: payload.note || '',
+        durationMin: durVal !== null && durVal > 0 ? Math.round(durVal) : null,
+        avgHr: hrVal !== null && hrVal > 0 ? Math.round(hrVal) : null,
+        avgWatts: wVal !== null && wVal > 0 ? Math.round(wVal) : null,
+        npWatts: npVal !== null && npVal > 0 ? Math.round(npVal) : null,
+        ef: efVal,
+        decouplingPct: decVal !== null ? round1(decVal) : null
       };
       // Deduplikace Big 3 ve stejný den lokálně
       if (String(item.type).toLowerCase().indexOf('big3') !== -1) {
@@ -1766,6 +1840,34 @@
       if (patch.value !== undefined) rec.value = patch.value;
       if (patch.readiness !== undefined) rec.readiness = patch.readiness;
       if (patch.note !== undefined) rec.note = String(patch.note).trim();
+      if (patch.durationMin !== undefined) {
+        const d = toOptNum(patch.durationMin);
+        rec.durationMin = d !== null && d > 0 ? Math.round(d) : null;
+      }
+      if (patch.avgHr !== undefined) {
+        const h = toOptNum(patch.avgHr);
+        rec.avgHr = h !== null && h > 0 ? Math.round(h) : null;
+      }
+      if (patch.avgWatts !== undefined) {
+        const w = toOptNum(patch.avgWatts);
+        rec.avgWatts = w !== null && w > 0 ? Math.round(w) : null;
+      }
+      if (patch.npWatts !== undefined) {
+        const np = toOptNum(patch.npWatts);
+        rec.npWatts = np !== null && np > 0 ? Math.round(np) : null;
+      }
+      if (patch.decouplingPct !== undefined) {
+        const dec = toOptNum(patch.decouplingPct);
+        rec.decouplingPct = dec !== null ? round1(dec) : null;
+      }
+      if (patch.ef !== undefined) {
+        const ef = toOptNum(patch.ef);
+        rec.ef = ef !== null && ef > 0 ? round2(ef) : null;
+      } else if (rec.avgWatts > 0 && rec.avgHr > 0) {
+        rec.ef = round2(rec.avgWatts / rec.avgHr);
+      } else {
+        rec.ef = null;
+      }
 
       this.enqueue({
         action: 'update_activity',
@@ -1776,7 +1878,13 @@
         detail: rec.detail,
         value: rec.value,
         readiness: rec.readiness,
-        note: rec.note
+        note: rec.note,
+        durationMin: rec.durationMin !== undefined ? rec.durationMin : null,
+        avgHr: rec.avgHr !== undefined ? rec.avgHr : null,
+        avgWatts: rec.avgWatts !== undefined ? rec.avgWatts : null,
+        npWatts: rec.npWatts !== undefined ? rec.npWatts : null,
+        ef: rec.ef !== undefined ? rec.ef : null,
+        decouplingPct: rec.decouplingPct !== undefined ? rec.decouplingPct : null
       });
       this.renderActiveTab();
       return true;

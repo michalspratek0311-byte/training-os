@@ -457,6 +457,7 @@
         if (w > 0) parts.push(w + ' W');
         if (hr > 0) parts.push(hr + ' bpm');
         const valueStr = parts.join(' | ');
+        const efVal = (w > 0 && hr > 0) ? TOS.round2(w / hr) : null;
         const chosenDate = bodyEl.querySelector('#end-date').value || TOS.todayISO();
 
         if (editAct) {
@@ -464,7 +465,11 @@
             date: chosenDate,
             detail: detail,
             value: valueStr,
-            note: note
+            note: note,
+            durationMin: dur,
+            avgHr: hr > 0 ? hr : null,
+            avgWatts: w > 0 ? w : null,
+            ef: efVal
           });
           TOS.closeModal();
           TOS.toast('Aktivita upravena');
@@ -475,7 +480,11 @@
             phase: phase,
             detail: detail,
             value: valueStr,
-            note: note
+            note: note,
+            durationMin: dur,
+            avgHr: hr > 0 ? hr : null,
+            avgWatts: w > 0 ? w : null,
+            ef: efVal
           });
           TOS.closeModal();
           TOS.toast('Zapsáno: ' + detail + ' (' + valueStr + ')');
@@ -1637,9 +1646,10 @@
     return '<div style="margin-top:10px;border-top:1px solid var(--border);padding-top:8px">' +
       '<div class="small muted" style="font-weight:700;margin-bottom:4px">Dnes zapsáno (' + list.length + ') — klikni pro úpravu:</div>' +
       list.map(function (a) {
-        return '<div class="set-row" style="cursor:pointer;border-left:3px solid var(--green)" data-edit-act="' + TOS.esc(a.id) + '">' +
-          '<div><strong>' + TOS.esc(a.detail || a.type) + '</strong>' + (a.note ? '<div class="small muted">' + TOS.esc(a.note) + '</div>' : '') + '</div>' +
-          '<span class="badge badge-green tabular">' + TOS.esc(a.value || 'OK') + '</span>' +
+        return '<div class="set-row" style="cursor:pointer;border-left:3px solid var(--green);flex-direction:column;align-items:stretch;gap:5px" data-edit-act="' + TOS.esc(a.id) + '">' +
+          '<div class="row-between"><strong>' + TOS.esc(a.detail || a.type) + '</strong><span class="small muted">✎</span></div>' +
+          '<div class="row-wrap">' + TOS.renderActivityMetricPills(a) + '</div>' +
+          (a.note ? '<div class="small muted">' + TOS.esc(a.note) + '</div>' : '') +
         '</div>';
       }).join('') +
     '</div>';

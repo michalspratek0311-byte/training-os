@@ -12,6 +12,9 @@
     strengthWindowDays: 0,    // 0 = Vše, 90, 30
     showAllStrengthHist: false,
     selectedEfIdx: -1,
+    efPhaseFilter: 'z2',      // 'z2' (výchozí) | 'vo2' | 'all'
+    efPowerMode: 'avg',       // 'avg' (výchozí) | 'np'
+    efMin30: true,            // výchozí zapnuto (jen >= 30 min)
     selectedHrvIdx: -1,
     selectedTsbIdx: -1,
     statsWindowDays: 7,       // 7 (výchozí týdenní objem) | 30 | 0 (vše)
@@ -177,7 +180,7 @@
 
   /* ==================== INTERAKTIVNÍ SVG GRAF AEROBNÍ EFEKTIVITY (EF = W/HR) ==================== */
 
-  function buildEfSVG(points, selectedIdx) {
+  function buildEfSVG(points, selectedIdx, powerMode) {
     const W = 560;
     const H = 200;
     const padL = 44;
@@ -188,11 +191,14 @@
     const plotH = H - padT - padB;
 
     if (!points.length) {
-      return '<div class="muted small" style="padding:16px 0;text-align:center">Zapiš u F2 / F5 průměrné watty (W) i průměrný tep (t/m) a zobrazí se trend aerobní efektivity (EF = W / tep).</div>';
+      return '<div class="setup-box" style="margin:8px 0 2px;text-align:center">' +
+        'Pro zvolený filtr zatím nejsou žádné vytrvalostní aktivity s watty a tepem. ' +
+        'Zkus přepnout filtr fáze, vypnout „Jen ≥ 30 min“ nebo zapsat aktivitu s Avg W a Avg HR.' +
+      '</div>';
     }
 
     const activeIdx = (selectedIdx >= 0 && selectedIdx < points.length) ? selectedIdx : (points.length - 1);
-    const vals = points.map(function (p) { return p.ef; });
+    const vals = points.map(function (p) { return p.efVal; });
     let minV = Math.min.apply(null, vals);
     let maxV = Math.max.apply(null, vals);
     if (minV === maxV) {
@@ -203,7 +209,7 @@
       minV = Math.max(0, minV - m);
       maxV = maxV + m;
     }
-    const range = maxV - minV;
+    const range = maxV - minV || 0.1;
 
     function xAt(i) {
       if (points.length === 1) return padL + plotW / 2;
@@ -223,7 +229,7 @@
 
     if (points.length > 1) {
       const d = points.map(function (p, i) {
-        return (i === 0 ? 'M' : 'L') + xAt(i).toFixed(1) + ',' + yAt(p.ef).toFixed(1);
+        return (i === 0 ? 'M' : 'L') + xAt(i).toFixed(1) + ',' + yAt(p.efVal).toFixed(1);
       }).join(' ');
       svg += '<path d="' + d + '" fill="none" stroke="#10b981" stroke-width="2.8" stroke-linejoin="round" stroke-linecap="round"/>';
     }
@@ -231,7 +237,7 @@
     const labelStep = Math.max(1, Math.ceil(points.length / 6));
     points.forEach(function (p, i) {
       const x = xAt(i);
-      const y = yAt(p.ef);
+      const y = yAt(p.efVal);
       const isSel = i === activeIdx;
       svg += '<circle cx="' + x.toFixed(1) + '" cy="' + y.toFixed(1) + '" r="' + (isSel ? '6' : '4') + '" fill="#10b981" stroke="' + (isSel ? '#fff' : '#0b0f17') + '" stroke-width="1.8"/>';
       svg += '<circle class="chart-point-hit" data-ef-pt="' + i + '" cx="' + x.toFixed(1) + '" cy="' + y.toFixed(1) + '" r="15" fill="transparent"/>';
@@ -242,12 +248,17 @@
     svg += '</svg>';
 
     const sel = points[activeIdx];
-    const tip = sel
-      ? '<div class="chart-tooltip tabular">' +
-          '<span><strong>' + TOS.formatDateCZ(sel.date) + '</strong> • ' + TOS.esc(sel.detail) + '</span>' +
-          '<span><strong>EF ' + sel.ef.toFixed(2) + '</strong> (' + sel.avgWatts + ' W / ' + sel.avgHr + ' t/m)</span>' +
-        '</div>'
-      : '';
+    let tip = '';
+    if (sel) {
+      const powerText = powerMode === 'np' && sel.npWatts > 0
+        ? ('NP ' + sel.npWatts + ' W' + (sel.avgWatts > 0 ? (' / Avg ' + sel.avgWatts + ' W') : ''))
+        : (sel.avgWatts + ' W');
+      const driftText = sel.decouplingPct !== null ? (' • Drift ' + sel.decouplingPct.toFixed(1) + ' %') : '';
+      tip = '<div class="chart-tooltip tabular">' +
+        '<span><strong>' + TOS.formatDateCZ(sel.date) + '</strong> • ' + TOS.esc(sel.detail || sel.type) + '</span>' +
+        '<span><strong>EF ' + sel.efVal.toFixed(2) + '</strong> • ' + TOS.esc(powerText) + ' • ' + sel.avgHr + ' bpm' + TOS.esc(driftText) + '</span>' +
+      '</div>';
+    }
 
     return '<div class="chart-wrap">' + svg + '</div>' + tip;
   }
@@ -381,12 +392,27 @@
     return html;
   }
 
+  function classifyEnduranceBucket(a) {
+    const ph = String(a.phase || '').toUpperCase();
+    const t = String(a.type || '').toLowerCase();
+    const d = String(a.detail || '').toLowerCase();
+    if (ph === 'F2' || t === 'z2' || d.indexOf('zóna 2') !== -1 || d.indexOf('zona 2') !== -1 || /\bz2\b/.test(d)) {
+      return 'z2';
+    }
+    if (ph === 'F4' || ph === 'F5' || t.indexOf('vo2') !== -1 || t.indexOf('flush') !== -1 || t.indexOf('tempo') !== -1 ||
+      d.indexOf('vo2') !== -1 || d.indexOf('interval') !== -1 || d.indexOf('tempo') !== -1 || d.indexOf('flush') !== -1) {
+      return 'vo2';
+    }
+    return 'other';
+  }
+
   function renderSubEndurance() {
     const today = TOS.todayISO();
     const acts = (TOS.state.data.activityLogs || []).filter(function (a) {
       return String(a.type || '').toLowerCase().indexOf('big3') === -1;
     }).map(function (a) {
-      return Object.assign({}, a, TOS.parseEnduranceMetrics(a));
+      const m = TOS.parseEnduranceMetrics(a);
+      return Object.assign({}, a, m, { bucket: classifyEnduranceBucket(a) });
     }).sort(function (a, b) {
       return String(a.date).localeCompare(String(b.date));
     });
@@ -404,28 +430,90 @@
     const min30 = last30.reduce(function (acc, a) { return acc + (a.sport === 'Kompenzace' ? 0 : (a.durationMin || 0)); }, 0);
     const vo2_30 = last30.filter(function (a) { return String(a.type || '').toLowerCase().indexOf('vo2') !== -1 || a.phase === 'F4'; }).length;
 
-    const efPoints = acts.filter(function (a) { return a.ef > 0; });
-    const latestEf = efPoints.length ? efPoints[efPoints.length - 1].ef : 0;
+    // ===== Dedikovaný modul Aerobní efektivita (EF) =====
+    const eligibleEf = acts.filter(function (a) {
+      return a.avgHr > 0 && (a.avgWatts > 0 || a.npWatts > 0);
+    });
+
+    const filteredEf = eligibleEf.filter(function (a) {
+      if (local.efMin30 && a.durationMin > 0 && a.durationMin < 30) return false;
+      if (local.efPhaseFilter === 'z2' && a.bucket !== 'z2') return false;
+      if (local.efPhaseFilter === 'vo2' && a.bucket !== 'vo2') return false;
+      return true;
+    }).map(function (a) {
+      return Object.assign({}, a, { efVal: TOS.computeActivityEf(a, local.efPowerMode) });
+    }).filter(function (a) { return a.efVal > 0; });
+
+    const latestEf = filteredEf.length ? filteredEf[filteredEf.length - 1].efVal : 0;
+
+    // Průměr za posledních 30 dní vs. předchozích 30 dní (31–60 dní)
+    const efCurr30 = filteredEf.filter(function (p) {
+      const d = TOS.daysBetween(p.date, today);
+      return d !== null && d >= 0 && d <= 30;
+    });
+    const efPrev30 = filteredEf.filter(function (p) {
+      const d = TOS.daysBetween(p.date, today);
+      return d !== null && d > 30 && d <= 60;
+    });
+    const avg30 = efCurr30.length
+      ? TOS.round2(efCurr30.reduce(function (s, p) { return s + p.efVal; }, 0) / efCurr30.length)
+      : 0;
+    const avgPrev30 = efPrev30.length
+      ? TOS.round2(efPrev30.reduce(function (s, p) { return s + p.efVal; }, 0) / efPrev30.length)
+      : 0;
+    const efTrendPct = (avg30 > 0 && avgPrev30 > 0)
+      ? Math.round(((avg30 - avgPrev30) / avgPrev30) * 1000) / 10
+      : null;
+
+    // Průměrný srdeční drift (Pa:Hr %) pro Z2 aktivity
+    const z2DriftActs = acts.filter(function (a) {
+      if (a.bucket !== 'z2' || a.decouplingPct === null) return false;
+      if (local.efMin30 && a.durationMin > 0 && a.durationMin < 30) return false;
+      return true;
+    });
+    const avgZ2Drift = z2DriftActs.length
+      ? TOS.round1(z2DriftActs.reduce(function (s, a) { return s + a.decouplingPct; }, 0) / z2DriftActs.length)
+      : null;
+    const driftColor = avgZ2Drift === null ? 'var(--text)' : (avgZ2Drift <= 5 ? 'var(--green)' : (avgZ2Drift <= 8 ? 'var(--gold)' : 'var(--red)'));
 
     let html =
       '<div class="card">' +
-        '<h3 class="card-title" style="margin-bottom:10px">Přehled vytrvalosti</h3>' +
+        '<div class="row-between" style="margin-bottom:8px">' +
+          '<h3 class="card-title">Aerobní efektivita (EF)</h3>' +
+          '<span class="badge badge-green">' + (local.efPowerMode === 'np' ? 'NP / HR' : 'Avg W / HR') + '</span>' +
+        '</div>' +
+        '<div class="scroll-strip" style="margin-bottom:6px">' +
+          [{ id: 'z2', lbl: 'Z2 (F2)' }, { id: 'vo2', lbl: 'VO2max / Tempo (F4/F5)' }, { id: 'all', lbl: 'Vše s watty' }].map(function (f) {
+            return '<button type="button" class="chip ' + (local.efPhaseFilter === f.id ? 'active' : '') + '" data-ef-phase="' + f.id + '">' + f.lbl + '</button>';
+          }).join('') +
+        '</div>' +
+        '<div class="row-wrap" style="margin-bottom:10px">' +
+          '<button type="button" class="chip ' + (local.efPowerMode === 'avg' ? 'active-gold' : '') + '" style="padding:4px 10px;font-size:12px" data-ef-pmode="avg">Avg W / HR</button>' +
+          '<button type="button" class="chip ' + (local.efPowerMode === 'np' ? 'active-gold' : '') + '" style="padding:4px 10px;font-size:12px" data-ef-pmode="np">NP / HR</button>' +
+          '<button type="button" class="chip ' + (local.efMin30 ? 'active-gold' : '') + '" style="padding:4px 10px;font-size:12px" id="btn-ef-min30">' + (local.efMin30 ? '✓ ' : '') + 'Jen ≥ 30 min</button>' +
+        '</div>' +
+        '<div class="grid-3" style="margin-bottom:8px">' +
+          '<div class="stat-box"><div class="stat-val" style="color:var(--green)">' + (latestEf ? latestEf.toFixed(2) : '—') + '</div><div class="stat-lbl">Poslední EF</div></div>' +
+          '<div class="stat-box">' +
+            '<div class="stat-val">' + (avg30 ? avg30.toFixed(2) : '—') + '</div>' +
+            '<div class="stat-lbl">Ø 30 dní' +
+              (efTrendPct !== null ? (' <strong style="color:' + (efTrendPct >= 0 ? 'var(--green)' : 'var(--red)') + '">(' + (efTrendPct >= 0 ? '+' : '') + efTrendPct + ' %)</strong>') : '') +
+            '</div>' +
+          '</div>' +
+          '<div class="stat-box"><div class="stat-val" style="color:' + driftColor + '">' + (avgZ2Drift !== null ? (avgZ2Drift.toFixed(1) + ' %') : '—') + '</div><div class="stat-lbl">Ø Drift Z2 (Pa:Hr)</div></div>' +
+        '</div>' +
+        buildEfSVG(filteredEf, local.selectedEfIdx, local.efPowerMode) +
+      '</div>';
+
+    // Přehled objemu vytrvalosti
+    html +=
+      '<div class="card">' +
+        '<h3 class="card-title" style="margin-bottom:10px">Objem vytrvalosti</h3>' +
         '<div class="grid-3">' +
           '<div class="stat-box"><div class="stat-val">' + min7 + ' m</div><div class="stat-lbl">Objem 7 dní</div></div>' +
           '<div class="stat-box"><div class="stat-val">' + Math.round(min30 / 60 * 10) / 10 + ' h</div><div class="stat-lbl">Objem 30 dní</div></div>' +
-          '<div class="stat-box"><div class="stat-val" style="color:var(--green)">' + (latestEf ? latestEf.toFixed(2) : '—') + '</div><div class="stat-lbl">Poslední EF (W/HR)</div></div>' +
+          '<div class="stat-box"><div class="stat-val">' + vo2_30 + '×</div><div class="stat-lbl">VO2max (30d)</div></div>' +
         '</div>' +
-        '<div class="small muted" style="margin-top:8px">VO2max jednotek za 30 dní: <strong>' + vo2_30 + '×</strong> • Celkem zapsaných aktivit: <strong>' + acts.length + '</strong></div>' +
-      '</div>';
-
-    // Graf aerobní efektivity (EF = W / HR)
-    html +=
-      '<div class="card">' +
-        '<div class="row-between" style="margin-bottom:6px">' +
-          '<h3 class="card-title">Aerobní efektivita (EF = W / tep)</h3>' +
-          '<span class="badge badge-green">Rostoucí trend = lepší kondice</span>' +
-        '</div>' +
-        buildEfSVG(efPoints, local.selectedEfIdx) +
       '</div>';
 
     // Týdenní vytrvalostní objem (posledních 8 týdnů)
@@ -460,7 +548,7 @@
     }
     html += '</div>';
 
-    // Historie aktivit (kliknutím úprava/smazání)
+    // Historie aktivit se strukturovanými pilulkami metrik
     html += '<div class="section-label">Historie aktivit (' + acts.length + ') — klikni pro úpravu</div>';
     html += '<div class="card" style="padding:8px 12px">';
     if (!acts.length) {
@@ -468,16 +556,13 @@
     } else {
       acts.slice().reverse().slice(0, 25).forEach(function (a) {
         html +=
-          '<div class="set-row" style="cursor:pointer;border-left:3px solid var(--gold)" data-end-edit="' + TOS.esc(a.id) + '">' +
-            '<div>' +
-              '<div class="row-wrap">' +
-                '<span class="small muted tabular">' + TOS.formatDateCZ(a.date) + '</span>' +
-                '<strong>' + TOS.esc(a.detail || a.type) + '</strong>' +
-                (a.ef > 0 ? '<span class="badge badge-green tabular">EF ' + a.ef.toFixed(2) + '</span>' : '') +
-              '</div>' +
-              (a.note ? '<div class="small muted" style="margin-top:2px">' + TOS.esc(a.note) + '</div>' : '') +
+          '<div class="set-row" style="cursor:pointer;border-left:3px solid var(--gold);flex-direction:column;align-items:stretch;gap:5px" data-end-edit="' + TOS.esc(a.id) + '">' +
+            '<div class="row-between">' +
+              '<div class="row-wrap"><span class="small muted tabular">' + TOS.formatDateCZ(a.date) + '</span><strong>' + TOS.esc(a.detail || a.type) + '</strong></div>' +
+              '<span class="small muted">✎</span>' +
             '</div>' +
-            '<span class="badge badge-gold tabular">' + TOS.esc(a.value || 'OK') + '</span>' +
+            '<div class="row-wrap">' + TOS.renderActivityMetricPills(a) + '</div>' +
+            (a.note ? '<div class="small muted">' + TOS.esc(a.note) + '</div>' : '') +
           '</div>';
       });
     }
@@ -892,9 +977,10 @@
     } else {
       sel.activities.forEach(function (a) {
         html +=
-          '<div class="set-row" style="cursor:pointer;border-left:3px solid var(--gold)" data-cal-edit-act="' + TOS.esc(a.id) + '">' +
-            '<div><strong>' + TOS.esc(a.detail || a.type) + '</strong><div class="small muted">' + TOS.esc(a.phase) + (a.note ? (' • ' + TOS.esc(a.note)) : '') + '</div></div>' +
-            '<span class="badge badge-gold tabular">' + TOS.esc(a.value || 'OK') + '</span>' +
+          '<div class="set-row" style="cursor:pointer;border-left:3px solid var(--gold);flex-direction:column;align-items:stretch;gap:5px" data-cal-edit-act="' + TOS.esc(a.id) + '">' +
+            '<div class="row-between"><strong>' + TOS.esc(a.detail || a.type) + '</strong><span class="small muted">' + TOS.esc(a.phase) + ' ✎</span></div>' +
+            '<div class="row-wrap">' + TOS.renderActivityMetricPills(a) + '</div>' +
+            (a.note ? '<div class="small muted">' + TOS.esc(a.note) + '</div>' : '') +
           '</div>';
       });
       if (sel.strength.length) {
@@ -1072,6 +1158,31 @@
         renderAnalytics(container);
       });
     });
+
+    container.querySelectorAll('[data-ef-phase]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        local.efPhaseFilter = btn.dataset.efPhase;
+        local.selectedEfIdx = -1;
+        renderAnalytics(container);
+      });
+    });
+
+    container.querySelectorAll('[data-ef-pmode]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        local.efPowerMode = btn.dataset.efPmode;
+        local.selectedEfIdx = -1;
+        renderAnalytics(container);
+      });
+    });
+
+    const efMin30Btn = container.querySelector('#btn-ef-min30');
+    if (efMin30Btn) {
+      efMin30Btn.addEventListener('click', function () {
+        local.efMin30 = !local.efMin30;
+        local.selectedEfIdx = -1;
+        renderAnalytics(container);
+      });
+    }
 
     container.querySelectorAll('[data-hrv-pt]').forEach(function (pt) {
       pt.addEventListener('click', function () {
