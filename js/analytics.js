@@ -22,6 +22,9 @@
     selectedWeightIdx: -1,
     selectedSleepIdx: -1,
     statsWindowDays: 7,       // 7 (výchozí týdenní objem) | 30 | 0 (vše)
+    bodyMapIncludeEndurance: false,
+    selectedBodyZone: '',
+    lastStatsHeatMap: null,
     calYear: new Date().getFullYear(),
     calMonth: new Date().getMonth(), // 0-11
     calSelectedDate: TOS.todayISO(),
@@ -882,6 +885,36 @@
         }).join('') +
       '</div>';
 
+    // 3.0 Anatomická SVG mapa zatížení svalů (s frakčním objemem synergistů a volitelnou vytrvalostí)
+    if (window.TOSBodyMap) {
+      const scopedActivities = local.bodyMapIncludeEndurance
+        ? (TOS.state.data.activityLogs || []).filter(function (a) {
+            if (!local.statsWindowDays) return true;
+            const d = TOS.daysBetween(a.date, today);
+            return d !== null && d >= 0 && d <= local.statsWindowDays;
+          })
+        : [];
+      const bmScale = local.statsWindowDays === 7 ? 'week' : 'relative';
+      local.lastStatsHeatMap = window.TOSBodyMap.computeMuscleHeat(scopedLogs, {
+        includeEndurance: local.bodyMapIncludeEndurance,
+        activityLogs: scopedActivities
+      });
+      html +=
+        '<div class="card" id="bm-stats-card">' +
+          '<div class="row-between" style="margin-bottom:6px;gap:8px">' +
+            '<h3 class="card-title">Mapa zatížení svalů</h3>' +
+            '<button type="button" class="chip ' + (local.bodyMapIncludeEndurance ? 'active-gold' : '') + '" style="padding:3px 9px;font-size:11.5px" id="btn-bm-endurance">' +
+              (local.bodyMapIncludeEndurance ? '✓ ' : '') + '+ Vytrvalost' +
+            '</button>' +
+          '</div>' +
+          window.TOSBodyMap.renderBodyMapHtml(local.lastStatsHeatMap, {
+            scaleMode: bmScale,
+            selectedZone: local.selectedBodyZone,
+            detailId: 'bm-stats-detail'
+          }) +
+        '</div>';
+    }
+
     // 3a. Karta A — Vyváženost tréninku (3 poměrové lišty)
     const PUSH_PATTERNS = ['Horizontální tlak', 'Vertikální tlak', 'Tlakový vzor (ramena)', 'Alternativní tlak'];
     const PULL_PATTERNS = ['Vertikální tah', 'Horizontální tah'];
@@ -1544,6 +1577,20 @@
         renderAnalytics(container);
       });
     });
+
+    const bmEndBtn = container.querySelector('#btn-bm-endurance');
+    if (bmEndBtn) {
+      bmEndBtn.addEventListener('click', function () {
+        local.bodyMapIncludeEndurance = !local.bodyMapIncludeEndurance;
+        renderAnalytics(container);
+      });
+    }
+    const bmCard = container.querySelector('#bm-stats-card');
+    if (bmCard && window.TOSBodyMap && local.lastStatsHeatMap) {
+      window.TOSBodyMap.bindBodyMapInteractions(bmCard, local.lastStatsHeatMap, 'bm-stats-detail', function (zid) {
+        local.selectedBodyZone = zid;
+      });
+    }
   }
 
   /* ==================== ZÁLOŽKA KATALOG CVIKŮ ==================== */

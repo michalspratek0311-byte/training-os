@@ -1,0 +1,7 @@
+# Pravidla projektu Training OS
+- Jazyk UI a komentářů: čeština.
+- Stack: Vanilla JS, HTML, CSS (bez build kroku / bundlerů, čistý ES6+ pro GitHub Pages).
+- Service Worker: Při každé úpravě jakéhokoli `.js`, `.html` nebo `.css` souboru VŽDY zvedni verzi `CACHE_NAME` v `@sw.js` o +1 patch (např. v2.1.8 -> v2.1.9).
+- Synchronizace: Offline-first přes localStorage outbox frontu -> Google Apps Script API v2.5 (`Content-Type: text/plain;charset=utf-8`, zdroj backendu `backend/code.gs`).
+- Master Sheet listy: `Posilovny`, `Katalog_Cviku`, `Plan_Sloty`, `Log_Treninku`, `Log_Aktivity`, `Log_Wellness` (Intervals.icu).
+- Nikdy neměň strukturu payloadu pro `log_set`, `update_set`, `delete_set`, `log_activity`, `update_activity`, `delete_activity` a `sync_intervals` bez explicitního zadání.

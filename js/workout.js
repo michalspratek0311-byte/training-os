@@ -1979,6 +1979,18 @@
         '</div>')
       : '<div class="setup-box" style="margin-top:0;margin-bottom:14px"><span class="small muted">Dnes udržena výkonnost na úrovni minulého tréninku bez váhového či opakovacího posunu.</span></div>';
 
+    const finishHeat = window.TOSBodyMap ? window.TOSBodyMap.computeMuscleHeat(todayLogs, { includeEndurance: false }) : null;
+    const finishBodyMapHtml = (finishHeat && todayLogs.length > 0)
+      ? ('<div style="margin-bottom:14px">' +
+          '<div class="small muted" style="font-weight:700;margin-bottom:4px">Zatížené svaly v tomto tréninku</div>' +
+          window.TOSBodyMap.renderBodyMapHtml(finishHeat, {
+            scaleMode: 'session',
+            detailId: 'bm-finish-detail',
+            compact: true
+          }) +
+        '</div>')
+      : '';
+
     const html =
       '<div class="grid-3" style="margin-bottom:12px">' +
         '<div class="stat-box"><div class="stat-val">' + todayLogs.length + '</div><div class="stat-lbl">Sérií</div></div>' +
@@ -1993,9 +2005,13 @@
           : '<div class="small muted" style="margin-top:3px">První kompletní záznam tohoto splitu pro budoucí srovnání.</div>') +
       '</div>' +
       shiftsHtml +
+      finishBodyMapHtml +
       '<button type="button" id="btn-finish-next" class="btn btn-green btn-block">Přepnout na ' + TOS.esc(nextPhase ? nextPhase.phase : ('F' + (nextIdx + 1))) + ' & synchronizovat</button>';
 
     TOS.openModal('Souhrn tréninku — ' + phaseCode, html, function (bodyEl) {
+      if (finishHeat && window.TOSBodyMap) {
+        window.TOSBodyMap.bindBodyMapInteractions(bodyEl, finishHeat, 'bm-finish-detail');
+      }
       bodyEl.querySelector('#btn-finish-next').addEventListener('click', function () {
         TOS.state.ui.currentPhaseIdx = nextIdx;
         TOS.save();
