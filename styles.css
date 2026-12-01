@@ -982,3 +982,160 @@ details summary {
   list-style: none;
 }
 details summary::-webkit-details-marker { display: none; }
+
+/* ===== Etapa 1: Tabulkové série, mikro-šipky, RIR pilulky, Vyváženost, Radar & HIT audit ===== */
+.sets-table {
+  margin-top: 8px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--surface-2);
+}
+.sets-head {
+  display: grid;
+  grid-template-columns: 74px minmax(0, 1fr) minmax(0, 0.9fr) 58px;
+  gap: 6px;
+  padding: 6px 10px;
+  background: rgba(255, 255, 255, 0.03);
+  border-bottom: 1px solid var(--border);
+  font-size: 10.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+}
+.sets-item {
+  border-bottom: 1px solid var(--border);
+  border-left: 3px solid transparent;
+}
+.sets-item:last-child { border-bottom: none; }
+.sets-item.top-set { border-left-color: var(--gold); }
+.sets-item.backoff-set { border-left-color: var(--accent); }
+.sets-item.is-progress { background: rgba(16, 185, 129, 0.05); }
+.sets-row {
+  display: grid;
+  grid-template-columns: 74px minmax(0, 1fr) minmax(0, 0.9fr) 58px;
+  gap: 6px;
+  align-items: center;
+  padding: 8px 10px;
+  cursor: pointer;
+}
+.sets-cell {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  min-width: 0;
+  font-size: 13.5px;
+}
+.sets-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 0 10px 8px;
+}
+.sets-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 0 10px 8px;
+}
+.prog-arrow {
+  display: inline-flex;
+  align-items: center;
+  font-size: 11px;
+  font-weight: 800;
+  line-height: 1.1;
+  padding: 1px 5px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+.prog-weight {
+  color: #fca5a5;
+  background: rgba(239, 68, 68, 0.16);
+  border: 1px solid rgba(239, 68, 68, 0.35);
+}
+.prog-reps {
+  color: #93c5fd;
+  background: rgba(59, 130, 246, 0.16);
+  border: 1px solid rgba(59, 130, 246, 0.35);
+}
+.rir-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  font-weight: 800;
+  padding: 2px 7px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+.rir-0 { color: #fca5a5; background: rgba(239, 68, 68, 0.18); border: 1px solid rgba(239, 68, 68, 0.4); }
+.rir-1 { color: #fcd34d; background: rgba(245, 158, 11, 0.18); border: 1px solid rgba(245, 158, 11, 0.4); }
+.rir-2 { color: #93c5fd; background: rgba(59, 130, 246, 0.18); border: 1px solid rgba(59, 130, 246, 0.4); }
+.rir-3 { color: #6ee7b7; background: rgba(16, 185, 129, 0.18); border: 1px solid rgba(16, 185, 129, 0.4); }
+
+/* Vyváženost tréninku (50:50 lišty) */
+.balance-item { margin-bottom: 12px; }
+.balance-item:last-child { margin-bottom: 0; }
+.balance-bar {
+  position: relative;
+  display: flex;
+  height: 12px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  margin: 5px 0 3px;
+}
+.balance-mid {
+  position: absolute;
+  left: 50%;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  background: rgba(255, 255, 255, 0.55);
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+
+/* 6osý SVG Radar */
+.radar-wrap {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  padding: 4px 0;
+}
+.radar-wrap svg {
+  width: 100%;
+  max-width: 340px;
+  height: auto;
+  display: block;
+}
+
+/* HIT audit RIR segmentovaná lišta */
+.rir-seg-bar {
+  display: flex;
+  height: 14px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  margin: 6px 0 8px;
+}
+.rir-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+.rir-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  margin-right: 4px;
+}

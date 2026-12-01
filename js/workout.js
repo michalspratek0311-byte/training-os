@@ -1457,7 +1457,11 @@
 
     if (exTodaySets.length > 0) {
       const hasBackoffToday = exTodaySets.some(function (x) { return x.setType === 'Back-off Set'; });
-      html += '<div style="margin-top:8px">';
+      html +=
+        '<div class="sets-table">' +
+          '<div class="sets-head">' +
+            '<span>Typ</span><span>Kg</span><span>Opak.</span><span style="text-align:right">RIR</span>' +
+          '</div>';
       exTodaySets.forEach(function (s) {
         const isTop = s.setType === 'Top Set';
         const setExId = s.exerciseId || ex.id;
@@ -1465,25 +1469,47 @@
         const boW = s.weight > 0 ? Math.max(0, Math.round((s.weight * 0.85) / 2.5) * 2.5) : 0;
         const boR = Math.max(1, Math.round(TOS.toNum(s.reps) || 8) + 2);
         const showQuickBo = isTop && !hasBackoffToday && boW > 0;
+
+        const kgTxt = s.weight <= 0 ? 'BW' : (s.usesBW ? ('+' + s.weight) : String(s.weight));
+        const wArrow = s.weightUp
+          ? ('<span class="prog-arrow prog-weight" title="Minule ' + (s.prevWeight !== null ? (s.prevWeight + ' kg') : '—') + '">↑ +' + s.deltaWeight + '</span>')
+          : '';
+        const rArrow = s.repsUp
+          ? ('<span class="prog-arrow prog-reps" title="Minule ' + (s.prevReps !== null ? (s.prevReps + ' op.') : '—') + '">↑ +' + s.deltaReps + '</span>')
+          : '';
+        const rirRaw = s.rir !== undefined && s.rir !== '' ? String(s.rir).trim() : '';
+        const rirNum = rirRaw !== '' ? parseInt(rirRaw, 10) : NaN;
+        const rirCls = isNaN(rirNum) ? '' : (rirNum <= 0 ? 'rir-0' : (rirNum === 1 ? 'rir-1' : (rirNum === 2 ? 'rir-2' : 'rir-3')));
+        const rirHtml = rirRaw !== ''
+          ? ('<span class="rir-pill ' + rirCls + '">RIR ' + TOS.esc(rirRaw) + '</span>')
+          : '<span class="small muted">—</span>';
+
+        const hasMeta = s.isPR || s.e1rm > 0 || diffEx || (s.setupNote && s.setupNote !== ex.machineSetup);
+
         html +=
-          '<div class="set-row ' + (isTop ? 'top-set' : 'backoff-set') + (s.isProgress ? ' is-progress' : '') + '">' +
-            '<div style="cursor:pointer;flex:1" data-edit-set="' + TOS.esc(s.id) + '" data-edit-ex="' + TOS.esc(setExId) + '">' +
-              '<div class="row-wrap">' +
-                '<span class="badge ' + (isTop ? 'badge-gold' : 'badge-blue') + '">' + TOS.esc(s.setType) + '</span>' +
-                '<strong class="tabular">' + TOS.esc(s.perfText) + '</strong>' +
-                (s.isPR ? '<span class="badge badge-gold">Nové PR</span>' : '') +
-                (s.isProgress ? '<span class="badge badge-green">↑ Progres</span>' : '') +
-              '</div>' +
-              (diffEx ? '<div class="small muted" style="margin-top:2px">Cvik: ' + TOS.esc(s.exerciseName) + '</div>' : '') +
-              (s.e1rm > 0 ? '<div class="small muted tabular" style="margin-top:2px">1RM: ' + s.e1rm + ' kg • Tonáž: ' + s.tonnage + ' kg</div>' : '') +
-              (s.setupNote && s.setupNote !== ex.machineSetup ? '<div class="small muted" style="margin-top:2px">📝 ' + TOS.esc(s.setupNote) + '</div>' : '') +
+          '<div class="sets-item ' + (isTop ? 'top-set' : 'backoff-set') + (s.isProgress ? ' is-progress' : '') + '">' +
+            '<div class="sets-row" data-edit-set="' + TOS.esc(s.id) + '" data-edit-ex="' + TOS.esc(setExId) + '">' +
+              '<div class="sets-cell"><span class="badge ' + (isTop ? 'badge-gold' : 'badge-blue') + '" style="font-size:10.5px;padding:2px 6px">' + (isTop ? 'Top' : 'Back-off') + '</span></div>' +
+              '<div class="sets-cell tabular"><strong>' + TOS.esc(kgTxt) + '</strong>' + wArrow + '</div>' +
+              '<div class="sets-cell tabular"><strong>' + s.reps + '</strong>' + rArrow + '</div>' +
+              '<div class="sets-cell" style="justify-content:flex-end">' + rirHtml + '</div>' +
             '</div>' +
-            (isTop
-              ? ('<div class="row" style="gap:5px;flex:0 0 auto">' +
-                  (showQuickBo ? '<button type="button" class="btn btn-sm btn-green tabular" data-backoff-quick="' + TOS.esc(ex.id) + '"' + slotAttr + ' data-bo-w="' + boW + '" data-bo-r="' + boR + '" title="Rychle zapsat Back-off −15 %">✓ ' + boW + '×' + boR + '</button>' : '') +
-                  '<button type="button" class="btn btn-sm" data-backoff-ex="' + TOS.esc(ex.id) + '"' + slotAttr + '>+ Back-off</button>' +
-                '</div>')
-              : '<button type="button" class="btn btn-sm btn-ghost" data-edit-set="' + TOS.esc(s.id) + '" data-edit-ex="' + TOS.esc(setExId) + '">Upravit</button>') +
+            (hasMeta ? (
+              '<div class="sets-meta" style="cursor:pointer" data-edit-set="' + TOS.esc(s.id) + '" data-edit-ex="' + TOS.esc(setExId) + '">' +
+                '<div class="row-wrap" style="gap:5px">' +
+                  (s.isPR ? '<span class="badge badge-gold">Nové PR</span>' : '') +
+                  (s.e1rm > 0 ? '<span class="small muted tabular">1RM: ' + s.e1rm + ' kg • ' + s.tonnage + ' kg</span>' : '') +
+                  (diffEx ? '<span class="small muted">Cvik: ' + TOS.esc(s.exerciseName) + '</span>' : '') +
+                '</div>' +
+                (s.setupNote && s.setupNote !== ex.machineSetup ? '<div class="small muted" style="width:100%">📝 ' + TOS.esc(s.setupNote) + '</div>' : '') +
+              '</div>'
+            ) : '') +
+            (isTop ? (
+              '<div class="sets-actions">' +
+                (showQuickBo ? '<button type="button" class="btn btn-sm btn-green tabular" data-backoff-quick="' + TOS.esc(ex.id) + '"' + slotAttr + ' data-bo-w="' + boW + '" data-bo-r="' + boR + '" title="Rychle zapsat Back-off −15 %">✓ ' + boW + '×' + boR + '</button>' : '') +
+                '<button type="button" class="btn btn-sm" data-backoff-ex="' + TOS.esc(ex.id) + '"' + slotAttr + '>+ Back-off</button>' +
+              '</div>'
+            ) : '') +
           '</div>';
       });
       html += '</div>';
@@ -1920,19 +1946,53 @@
     const nextIdx = (idx + 1) % (schedule.length || 7);
     const nextPhase = schedule[nextIdx];
 
+    // Posuny v tomto tréninku (unikátní cviky s weightUp nebo repsUp)
+    const shiftsByEx = {};
+    todayLogs.forEach(function (l) {
+      if (!l.weightUp && !l.repsUp) return;
+      const k = l.machineKey || l.exerciseName;
+      const cur = shiftsByEx[k];
+      if (!cur || (l.setType === 'Top Set' && cur.setType !== 'Top Set') || (l.weightUp && !cur.weightUp)) {
+        shiftsByEx[k] = l;
+      }
+    });
+    const shiftItems = Object.values(shiftsByEx);
+    const shiftsHtml = shiftItems.length
+      ? ('<div style="margin-bottom:14px">' +
+          '<div class="small muted" style="font-weight:700;margin-bottom:6px">Posuny v tomto tréninku (' + shiftItems.length + ')</div>' +
+          shiftItems.map(function (s) {
+            const badges = [];
+            if (s.weightUp) {
+              const dStr = String(s.deltaWeight).replace('.', ',');
+              const pStr = String(s.prevWeight).replace('.', ',');
+              const wStr = String(s.weight).replace('.', ',');
+              badges.push('<span class="prog-arrow prog-weight">↑ +' + dStr + ' kg (' + pStr + ' → ' + wStr + ' kg)</span>');
+            }
+            if (s.repsUp) {
+              badges.push('<span class="prog-arrow prog-reps">↑ +' + s.deltaReps + ' op. (' + s.prevReps + ' → ' + s.reps + ' op.)</span>');
+            }
+            return '<div class="set-row" style="flex-direction:column;align-items:stretch;gap:4px">' +
+              '<div class="row-between"><strong>' + TOS.esc(s.exerciseName) + '</strong><span class="small muted">' + TOS.esc(s.setType) + '</span></div>' +
+              '<div class="row-wrap tabular">' + badges.join('') + '</div>' +
+            '</div>';
+          }).join('') +
+        '</div>')
+      : '<div class="setup-box" style="margin-top:0;margin-bottom:14px"><span class="small muted">Dnes udržena výkonnost na úrovni minulého tréninku bez váhového či opakovacího posunu.</span></div>';
+
     const html =
       '<div class="grid-3" style="margin-bottom:12px">' +
         '<div class="stat-box"><div class="stat-val">' + todayLogs.length + '</div><div class="stat-lbl">Sérií</div></div>' +
         '<div class="stat-box"><div class="stat-val">' + todayExCount + '</div><div class="stat-lbl">Cviků</div></div>' +
         '<div class="stat-box"><div class="stat-val" style="color:var(--gold)">' + todayPRs + '</div><div class="stat-lbl">Nových PR</div></div>' +
       '</div>' +
-      '<div class="setup-box" style="margin-top:0;margin-bottom:14px">' +
+      '<div class="setup-box" style="margin-top:0;margin-bottom:12px">' +
         '<div><strong>Celková tonáž:</strong> <span class="tabular">' + Math.round(todayTon).toLocaleString('cs-CZ') + ' kg</span></div>' +
         (diffPct !== null
           ? '<div style="margin-top:3px">Oproti minulému ' + TOS.esc(splitKey) + ' (' + TOS.formatDateShortCZ(prevDate) + '): ' +
             '<strong style="color:' + (diffPct >= 0 ? 'var(--green)' : 'var(--gold)') + '">' + (diffPct >= 0 ? '+' : '') + diffPct + ' %</strong></div>'
           : '<div class="small muted" style="margin-top:3px">První kompletní záznam tohoto splitu pro budoucí srovnání.</div>') +
       '</div>' +
+      shiftsHtml +
       '<button type="button" id="btn-finish-next" class="btn btn-green btn-block">Přepnout na ' + TOS.esc(nextPhase ? nextPhase.phase : ('F' + (nextIdx + 1))) + ' & synchronizovat</button>';
 
     TOS.openModal('Souhrn tréninku — ' + phaseCode, html, function (bodyEl) {

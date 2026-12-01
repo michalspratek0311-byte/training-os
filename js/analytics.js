@@ -372,14 +372,22 @@
     html += '<div class="section-label">Historie Top Setů (' + reversedLogs.length + ') — klikni pro úpravu</div>';
     html += '<div class="card" style="padding:8px 12px">';
     visibleLogs.forEach(function (l) {
+      const wArrow = l.weightUp
+        ? ('<span class="prog-arrow prog-weight" title="Minule ' + (l.prevWeight !== null ? (l.prevWeight + ' kg') : '—') + '">↑ +' + l.deltaWeight + ' kg</span>')
+        : '';
+      const rArrow = l.repsUp
+        ? ('<span class="prog-arrow prog-reps" title="Minule ' + (l.prevReps !== null ? (l.prevReps + ' op.') : '—') + '">↑ +' + l.deltaReps + ' op.</span>')
+        : '';
       html +=
         '<div class="set-row top-set' + (l.isProgress ? ' is-progress' : '') + '" style="cursor:pointer" data-hist-edit="' + TOS.esc(l.id) + '">' +
           '<div>' +
             '<div class="row-wrap">' +
               '<span class="small muted tabular">' + TOS.formatDateCZ(l.date) + '</span>' +
               '<strong class="tabular">' + TOS.esc(l.perfText) + '</strong>' +
+              wArrow +
+              rArrow +
               (l.isAllTimeBest ? '<span class="badge badge-gold">PR</span>' : '') +
-              (l.isProgress ? '<span class="badge badge-green">↑ Progres</span>' : '') +
+              (!wArrow && !rArrow && l.isProgress ? '<span class="badge badge-green">↑ Progres</span>' : '') +
             '</div>' +
             (l.setupNote ? '<div class="small muted" style="margin-top:2px">' + TOS.esc(l.setupNote) + '</div>' : '') +
           '</div>' +
@@ -872,6 +880,185 @@
         [{ d: 7, l: 'Posledních 7 dní' }, { d: 30, l: 'Posledních 30 dní' }, { d: 0, l: 'Celá historie' }].map(function (o) {
           return '<button type="button" class="chip ' + (local.statsWindowDays === o.d ? 'active' : '') + '" data-swin="' + o.d + '">' + o.l + '</button>';
         }).join('') +
+      '</div>';
+
+    // 3a. Karta A — Vyváženost tréninku (3 poměrové lišty)
+    const PUSH_PATTERNS = ['Horizontální tlak', 'Vertikální tlak', 'Tlakový vzor (ramena)', 'Alternativní tlak'];
+    const PULL_PATTERNS = ['Vertikální tah', 'Horizontální tah'];
+    let pushSets = 0, pullSets = 0, quadSets = 0, hamSets = 0, triSets = 0, biSets = 0;
+    scopedLogs.forEach(function (l) {
+      const pat = l.catalogPattern || '';
+      if (PUSH_PATTERNS.indexOf(pat) !== -1) pushSets++;
+      else if (PULL_PATTERNS.indexOf(pat) !== -1) pullSets++;
+      if (l.muscle === 'Kvadricepsy') quadSets++;
+      else if (l.muscle === 'Hamstringy') hamSets++;
+      else if (l.muscle === 'Triceps') triSets++;
+      else if (l.muscle === 'Biceps') biSets++;
+    });
+
+    function renderBalanceRow(title, leftLbl, leftCnt, rightLbl, rightCnt) {
+      const tot = leftCnt + rightCnt;
+      if (tot === 0) {
+        return '<div class="balance-item">' +
+          '<div class="row-between"><strong class="small">' + TOS.esc(title) + '</strong><span class="badge">Bez dat v období</span></div>' +
+          '<div class="balance-bar"><div class="balance-mid"></div></div>' +
+          '<div class="row-between small muted"><span>' + TOS.esc(leftLbl) + ': 0</span><span>' + TOS.esc(rightLbl) + ': 0</span></div>' +
+        '</div>';
+      }
+      const leftPct = Math.round((leftCnt / tot) * 100);
+      const rightPct = 100 - leftPct;
+      let statusCls = 'badge-red', statusTxt = 'Nerovnováha';
+      if (leftPct >= 45 && leftPct <= 55) { statusCls = 'badge-green'; statusTxt = 'Vyvážené'; }
+      else if (leftPct >= 38 && leftPct <= 62) { statusCls = 'badge-gold'; statusTxt = 'Mírná převaha'; }
+
+      return '<div class="balance-item">' +
+        '<div class="row-between" style="gap:6px">' +
+          '<strong class="small">' + TOS.esc(title) + '</strong>' +
+          '<div class="row" style="gap:6px"><span class="small muted tabular">' + leftPct + ' : ' + rightPct + '</span><span class="badge ' + statusCls + '">' + statusTxt + '</span></div>' +
+        '</div>' +
+        '<div class="balance-bar">' +
+          '<div style="width:' + leftPct + '%;background:var(--accent)"></div>' +
+          '<div style="width:' + rightPct + '%;background:var(--gold)"></div>' +
+          '<div class="balance-mid"></div>' +
+        '</div>' +
+        '<div class="row-between small muted tabular">' +
+          '<span>' + TOS.esc(leftLbl) + ': <strong style="color:var(--text)">' + leftCnt + '</strong> sér.</span>' +
+          '<span>' + TOS.esc(rightLbl) + ': <strong style="color:var(--text)">' + rightCnt + '</strong> sér.</span>' +
+        '</div>' +
+      '</div>';
+    }
+
+    html +=
+      '<div class="card">' +
+        '<h3 class="card-title" style="margin-bottom:10px">Vyváženost tréninku</h3>' +
+        renderBalanceRow('Tlaky vs. Tahy (vícekloubové)', 'Tlaky', pushSets, 'Tahy', pullSets) +
+        renderBalanceRow('Kvadricepsy vs. Hamstringy', 'Kvadricepsy', quadSets, 'Hamstringy', hamSets) +
+        renderBalanceRow('Triceps vs. Biceps', 'Triceps', triSets, 'Biceps', biSets) +
+      '</div>';
+
+    // 3b. Karta B — 6osý SVG Radar rozložení partií
+    const RADAR_AXES = [
+      { label: 'Hrudník', muscles: ['Prsa'] },
+      { label: 'Záda', muscles: ['Záda', 'Spodní záda'] },
+      { label: 'Nohy', muscles: ['Kvadricepsy', 'Hamstringy', 'Hýždě', 'Adduktory', 'Lýtka'] },
+      { label: 'Ramena', muscles: ['Ramena'] },
+      { label: 'Střed těla', muscles: ['Břicho'] },
+      { label: 'Paže', muscles: ['Biceps', 'Triceps'] }
+    ];
+    const radarVals = RADAR_AXES.map(function (ax) {
+      return scopedLogs.filter(function (l) { return ax.muscles.indexOf(l.muscle) !== -1; }).length;
+    });
+    const radarMax = Math.max(1, Math.max.apply(null, radarVals));
+    const hasRadarData = radarVals.some(function (v) { return v > 0; });
+
+    function buildRadarSVG() {
+      const cx = 170, cy = 128, R = 78;
+      function pt(i, frac) {
+        const ang = (-Math.PI / 2) + (i * 2 * Math.PI / 6);
+        return {
+          x: cx + Math.cos(ang) * R * frac,
+          y: cy + Math.sin(ang) * R * frac
+        };
+      }
+      let svg = '<svg viewBox="0 0 340 256" xmlns="http://www.w3.org/2000/svg">';
+      // 3 soustředné vodící šestiúhelníky
+      [0.33, 0.66, 1].forEach(function (lvl) {
+        const poly = RADAR_AXES.map(function (_, i) {
+          const p = pt(i, lvl);
+          return p.x.toFixed(1) + ',' + p.y.toFixed(1);
+        }).join(' ');
+        svg += '<polygon points="' + poly + '" fill="none" stroke="#27344a" stroke-width="1" stroke-dasharray="' + (lvl < 1 ? '3,3' : 'none') + '"/>';
+      });
+      // Paprsky os
+      RADAR_AXES.forEach(function (_, i) {
+        const p = pt(i, 1);
+        svg += '<line x1="' + cx + '" y1="' + cy + '" x2="' + p.x.toFixed(1) + '" y2="' + p.y.toFixed(1) + '" stroke="#27344a" stroke-width="1"/>';
+      });
+      // Datový polygon + body vrcholů
+      if (hasRadarData) {
+        const dataPoly = radarVals.map(function (v, i) {
+          const p = pt(i, Math.max(0.06, v / radarMax));
+          return p.x.toFixed(1) + ',' + p.y.toFixed(1);
+        }).join(' ');
+        svg += '<polygon points="' + dataPoly + '" fill="rgba(245,158,11,0.22)" stroke="#f59e0b" stroke-width="2.2" stroke-linejoin="round"/>';
+        radarVals.forEach(function (v, i) {
+          const p = pt(i, Math.max(0.06, v / radarMax));
+          svg += '<circle cx="' + p.x.toFixed(1) + '" cy="' + p.y.toFixed(1) + '" r="4" fill="#f59e0b" stroke="#0b0f17" stroke-width="1.5"/>';
+        });
+      }
+      // Popisky vrcholů s počtem sérií
+      RADAR_AXES.forEach(function (ax, i) {
+        const p = pt(i, 1.24);
+        const anchor = (i === 0 || i === 3) ? 'middle' : (i === 1 || i === 2 ? 'start' : 'end');
+        const dx = (i === 1 || i === 2) ? -6 : (i === 4 || i === 5 ? 6 : 0);
+        const dy = i === 0 ? -4 : (i === 3 ? 6 : 0);
+        svg += '<text x="' + (p.x + dx).toFixed(1) + '" y="' + (p.y + dy).toFixed(1) + '" fill="#e2e8f0" font-size="11.5" font-weight="700" text-anchor="' + anchor + '">' + TOS.esc(ax.label) + '</text>';
+        svg += '<text x="' + (p.x + dx).toFixed(1) + '" y="' + (p.y + dy + 13).toFixed(1) + '" fill="#94a3b8" font-size="10.5" text-anchor="' + anchor + '">' + radarVals[i] + ' sér.</text>';
+      });
+      svg += '</svg>';
+      return svg;
+    }
+
+    html +=
+      '<div class="card">' +
+        '<h3 class="card-title" style="margin-bottom:4px">Radar rozložení partií</h3>' +
+        '<div class="radar-wrap">' + buildRadarSVG() + '</div>' +
+      '</div>';
+
+    // 3c. Karta C — HIT audit intenzity (RIR: Víceklouby vs. Izolace)
+    function buildRirAuditBlock(title, refText, subset) {
+      const counts = { r0: 0, r1: 0, r2: 0, r3: 0 };
+      subset.forEach(function (l) {
+        if (l.rir === undefined || l.rir === null || String(l.rir).trim() === '') return;
+        const n = parseInt(String(l.rir).trim(), 10);
+        if (isNaN(n)) return;
+        if (n <= 0) counts.r0++;
+        else if (n === 1) counts.r1++;
+        else if (n === 2) counts.r2++;
+        else counts.r3++;
+      });
+      const tot = counts.r0 + counts.r1 + counts.r2 + counts.r3;
+      if (tot === 0) {
+        return '<div style="margin-bottom:12px">' +
+          '<div class="row-between"><strong class="small">' + TOS.esc(title) + '</strong><span class="small muted">Bez záznamů s RIR</span></div>' +
+          '<div class="small muted">' + TOS.esc(refText) + '</div>' +
+        '</div>';
+      }
+      const hardPct = Math.round(((counts.r0 + counts.r1) / tot) * 100);
+      const segs = [
+        { cnt: counts.r0, col: 'var(--red)', lbl: 'RIR 0' },
+        { cnt: counts.r1, col: 'var(--gold)', lbl: 'RIR 1' },
+        { cnt: counts.r2, col: 'var(--accent)', lbl: 'RIR 2' },
+        { cnt: counts.r3, col: 'var(--green)', lbl: 'RIR 3+' }
+      ];
+      return '<div style="margin-bottom:14px">' +
+        '<div class="row-between" style="gap:6px">' +
+          '<strong class="small">' + TOS.esc(title) + ' (' + tot + ' sér.)</strong>' +
+          '<span class="badge ' + (hardPct >= 70 ? 'badge-gold' : 'badge-blue') + ' tabular">' + hardPct + ' % v RIR 0–1</span>' +
+        '</div>' +
+        '<div class="small muted" style="margin-top:2px">' + TOS.esc(refText) + '</div>' +
+        '<div class="rir-seg-bar">' +
+          segs.map(function (sg) {
+            if (!sg.cnt) return '';
+            return '<div style="width:' + ((sg.cnt / tot) * 100).toFixed(1) + '%;background:' + sg.col + '" title="' + sg.lbl + ': ' + sg.cnt + '"></div>';
+          }).join('') +
+        '</div>' +
+        '<div class="rir-legend tabular">' +
+          segs.map(function (sg) {
+            return '<span><span class="rir-dot" style="background:' + sg.col + '"></span>' + sg.lbl + ': <strong style="color:var(--text)">' + sg.cnt + '</strong></span>';
+          }).join('') +
+        '</div>' +
+      '</div>';
+    }
+
+    const compoundLogs = scopedLogs.filter(function (l) { return (l.cnsPriority !== undefined ? l.cnsPriority : 99) <= 7; });
+    const isoLogs = scopedLogs.filter(function (l) { return (l.cnsPriority !== undefined ? l.cnsPriority : 99) > 7; });
+
+    html +=
+      '<div class="card">' +
+        '<h3 class="card-title" style="margin-bottom:10px">HIT audit intenzity (RIR)</h3>' +
+        buildRirAuditBlock('Vícekloubové cviky', 'Cíl HIT: RIR 1–2 (ochrana CNS)', compoundLogs) +
+        buildRirAuditBlock('Izolace & kompenzace', 'Cíl HIT: RIR 0–1', isoLogs) +
       '</div>';
 
     // 4. Objem podle svalových partií (v 7denním okně barevně zvýrazní cílové pásmo 6–14 sérií)

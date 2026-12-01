@@ -1311,11 +1311,18 @@
         usesCombinedBW[k] = bw > 0 && ((st.hasZero && st.hasPos) || (st.isBwNamed && st.hasPos));
       });
 
+      const catById = {};
+      const catByName = {};
+      (this.state.data.catalog || []).forEach(function (c) {
+        if (c && c.id) catById[c.id] = c;
+        if (c && c.name) catByName[String(c.name).trim().toLowerCase()] = c;
+      });
+
       const runningMaxByMachine = {};
       const bestIndexByMachine = {};
       const bestScoreByMachine = {};
-      const prevSessionBest = {};   // nejlepší skóre ze všech PŘEDCHOZÍCH dnů pro (machineKey || setType)
-      const currentDayBest = {};    // průběžně sbírané maximum pro aktuálně zpracovávaný den
+      const prevSessionBest = {};   // objekt { score, weight, reps, rir, date } nejlepší série z PŘEDCHOZÍHO dne pro (machineKey || setType)
+      const currentDayBest = {};    // objekt { score, weight, reps, rir, date } průběžně sbíraného maxima dne
       const currentDayDate = {};
       const seenSession = {};
 
@@ -1335,15 +1342,34 @@
         // Uzavřít předchozí den při přechodu na nové datum
         if (currentDayDate[pairKey] && currentDayDate[pairKey] !== l.date) {
           prevSessionBest[pairKey] = currentDayBest[pairKey];
-          currentDayBest[pairKey] = 0;
+          currentDayBest[pairKey] = null;
         }
         currentDayDate[pairKey] = l.date;
 
-        const prevBest = prevSessionBest[pairKey] || 0;
+        const prevRef = prevSessionBest[pairKey] || null;
+        const prevBest = prevRef ? prevRef.score : 0;
         const isProgress = prevBest > 0 && score > prevBest;
-        if (score > (currentDayBest[pairKey] || 0)) {
-          currentDayBest[pairKey] = score;
+        const deltaWeight = prevRef ? round1(w - prevRef.weight) : 0;
+        const deltaReps = prevRef ? (r - prevRef.reps) : 0;
+        const weightUp = !!(prevRef && deltaWeight > 0);
+        const repsUp = !!(prevRef && deltaWeight >= 0 && deltaReps > 0);
+
+        if (!currentDayBest[pairKey] || score > currentDayBest[pairKey].score) {
+          currentDayBest[pairKey] = {
+            score: score,
+            weight: w,
+            reps: r,
+            rir: l.rir !== undefined ? l.rir : '',
+            date: l.date
+          };
         }
+
+        const catRef = (l.exerciseId && catById[l.exerciseId]) ||
+          (l.exerciseName ? catByName[String(l.exerciseName).trim().toLowerCase()] : null);
+        const catalogPattern = catRef && catRef.pattern ? String(catRef.pattern).trim() : '';
+        const cnsPriority = catRef && catRef.cnsPriority !== undefined
+          ? catRef.cnsPriority
+          : (catalogPattern ? getCnsPriority(catalogPattern) : 99);
 
         // Striktní chronologické PR (pouze při překonání dosavadního maxima z předchozích záznamů)
         const prevMax = runningMaxByMachine[key] || 0;
@@ -1382,6 +1408,15 @@
           usesBW: usesBW,
           score: score,
           isProgress: isProgress,
+          prevWeight: prevRef ? prevRef.weight : null,
+          prevReps: prevRef ? prevRef.reps : null,
+          prevDate: prevRef ? prevRef.date : null,
+          deltaWeight: deltaWeight,
+          deltaReps: deltaReps,
+          weightUp: weightUp,
+          repsUp: repsUp,
+          catalogPattern: catalogPattern,
+          cnsPriority: cnsPriority,
           isPR: isPR,
           isAllTimeBest: false,
           weekKey: wk.key,
