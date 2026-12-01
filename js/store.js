@@ -302,10 +302,15 @@
   }
 
   function parseTargetSetsCount(targetSetsReps) {
-    const m = String(targetSetsReps || '').match(/^\s*(\d+)\s*[×xX*]/);
+    const raw = String(targetSetsReps || '').trim();
+    if (!raw) return 2;
+    const m = raw.match(/^\s*(\d+)\s*[×xX*]/);
     if (m) return Math.max(1, parseInt(m[1], 10));
-    const m2 = String(targetSetsReps || '').match(/(\d+)\s*sér/i);
+    const m2 = raw.match(/(\d+)\s*sér/i);
     if (m2) return Math.max(1, parseInt(m2[1], 10));
+    // Samostatné číslo nebo rozsah z Plan_Sloty (např. "3", "2–3", "1-2", "1")
+    const m3 = raw.match(/^(\d+)(?:\s*[–\-]\s*\d+)?$/);
+    if (m3) return Math.max(1, parseInt(m3[1], 10));
     return 2; // výchozí 2 pracovní série (Top + Back-off)
   }
 
@@ -798,13 +803,38 @@
     computeDoubleProgressionTarget: function (slot, ex, lastTop, readiness) {
       if (!lastTop || toNum(lastTop.reps) <= 0) return null;
       const repsStr = String((slot && slot.targetReps) || (ex && ex.targetSetsReps) || '');
+      const rirStr = String((slot && slot.targetRir) || (ex && ex.targetRir) || '');
+      const rirMatch = rirStr.match(/\b([0-3])\b/);
+      const targetRir = rirMatch ? rirMatch[1] : '1';
+      const isTimeBased = /\b(s|sek)\b/i.test(repsStr);
+
       const rangeMatch = repsStr.match(/(\d+)\s*[–\-]\s*(\d+)/);
-      const singleMatch = !rangeMatch ? repsStr.match(/(?:×|x)?\s*(\d+)\s*$/) : null;
-      const minReps = rangeMatch ? parseInt(rangeMatch[1], 10) : (singleMatch ? parseInt(singleMatch[1], 10) : 6);
-      const maxReps = rangeMatch ? parseInt(rangeMatch[2], 10) : (singleMatch ? parseInt(singleMatch[1], 10) : 10);
+      const singleMatch = !rangeMatch ? repsStr.match(/(?:×|x)?\s*(\d+)\s*(?:s|sek)?\s*$/i) : null;
+      const minReps = rangeMatch ? parseInt(rangeMatch[1], 10) : (singleMatch ? parseInt(singleMatch[1], 10) : (isTimeBased ? 30 : 6));
+      const maxReps = rangeMatch ? parseInt(rangeMatch[2], 10) : (singleMatch ? parseInt(singleMatch[1], 10) : (isTimeBased ? 60 : 10));
 
       const prevW = Math.max(0, toNum(lastTop.weight));
       const prevR = Math.max(1, Math.round(toNum(lastTop.reps)));
+
+      if (isTimeBased) {
+        if (readiness === 'high') {
+          return {
+            weight: prevW,
+            reps: prevR,
+            rir: '2',
+            mode: 'maintain',
+            label: (prevW > 0 ? (prevW + ' kg × ') : '') + prevR + ' s (udržet)'
+          };
+        }
+        const nextSec = prevR + 5;
+        return {
+          weight: prevW,
+          reps: nextSec,
+          rir: targetRir,
+          mode: 'time',
+          label: (prevW > 0 ? (prevW + ' kg × ') : '') + nextSec + ' s (+5 s)'
+        };
+      }
 
       if (readiness === 'high') {
         return {
@@ -823,7 +853,7 @@
         return {
           weight: 0,
           reps: nextR,
-          rir: '1',
+          rir: targetRir,
           mode: 'reps',
           label: 'Vlastní váha × ' + nextR + ' op. (+1)'
         };
@@ -835,7 +865,7 @@
         return {
           weight: nextW,
           reps: minReps,
-          rir: '1',
+          rir: targetRir,
           mode: 'weight',
           label: nextW + ' kg × ' + minReps + ' (+' + step + ' kg)'
         };
@@ -845,7 +875,7 @@
       return {
         weight: prevW,
         reps: nextR,
-        rir: '1',
+        rir: targetRir,
         mode: 'reps',
         label: prevW + ' kg × ' + nextR + ' (+1 op.)'
       };
@@ -1895,10 +1925,13 @@
       if (patch.ef !== undefined) {
         const ef = toOptNum(patch.ef);
         rec.ef = ef !== null && ef > 0 ? round2(ef) : null;
-      } else if (rec.avgWatts > 0 && rec.avgHr > 0) {
-        rec.ef = round2(rec.avgWatts / rec.avgHr);
       } else {
-        rec.ef = null;
+        const pWatts = rec.avgWatts > 0 ? rec.avgWatts : (rec.npWatts > 0 ? rec.npWatts : 0);
+        if (pWatts > 0 && rec.avgHr > 0) {
+          rec.ef = round2(pWatts / rec.avgHr);
+        } else {
+          rec.ef = null;
+        }
       }
 
       this.enqueue({

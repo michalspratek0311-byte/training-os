@@ -481,22 +481,25 @@
       });
 
       bodyEl.querySelector('#end-save').addEventListener('click', function () {
+        const kompNow = curPhase === 'F7' || curType === 'Kompenzace';
         const dur = Math.max(1, Math.round(TOS.toNum(durIn.value) || 15));
-        const w = wIn ? Math.max(0, Math.round(TOS.toNum(wIn.value))) : 0;
-        const hr = hrIn ? Math.max(0, Math.round(TOS.toNum(hrIn.value))) : 0;
+        const w = (!kompNow && wIn) ? Math.max(0, Math.round(TOS.toNum(wIn.value))) : 0;
+        const hr = (!kompNow && hrIn) ? Math.max(0, Math.round(TOS.toNum(hrIn.value))) : 0;
         const note = bodyEl.querySelector('#end-note').value.trim();
         let detail = bodyEl.querySelector('#end-detail').value.trim() || (curPhase + ' ' + curType);
-        if (!isKomp && curSport) {
+        if (kompNow) {
+          detail = detail.replace(/\s*•\s*(Kolo|Běh|Airbike)\s*$/i, '').trim();
+        } else if (curSport) {
           detail = detail.replace(/\s*•\s*(Kolo|Běh|Airbike)\s*$/i, '').trim();
           if (detail.toLowerCase().indexOf(curSport.toLowerCase()) === -1) {
             detail = detail + ' • ' + curSport;
           }
         }
         const parts = [dur + ' min'];
-        if (w > 0) parts.push(w + ' W');
-        if (hr > 0) parts.push(hr + ' bpm');
+        if (!kompNow && w > 0) parts.push(w + ' W');
+        if (!kompNow && hr > 0) parts.push(hr + ' bpm');
         const valueStr = parts.join(' | ');
-        const efVal = (w > 0 && hr > 0) ? TOS.round2(w / hr) : null;
+        const efVal = (!kompNow && w > 0 && hr > 0) ? TOS.round2(w / hr) : null;
         const chosenDate = bodyEl.querySelector('#end-date').value || TOS.todayISO();
 
         if (editAct) {
@@ -508,8 +511,8 @@
             value: valueStr,
             note: note,
             durationMin: dur,
-            avgHr: hr > 0 ? hr : null,
-            avgWatts: w > 0 ? w : null,
+            avgHr: !kompNow && hr > 0 ? hr : null,
+            avgWatts: !kompNow && w > 0 ? w : null,
             ef: efVal
           });
           TOS.closeModal();
@@ -523,8 +526,8 @@
             value: valueStr,
             note: note,
             durationMin: dur,
-            avgHr: hr > 0 ? hr : null,
-            avgWatts: w > 0 ? w : null,
+            avgHr: !kompNow && hr > 0 ? hr : null,
+            avgWatts: !kompNow && w > 0 ? w : null,
             ef: efVal
           });
           TOS.closeModal();
@@ -2249,12 +2252,6 @@
       });
     });
 
-    const gymBtn = container.querySelector('#btn-w-gym');
-    if (gymBtn) gymBtn.addEventListener('click', function () { TOS.openQuickGymModal(); });
-
-    const warmupBtn = container.querySelector('#btn-w-warmup');
-    if (warmupBtn) warmupBtn.addEventListener('click', function () { TOS.switchTab('big3'); });
-
     // RAMP + PAPE zahřívání — listenery (Fáze A + Fáze B, čistě lokální)
     if (window.TOSWarmup) {
       container.querySelectorAll('[data-phase-a-toggle]').forEach(function (btn) {
@@ -2409,7 +2406,9 @@
         const r = Math.max(1, Math.round(TOS.toNum(btn.dataset.dpR) || 8));
         const rir = btn.dataset.dpRir !== undefined ? String(btn.dataset.dpRir) : '1';
         const activeGym = TOS.getActiveGym();
-        const gymId = ex.resistanceType === 'Volna_Vaha' ? '' : (ex.gymId || (activeGym ? activeGym.id : ''));
+        const gymId = ex.resistanceType === 'Volna_Vaha'
+          ? (activeGym ? activeGym.id : '')
+          : (ex.gymId || (activeGym ? activeGym.id : ''));
         const splitForSet = splitKey || ex.split || 'Upper';
         TOS.logSet({
           date: TOS.todayISO(),
@@ -2447,7 +2446,9 @@
         const w = Math.max(0, TOS.toNum(btn.dataset.boW));
         const r = Math.max(1, Math.round(TOS.toNum(btn.dataset.boR) || 10));
         const activeGym = TOS.getActiveGym();
-        const gymId = ex.resistanceType === 'Volna_Vaha' ? '' : (ex.gymId || (activeGym ? activeGym.id : ''));
+        const gymId = ex.resistanceType === 'Volna_Vaha'
+          ? (activeGym ? activeGym.id : '')
+          : (ex.gymId || (activeGym ? activeGym.id : ''));
         TOS.logSet({
           date: TOS.todayISO(),
           gymId: gymId,
@@ -2474,8 +2475,8 @@
         quickIcuBtn.disabled = true;
         quickIcuBtn.textContent = '…';
         try {
-          if (typeof TOS.syncIntervalsIcu === 'function') {
-            await TOS.syncIntervalsIcu(14);
+          if (typeof TOS.syncIntervals === 'function') {
+            await TOS.syncIntervals(14);
           } else {
             await TOS.syncAll(false);
           }

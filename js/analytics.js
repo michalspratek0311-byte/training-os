@@ -15,6 +15,7 @@
     efPhaseFilter: 'z2',      // 'z2' (výchozí) | 'vo2' | 'all'
     efPowerMode: 'avg',       // 'avg' (výchozí) | 'np'
     efMin30: true,            // výchozí zapnuto (jen >= 30 min)
+    endVolMode: 'plan',       // 'plan' (výchozí F2/F4/F5) | 'all' (vč. Extra)
     endHistFilter: 'all',     // 'all' | 'plan' | 'extra'
     selectedHrvIdx: -1,
     selectedTsbIdx: -1,
@@ -421,17 +422,23 @@
       return String(a.date).localeCompare(String(b.date));
     });
 
-    const last7 = acts.filter(function (a) {
-      const d = TOS.daysBetween(a.date, today);
-      return d !== null && d <= 7;
-    });
-    const last30 = acts.filter(function (a) {
-      const d = TOS.daysBetween(a.date, today);
-      return d !== null && d <= 30;
+    const volActs = acts.filter(function (a) {
+      if (a.sport === 'Kompenzace' || String(a.phase || '').toUpperCase() === 'F7') return false;
+      if (local.endVolMode === 'plan' && TOS.isExtraActivity(a)) return false;
+      return true;
     });
 
-    const min7 = last7.reduce(function (acc, a) { return acc + (a.sport === 'Kompenzace' ? 0 : (a.durationMin || 0)); }, 0);
-    const min30 = last30.reduce(function (acc, a) { return acc + (a.sport === 'Kompenzace' ? 0 : (a.durationMin || 0)); }, 0);
+    const last7 = volActs.filter(function (a) {
+      const d = TOS.daysBetween(a.date, today);
+      return d !== null && d >= 0 && d <= 7;
+    });
+    const last30 = volActs.filter(function (a) {
+      const d = TOS.daysBetween(a.date, today);
+      return d !== null && d >= 0 && d <= 30;
+    });
+
+    const min7 = last7.reduce(function (acc, a) { return acc + (a.durationMin || 0); }, 0);
+    const min30 = last30.reduce(function (acc, a) { return acc + (a.durationMin || 0); }, 0);
     const vo2_30 = last30.filter(function (a) { return String(a.type || '').toLowerCase().indexOf('vo2') !== -1 || a.phase === 'F4'; }).length;
 
     // ===== Dedikovaný modul Aerobní efektivita (EF) =====
@@ -509,10 +516,16 @@
         buildEfSVG(filteredEf, local.selectedEfIdx, local.efPowerMode) +
       '</div>';
 
-    // Přehled objemu vytrvalosti
+    // Přehled objemu vytrvalosti (Plán F2/F4/F5 vs. Vše vč. Extra)
     html +=
       '<div class="card">' +
-        '<h3 class="card-title" style="margin-bottom:10px">Objem vytrvalosti</h3>' +
+        '<div class="row-between" style="margin-bottom:8px;gap:8px">' +
+          '<h3 class="card-title">Objem vytrvalosti</h3>' +
+          '<div class="row" style="gap:4px">' +
+            '<button type="button" class="chip ' + (local.endVolMode === 'plan' ? 'active' : '') + '" style="padding:3px 9px;font-size:11.5px" data-end-vmode="plan">Plán (F2/F4/F5)</button>' +
+            '<button type="button" class="chip ' + (local.endVolMode === 'all' ? 'active' : '') + '" style="padding:3px 9px;font-size:11.5px" data-end-vmode="all">Vše vč. Extra</button>' +
+          '</div>' +
+        '</div>' +
         '<div class="grid-3">' +
           '<div class="stat-box"><div class="stat-val">' + min7 + ' m</div><div class="stat-lbl">Objem 7 dní</div></div>' +
           '<div class="stat-box"><div class="stat-val">' + Math.round(min30 / 60 * 10) / 10 + ' h</div><div class="stat-lbl">Objem 30 dní</div></div>' +
@@ -522,8 +535,8 @@
 
     // Týdenní vytrvalostní objem (posledních 8 týdnů)
     const wkMap = {};
-    acts.forEach(function (a) {
-      if (!a.date || a.sport === 'Kompenzace') return;
+    volActs.forEach(function (a) {
+      if (!a.date) return;
       const wk = TOS.getISOWeekInfo(a.date).key;
       if (!wk) return;
       if (!wkMap[wk]) wkMap[wk] = { key: wk, mins: 0, count: 0, vo2: 0 };
@@ -1313,6 +1326,13 @@
       el.addEventListener('click', function () {
         const act = (TOS.state.data.activityLogs || []).find(function (a) { return a.id === el.dataset.endEdit; });
         if (act && typeof TOS.openEnduranceLogModal === 'function') TOS.openEnduranceLogModal({ editActivity: act });
+      });
+    });
+
+    container.querySelectorAll('[data-end-vmode]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        local.endVolMode = btn.dataset.endVmode;
+        renderAnalytics(container);
       });
     });
 

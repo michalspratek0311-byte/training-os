@@ -4,7 +4,7 @@
 (function () {
   'use strict';
 
-  const EXTERNAL_BIG3_URL = 'https://michalspratek0311-byte.github.io/';
+  const EXTERNAL_BIG3_URL = 'https://michalspratek0311-byte.github.io/mcgill-big-3/';
 
   function toISO(d) {
     return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
@@ -115,7 +115,7 @@
       '</div>' +
       '<div class="small muted" style="margin-bottom:10px">Kliknutím na libovolný den výše můžeš Big 3 dopsat zpětně nebo zrušit.</div>' +
       '<div class="grid-2">' +
-        '<a href="' + TOS.esc(EXTERNAL_BIG3_URL) + '" target="_blank" rel="noopener" class="btn btn-primary" style="text-decoration:none">Otevřít Big 3 app</a>' +
+        '<a href="' + TOS.esc(EXTERNAL_BIG3_URL) + '" target="_blank" rel="noopener noreferrer" class="btn btn-primary" style="text-decoration:none">Otevřít Big 3 app</a>' +
         (todayDone
           ? '<button type="button" id="b3-undo-today" class="btn btn-ghost">Zrušit dnešek ✓</button>'
           : '<button type="button" id="b3-manual-log" class="btn btn-green">Zapsat dnešek</button>') +

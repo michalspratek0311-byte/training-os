@@ -204,56 +204,61 @@
     const result = [];
     const isPull = /(shyb|pull[\s-]?up|chin[\s-]?up)/i.test(exName);
 
+    // Deterministický protokol pro cviky se systémovou vahou (BW + přídavná zátěž):
+    // max. 1 sub-BW přípravná série + technická série s vlastní vahou + volitelná PAPE jednička při +5 kg a více.
+    if (isSys) {
+      const sw = bw + targetWeight;
+      const subW = roundToStep(sw * 0.60, step);
+      const subText = isPull
+        ? ('~' + subW + ' kg na horní kladce')
+        : ('~' + subW + ' kg (kliky / asist. dipy)');
+      result.push({
+        key: 'sys_sub_' + subW,
+        dedupKey: 'sub_' + subW,
+        weightLabel: subText,
+        pctLabel: '60 % SW',
+        reps: '6–8',
+        restSec: 60,
+        restLabel: formatRestLabel(60),
+        tag: 'Dráha',
+        isPape: false
+      });
+
+      const bwPct = Math.round((bw / sw) * 100);
+      result.push({
+        key: 'sys_bw',
+        dedupKey: 'bw',
+        weightLabel: 'Vlastní váha',
+        pctLabel: bwPct + ' % SW',
+        reps: targetWeight === 0 ? '1–2' : '2–3',
+        restSec: targetWeight >= 5 ? 90 : 105,
+        restLabel: formatRestLabel(targetWeight >= 5 ? 90 : 105),
+        tag: targetWeight === 0 ? 'Technika' : 'Napětí',
+        isPape: false
+      });
+
+      if (targetWeight >= 5) {
+        const diff = Math.max(step, roundToStep(targetWeight / 2, step));
+        const effPct = Math.round(((bw + diff) / sw) * 100);
+        const papeRest = cat === 'A' ? 150 : 120;
+        result.push({
+          key: 'sys_add_' + diff,
+          dedupKey: 'add_' + diff,
+          weightLabel: '+' + diff + ' kg',
+          pctLabel: effPct + ' % SW',
+          reps: '1',
+          restSec: papeRest,
+          restLabel: formatRestLabel(papeRest),
+          tag: 'PAPE',
+          isPape: true
+        });
+      }
+      return result;
+    }
+
     template.forEach(function (t, idx) {
       let item;
-      if (isSys) {
-        const sw = bw + targetWeight;
-        const rawTarget = sw * (t.pct / 100);
-        if (rawTarget < bw * 0.95) {
-          const subW = roundToStep(rawTarget, step);
-          const subText = isPull
-            ? ('~' + subW + ' kg na horní kladce')
-            : ('~' + subW + ' kg (kliky / asist. dipy)');
-          item = {
-            key: 'sys_sub_' + subW + '_' + idx,
-            dedupKey: 'sub_' + subW,
-            weightLabel: subText,
-            pctLabel: t.pct + ' % SW',
-            reps: '6–8',
-            restSec: t.restSec,
-            restLabel: formatRestLabel(t.restSec),
-            tag: t.tag,
-            isPape: false
-          };
-        } else if (rawTarget <= bw + 2.5) {
-          const bwPct = Math.round((bw / sw) * 100);
-          item = {
-            key: 'sys_bw_' + idx,
-            dedupKey: 'bw',
-            weightLabel: 'Vlastní váha',
-            pctLabel: bwPct + ' % SW',
-            reps: '2–3',
-            restSec: t.restSec,
-            restLabel: formatRestLabel(t.restSec),
-            tag: t.tag,
-            isPape: false
-          };
-        } else {
-          const diff = Math.max(step, roundToStep(rawTarget - bw, step));
-          const effPct = Math.round(((bw + diff) / sw) * 100);
-          item = {
-            key: 'sys_add_' + diff + '_' + idx,
-            dedupKey: 'add_' + diff,
-            weightLabel: '+' + diff + ' kg',
-            pctLabel: effPct + ' % SW',
-            reps: '1',
-            restSec: t.restSec,
-            restLabel: formatRestLabel(t.restSec),
-            tag: 'PAPE',
-            isPape: true
-          };
-        }
-      } else if (targetWeight > 0) {
+      if (targetWeight > 0) {
         const calcW = roundToStep(targetWeight * (t.pct / 100), step);
         item = {
           key: 'w_' + calcW + '_' + idx,
