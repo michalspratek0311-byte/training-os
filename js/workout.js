@@ -398,24 +398,20 @@
       '<div class="field"><label>Datum</label><input id="end-date" class="input tabular" type="date" value="' + TOS.esc(dateVal) + '"></div>' +
       '<div class="field"><label>Popis aktivity</label><input id="end-detail" class="input" value="' + TOS.esc(detailBase) + '"></div>';
 
-    if (!isKomp) {
-      html +=
-        '<div class="field"><label>Disciplína</label>' +
-          '<div class="grid-3">' +
-            ['Kolo', 'Běh', 'Airbike'].map(function (sp) {
-              return '<button type="button" class="btn btn-sm ' + (sportInit === sp ? 'btn-primary' : '') + '" data-end-sport="' + sp + '">' + sp + '</button>';
-            }).join('') +
-          '</div>' +
-        '</div>';
-    }
-
     html +=
-      '<div class="' + (isKomp ? 'field' : 'grid-3') + '">' +
-        '<div class="field"><label>Délka (min)</label><input id="end-dur" class="input tabular" type="number" min="1" value="' + TOS.esc(durInit) + '"></div>' +
-        (!isKomp ? '<div class="field"><label>Prům. výkon (W)</label><input id="end-w" class="input tabular" type="number" min="0" placeholder="např. 165" value="' + TOS.esc(wattsInit) + '"></div>' : '') +
-        (!isKomp ? '<div class="field"><label>Prům. tep (t/m)</label><input id="end-hr" class="input tabular" type="number" min="0" placeholder="např. 128" value="' + TOS.esc(hrInit) + '"></div>' : '') +
+      '<div id="end-sport-wrap" class="field" style="' + (isKomp ? 'display:none' : '') + '"><label>Disciplína</label>' +
+        '<div class="grid-3">' +
+          ['Kolo', 'Běh', 'Airbike'].map(function (sp) {
+            return '<button type="button" class="btn btn-sm ' + (sportInit === sp ? 'btn-primary' : '') + '" data-end-sport="' + sp + '">' + sp + '</button>';
+          }).join('') +
+        '</div>' +
       '</div>' +
-      '<div id="end-ef-preview" class="small muted tabular" style="margin-bottom:10px"></div>' +
+      '<div id="end-metrics-grid" class="' + (isKomp ? 'field' : 'grid-3') + '">' +
+        '<div class="field"><label>Délka (min)</label><input id="end-dur" class="input tabular" type="number" min="1" value="' + TOS.esc(durInit) + '"></div>' +
+        '<div id="end-w-wrap" class="field" style="' + (isKomp ? 'display:none' : '') + '"><label>Prům. výkon (W)</label><input id="end-w" class="input tabular" type="number" min="0" placeholder="např. 165" value="' + TOS.esc(wattsInit) + '"></div>' +
+        '<div id="end-hr-wrap" class="field" style="' + (isKomp ? 'display:none' : '') + '"><label>Prům. tep (t/m)</label><input id="end-hr" class="input tabular" type="number" min="0" placeholder="např. 128" value="' + TOS.esc(hrInit) + '"></div>' +
+      '</div>' +
+      '<div id="end-ef-preview" class="small muted tabular" style="margin-bottom:10px;' + (isKomp ? 'display:none' : '') + '"></div>' +
       '<div class="field"><label>Poznámka (pocit, drift tepu, terén...)</label><input id="end-note" class="input" value="' + TOS.esc(noteInit) + '" placeholder="Volitelná poznámka..."></div>' +
       '<div class="row" style="gap:8px">' +
         '<button type="button" id="end-save" class="btn btn-green btn-block">' + (editAct ? 'Uložit úpravu' : 'Zapsat do Log_Aktivity') + '</button>' +
@@ -430,6 +426,19 @@
       const wIn = bodyEl.querySelector('#end-w');
       const hrIn = bodyEl.querySelector('#end-hr');
       const efEl = bodyEl.querySelector('#end-ef-preview');
+      const sportWrap = bodyEl.querySelector('#end-sport-wrap');
+      const metricsGrid = bodyEl.querySelector('#end-metrics-grid');
+      const wWrap = bodyEl.querySelector('#end-w-wrap');
+      const hrWrap = bodyEl.querySelector('#end-hr-wrap');
+
+      function syncKompFields() {
+        const kompNow = curPhase === 'F7' || curType === 'Kompenzace';
+        if (sportWrap) sportWrap.style.display = kompNow ? 'none' : '';
+        if (wWrap) wWrap.style.display = kompNow ? 'none' : '';
+        if (hrWrap) hrWrap.style.display = kompNow ? 'none' : '';
+        if (efEl) efEl.style.display = kompNow ? 'none' : '';
+        if (metricsGrid) metricsGrid.className = kompNow ? 'field' : 'grid-3';
+      }
 
       function updateEf() {
         if (!efEl || !wIn || !hrIn) return;
@@ -445,6 +454,7 @@
           efEl.textContent = 'Vyplň průměrné watty a tep pro sledování aerobní efektivity (EF) v Progresu.';
         }
       }
+      syncKompFields();
       updateEf();
       if (wIn) wIn.addEventListener('input', updateEf);
       if (hrIn) hrIn.addEventListener('input', updateEf);
@@ -456,6 +466,7 @@
           bodyEl.querySelectorAll('[data-end-phase]').forEach(function (b) {
             b.className = 'chip ' + (b.dataset.endPhase === curPhase ? 'active' : '');
           });
+          syncKompFields();
           updateEf();
         });
       });
@@ -1442,11 +1453,15 @@
     }
 
     if (exTodaySets.length > 0) {
+      const hasBackoffToday = exTodaySets.some(function (x) { return x.setType === 'Back-off Set'; });
       html += '<div style="margin-top:8px">';
       exTodaySets.forEach(function (s) {
         const isTop = s.setType === 'Top Set';
         const setExId = s.exerciseId || ex.id;
         const diffEx = slot && s.exerciseId && s.exerciseId !== ex.id;
+        const boW = s.weight > 0 ? Math.max(0, Math.round((s.weight * 0.85) / 2.5) * 2.5) : 0;
+        const boR = Math.max(1, Math.round(TOS.toNum(s.reps) || 8) + 2);
+        const showQuickBo = isTop && !hasBackoffToday && boW > 0;
         html +=
           '<div class="set-row ' + (isTop ? 'top-set' : 'backoff-set') + (s.isProgress ? ' is-progress' : '') + '">' +
             '<div style="cursor:pointer;flex:1" data-edit-set="' + TOS.esc(s.id) + '" data-edit-ex="' + TOS.esc(setExId) + '">' +
@@ -1461,7 +1476,10 @@
               (s.setupNote && s.setupNote !== ex.machineSetup ? '<div class="small muted" style="margin-top:2px">📝 ' + TOS.esc(s.setupNote) + '</div>' : '') +
             '</div>' +
             (isTop
-              ? '<button type="button" class="btn btn-sm" data-backoff-ex="' + TOS.esc(ex.id) + '"' + slotAttr + '>+ Back-off</button>'
+              ? ('<div class="row" style="gap:5px;flex:0 0 auto">' +
+                  (showQuickBo ? '<button type="button" class="btn btn-sm btn-green tabular" data-backoff-quick="' + TOS.esc(ex.id) + '"' + slotAttr + ' data-bo-w="' + boW + '" data-bo-r="' + boR + '" title="Rychle zapsat Back-off −15 %">✓ ' + boW + '×' + boR + '</button>' : '') +
+                  '<button type="button" class="btn btn-sm" data-backoff-ex="' + TOS.esc(ex.id) + '"' + slotAttr + '>+ Back-off</button>' +
+                '</div>')
               : '<button type="button" class="btn btn-sm btn-ghost" data-edit-set="' + TOS.esc(s.id) + '" data-edit-ex="' + TOS.esc(setExId) + '">Upravit</button>') +
           '</div>';
       });
@@ -1495,21 +1513,28 @@
       html += '<div class="setup-box" style="margin-bottom:10px;border-left-color:var(--gold)"><strong>Autoregulace (Mírná únava):</strong> Hlídáš kvalitu techniky a RIR 1–2 u vícekloubových cviků.' +
         (phaseCode === 'F6' ? ' Při únavě zadního řetězce po F4/F5 uber 5 % u RDL.' : '') + '</div>';
     }
-    if (phaseCode === 'F3') {
-      html += '<div class="setup-box" style="margin-bottom:10px;border-left-color:var(--gold)"><strong>Ochrana loktů (F3 Upper):</strong> Před těžkými dipy zařaď 1–2 lehké zahřívací série tricepsu na kladce (RIR 5+).</div>';
-    }
 
-    // Dnešní souhrn (jen unikátní cviky s novým PR) — duplicitní karta fitka odstraněna (fitko je v topbaru)
+    // Živý progress bar dnešního tréninku (kolik cviků / sérií / tonáže je hotovo)
     const todayTonnage = todayLogs.reduce(function (acc, l) { return acc + (l.tonnage || 0); }, 0);
     const todayUniquePRs = new Set(todayLogs.filter(function (l) { return l.isPR; }).map(function (l) { return l.machineKey; })).size;
-    if (todayLogs.length > 0) {
+    const totalPlannedEx = useSlots ? planSlots.length : TOS.getExercisesForSplit(splitKey).length;
+    const totalPlannedSets = useSlots
+      ? planSlots.reduce(function (acc, sl) { return acc + (TOS.parseTargetSetsCount(sl.targetSets) || 2); }, 0)
+      : (totalPlannedEx * 2);
+    const doneExCount = new Set(todayLogs.map(function (l) { return l.slotId || l.exerciseId || l.machineKey; })).size;
+    const progPct = totalPlannedSets > 0 ? Math.min(100, Math.round((todayLogs.length / totalPlannedSets) * 100)) : 0;
+
+    if (totalPlannedEx > 0 || todayLogs.length > 0) {
       html +=
-        '<div class="grid-3" style="margin-bottom:10px">' +
-          '<div class="stat-box"><div class="stat-val">' + todayLogs.length + '</div><div class="stat-lbl">Sérií (' + phaseCode + ')</div></div>' +
-          '<div class="stat-box"><div class="stat-val">' + Math.round(todayTonnage).toLocaleString('cs-CZ') + '</div><div class="stat-lbl">Tonáž (kg)</div></div>' +
-          '<div class="stat-box"><div class="stat-val" style="color:var(--gold)">' + todayUniquePRs + '</div><div class="stat-lbl">Nových PR</div></div>' +
+        '<div class="card" style="padding:9px 12px">' +
+          '<div class="row-between" style="margin-bottom:5px">' +
+            '<span class="small tabular"><strong>Průběh tréninku:</strong> ' + doneExCount + '/' + Math.max(doneExCount, totalPlannedEx) + ' cviků • ' + todayLogs.length + (totalPlannedSets > 0 ? ('/' + totalPlannedSets) : '') + ' sér.</span>' +
+            '<span class="small tabular" style="color:var(--green);font-weight:700">' + Math.round(todayTonnage).toLocaleString('cs-CZ') + ' kg' + (todayUniquePRs > 0 ? (' • ' + todayUniquePRs + ' PR') : '') + '</span>' +
+          '</div>' +
+          '<div class="hbar-track"><div class="hbar-fill" style="width:' + progPct + '%;background:' + (progPct >= 100 ? 'var(--green)' : 'var(--accent)') + '"></div></div>' +
         '</div>';
-    } else if (otherSplitCount > 0) {
+    }
+    if (todayLogs.length === 0 && otherSplitCount > 0) {
       html += '<div class="small muted" style="margin-bottom:10px">Dnes máš zapsáno ' + otherSplitCount + ' sérií v jiném splitu (zobrazují se v příslušné fázi).</div>';
     }
 
@@ -1964,17 +1989,26 @@
     const atlVal = TOS.toNum(w.atl);
     const tsbColor = tsbVal === null ? 'var(--text)' : (tsbVal >= 0 ? 'var(--green)' : (tsbVal < -20 ? 'var(--red)' : 'var(--gold)'));
 
+    const todayIso = TOS.todayISO();
+    const lastSyncMs = TOS.state.ui.lastSyncAt ? Date.parse(TOS.state.ui.lastSyncAt) : 0;
+    const isStaleIntervals = !!(TOS.state.settings.apiUrl && TOS.state.settings.apiToken &&
+      ((w.date && w.date < todayIso) || (lastSyncMs && (Date.now() - lastSyncMs) > 6 * 3600000)));
+    const rdLabel = rd === 'full' ? 'Plná' : (rd === 'mild' ? 'Mírná' : 'Únava');
+
     if (isCollapsed) {
-      return '<div class="card cns-card cns-' + meta.status + '" style="padding:9px 12px">' +
-        '<button type="button" class="phase-a-toggle" id="btn-cns-toggle" aria-label="Rozbalit CNS a připravenost">' +
-          '<div class="row-wrap" style="gap:6px">' +
-            '<span class="cns-dot" style="background:' + meta.color + '"></span>' +
-            '<strong style="font-size:13.5px">CNS & Readiness</strong>' +
-            '<span class="badge ' + meta.badgeCls + '">' + TOS.esc(meta.label) + '</span>' +
-            (hrvVal > 0 ? '<span class="small muted tabular">' + Math.round(hrvVal) + ' ms</span>' : '') +
-          '</div>' +
-          '<span class="small muted">Rozbalit ▾</span>' +
-        '</button>' +
+      return '<div class="card cns-card cns-' + meta.status + '" style="padding:8px 12px">' +
+        '<div class="row-between" style="gap:6px">' +
+          '<button type="button" class="phase-a-toggle" id="btn-cns-toggle" style="flex:1;min-width:0" aria-label="Rozbalit CNS a připravenost">' +
+            '<div class="row-wrap" style="gap:6px">' +
+              '<span class="cns-dot" style="background:' + meta.color + '"></span>' +
+              '<strong style="font-size:13.5px">CNS</strong>' +
+              '<span class="badge ' + meta.badgeCls + '">' + TOS.esc(meta.label) + '</span>' +
+              (hrvVal > 0 ? '<span class="small muted tabular">' + Math.round(hrvVal) + ' ms</span>' : '') +
+              '<span class="small muted">• ' + rdLabel + ' ▾</span>' +
+            '</div>' +
+          '</button>' +
+          (isStaleIntervals ? '<button type="button" class="btn btn-sm btn-ghost" id="btn-cns-quick-intervals" title="Stáhnout dnešní data z Intervals.icu" style="padding:4px 8px">↻</button>' : '') +
+        '</div>' +
       '</div>';
     }
 
@@ -2072,21 +2106,21 @@
     });
     html += '</div>';
 
-    // 2. Karta aktivní fáze (kompaktní — Připravenost je sloučena do CNS & Readiness karty níže)
+    // 2. Karta aktivní fáze (kompaktní — kontext schován pod rozbalovacím detailem)
     html +=
-      '<div class="card" style="padding:12px">' +
-        '<div class="card-header" style="margin-bottom:6px">' +
+      '<div class="card" style="padding:10px 12px">' +
+        '<div class="card-header" style="margin-bottom:0">' +
           '<div>' +
-            '<div class="row-wrap" style="margin-bottom:4px">' +
+            '<div class="row-wrap" style="margin-bottom:3px">' +
               '<span class="badge badge-blue">' + TOS.esc(phase.phase) + '</span>' +
               '<span class="badge">' + TOS.esc(phase.unit) + '</span>' +
               (splitKey ? renderStrengthCnsHeaderBadge() : '') +
             '</div>' +
             '<h2 class="card-title">' + TOS.esc(phase.focus) + '</h2>' +
           '</div>' +
-          '<button type="button" id="btn-next-phase" class="btn btn-sm btn-ghost">Další fáze →</button>' +
+          '<button type="button" id="btn-next-phase" class="btn btn-sm btn-ghost">Další →</button>' +
         '</div>' +
-        '<p class="small muted" style="margin:0">' + TOS.esc(phase.context) + '</p>' +
+        (phase.context ? ('<details style="margin-top:6px"><summary class="small muted">Kontext fáze</summary><p class="small muted" style="margin:4px 0 0">' + TOS.esc(phase.context) + '</p></details>') : '') +
       '</div>';
 
     // 2b. Sjednocená sbalitelná karta CNS & Readiness + Připravenost
@@ -2404,6 +2438,51 @@
     const b3QuickDone = container.querySelector('#btn-quick-big3-done');
     if (b3QuickDone && typeof TOS.toggleBig3Today === 'function') {
       b3QuickDone.addEventListener('click', function () { TOS.toggleBig3Today(); });
+    }
+
+    container.querySelectorAll('[data-backoff-quick]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        const ex = TOS.getCatalogById(btn.dataset.backoffQuick);
+        if (!ex) return;
+        const w = Math.max(0, TOS.toNum(btn.dataset.boW));
+        const r = Math.max(1, Math.round(TOS.toNum(btn.dataset.boR) || 10));
+        const activeGym = TOS.getActiveGym();
+        const gymId = ex.resistanceType === 'Volna_Vaha' ? '' : (ex.gymId || (activeGym ? activeGym.id : ''));
+        TOS.logSet({
+          date: TOS.todayISO(),
+          gymId: gymId,
+          split: splitKey || ex.split || 'Upper',
+          muscle: ex.muscle,
+          slotId: btn.dataset.slotId || '',
+          exerciseId: ex.id,
+          exerciseName: ex.name,
+          setType: 'Back-off Set',
+          weight: w,
+          reps: r,
+          rir: '1',
+          setupNote: ''
+        });
+        const defaultRest = (ex.cnsPriority || 99) <= 7 ? TOS.state.settings.restCompound : TOS.state.settings.restIso;
+        TOS.toast('1-tap Back-off: ' + w + ' kg × ' + r + ' (RIR 1)');
+        TOS.restTimer.start(defaultRest, 'PAUZA • ' + ex.name);
+      });
+    });
+
+    const quickIcuBtn = container.querySelector('#btn-cns-quick-intervals');
+    if (quickIcuBtn) {
+      quickIcuBtn.addEventListener('click', async function () {
+        quickIcuBtn.disabled = true;
+        quickIcuBtn.textContent = '…';
+        try {
+          if (typeof TOS.syncIntervalsIcu === 'function') {
+            await TOS.syncIntervalsIcu(14);
+          } else {
+            await TOS.syncAll(false);
+          }
+        } finally {
+          renderWorkout(container);
+        }
+      });
     }
 
     const addExtraBtn = container.querySelector('#btn-add-extra-ex');

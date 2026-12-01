@@ -70,7 +70,7 @@
         readiness: 'full', // full | mild | high
         readinessDate: todayISO(),
         readinessManualOverride: false,
-        cnsCardCollapsed: false,
+        cnsCardCollapsed: true,
         activeGymId: '',
         activeSlotChoices: {}, // { [slotId]: exerciseId } pro rozjetý trénink
         activeSlotChoicesDate: todayISO(),

@@ -1002,11 +1002,17 @@
     const startOffset = (firstDay.getDay() + 6) % 7;
     const daysInMonth = new Date(y, m + 1, 0).getDate();
 
+    const nowObj = new Date();
+    const isCurrentMonth = (y === nowObj.getFullYear() && m === nowObj.getMonth() && local.calSelectedDate === today);
+
     let html =
       '<div class="card">' +
         '<div class="row-between" style="margin-bottom:8px">' +
           '<button type="button" class="btn btn-sm" id="cal-prev">←</button>' +
-          '<strong style="font-size:16px">' + monthNames[m] + ' ' + y + '</strong>' +
+          '<div class="row" style="gap:6px">' +
+            '<strong style="font-size:16px">' + monthNames[m] + ' ' + y + '</strong>' +
+            (!isCurrentMonth ? '<button type="button" class="btn btn-sm btn-ghost" id="cal-today" style="padding:3px 8px;font-size:11.5px">Dnes</button>' : '') +
+          '</div>' +
           '<button type="button" class="btn btn-sm" id="cal-next">→</button>' +
         '</div>' +
         '<div class="cal-grid">' +
@@ -1331,78 +1337,6 @@
         renderAnalytics(container);
       });
     });
-
-    const prevM = container.querySelector('#cal-prev');
-    const nextM = container.querySelector('#cal-next');
-    if (prevM) {
-      prevM.addEventListener('click', function () {
-        local.calMonth--;
-        if (local.calMonth < 0) { local.calMonth = 11; local.calYear--; }
-        renderAnalytics(container);
-      });
-    }
-    if (nextM) {
-      nextM.addEventListener('click', function () {
-        local.calMonth++;
-        if (local.calMonth > 11) { local.calMonth = 0; local.calYear++; }
-        renderAnalytics(container);
-      });
-    }
-
-    container.querySelectorAll('[data-cal-day]').forEach(function (btn) {
-      btn.addEventListener('click', function () {
-        local.calSelectedDate = btn.dataset.calDay;
-        renderAnalytics(container);
-      });
-    });
-
-    const calB3 = container.querySelector('#cal-toggle-b3');
-    if (calB3) {
-      calB3.addEventListener('click', function () {
-        const iso = local.calSelectedDate;
-        const done = (TOS.state.data.big3Dates || []).indexOf(iso) !== -1;
-        if (done) {
-          if (confirm('Zrušit McGill Big 3 pro ' + TOS.formatDateCZ(iso) + '?')) {
-            TOS.deleteActivity('', iso, 'big3');
-            TOS.toast('Big 3 zrušeno');
-          }
-        } else {
-          TOS.logActivity({
-            id: 'big3_' + iso,
-            date: iso,
-            type: 'big3',
-            phase: TOS.phaseIdxToCode(TOS.state.ui.currentPhaseIdx),
-            detail: 'McGill Big 3 (zapsáno z kalendáře)',
-            value: 'hotovo'
-          });
-          TOS.toast('Big 3 dopsáno pro ' + TOS.formatDateShortCZ(iso));
-        }
-      });
-    }
-
-    container.querySelectorAll('[data-cal-edit-set]').forEach(function (el) {
-      el.addEventListener('click', function () { openEditStrengthById(el.dataset.calEditSet); });
-    });
-
-    container.querySelectorAll('[data-cal-edit-act]').forEach(function (el) {
-      el.addEventListener('click', function () {
-        const act = (TOS.state.data.activityLogs || []).find(function (a) { return a.id === el.dataset.calEditAct; });
-        if (act && typeof TOS.openEnduranceLogModal === 'function') TOS.openEnduranceLogModal({ editActivity: act });
-      });
-    });
-
-    container.querySelectorAll('[data-jump-date]').forEach(function (el) {
-      el.addEventListener('click', function () {
-        const iso = el.dataset.jumpDate;
-        const m = iso.match(/^(\d{4})-(\d{2})-(\d{2})$/);
-        if (m) {
-          local.calYear = parseInt(m[1], 10);
-          local.calMonth = parseInt(m[2], 10) - 1;
-          local.calSelectedDate = iso;
-          renderAnalytics(container);
-        }
-      });
-    });
   }
 
   /* ==================== ZÁLOŽKA KATALOG CVIKŮ ==================== */
@@ -1448,7 +1382,7 @@
           }).join('') +
         '</div>' +
       '</div>' +
-      '<div class="field"><label>Nastavení stroje (obousměrná synchronizace s Katalog_Cviku)</label><input id="ed-setup" class="input" value="' + TOS.esc(ex.machineSetup || '') + '" placeholder="Sedák, opěrka, pozice kladky..."></div>' +
+      '<div class="field"><label>Nastavení stroje (trvalé v katalogu)</label><input id="ed-setup" class="input" value="' + TOS.esc(ex.machineSetup || '') + '" placeholder="Sedák, opěrka, pozice kladky..."></div>' +
       '<div class="grid-2">' +
         '<div class="field"><label>Cílové série × op.</label><input id="ed-sr" class="input" value="' + TOS.esc(ex.targetSetsReps || '') + '"></div>' +
         '<div class="field"><label>Cílové RIR</label><input id="ed-rir" class="input" value="' + TOS.esc(ex.targetRir || '') + '"></div>' +
@@ -1648,13 +1582,17 @@
         '<button type="button" id="set-sync-intervals" class="btn btn-gold btn-block" style="margin-top:8px">Stáhnout z Intervals.icu (14 dní)</button>' +
       '</div>';
 
-    // Připojení API
+    // Připojení API (sbaleno, pokud už je token nastaven)
     html +=
       '<div class="card">' +
-        '<h3 class="card-title" style="margin-bottom:10px">Google Apps Script API v2.5</h3>' +
-        '<div class="field"><label>Web App URL (/exec)</label><input id="set-url" class="input" value="' + TOS.esc(s.apiUrl) + '"></div>' +
-        '<div class="field"><label>API Token (uloží se jen lokálně)</label><input id="set-token" class="input" type="password" placeholder="Zadej svůj tajný API token" value="' + TOS.esc(s.apiToken) + '"></div>' +
-        '<button type="button" id="set-save-api" class="btn btn-green btn-block">Uložit připojení & otestovat</button>' +
+        '<details' + (!s.apiToken ? ' open' : '') + '>' +
+          '<summary style="font-weight:700;font-size:15px">Google Apps Script API v2.5' + (s.apiToken ? ' <span class="badge badge-green" style="margin-left:6px">Připojeno</span>' : '') + '</summary>' +
+          '<div style="margin-top:10px">' +
+            '<div class="field"><label>Web App URL (/exec)</label><input id="set-url" class="input" value="' + TOS.esc(s.apiUrl) + '"></div>' +
+            '<div class="field"><label>API Token (uloží se jen lokálně)</label><input id="set-token" class="input" type="password" placeholder="Zadej svůj tajný API token" value="' + TOS.esc(s.apiToken) + '"></div>' +
+            '<button type="button" id="set-save-api" class="btn btn-green btn-block">Uložit připojení & otestovat</button>' +
+          '</div>' +
+        '</details>' +
       '</div>';
 
     // Kalibrace zón, tělesné váhy, pauzovače a zvuku
@@ -1860,6 +1798,7 @@
 
     const prevM = container.querySelector('#cal-prev');
     const nextM = container.querySelector('#cal-next');
+    const todayBtn = container.querySelector('#cal-today');
     if (prevM) {
       prevM.addEventListener('click', function () {
         local.calMonth--;
@@ -1871,6 +1810,15 @@
       nextM.addEventListener('click', function () {
         local.calMonth++;
         if (local.calMonth > 11) { local.calMonth = 0; local.calYear++; }
+        renderCalendarTab(container);
+      });
+    }
+    if (todayBtn) {
+      todayBtn.addEventListener('click', function () {
+        const now = new Date();
+        local.calYear = now.getFullYear();
+        local.calMonth = now.getMonth();
+        local.calSelectedDate = TOS.todayISO();
         renderCalendarTab(container);
       });
     }
@@ -1914,6 +1862,19 @@
       el.addEventListener('click', function () {
         const act = (TOS.state.data.activityLogs || []).find(function (a) { return a.id === el.dataset.calEditAct; });
         if (act && typeof TOS.openEnduranceLogModal === 'function') TOS.openEnduranceLogModal({ editActivity: act });
+      });
+    });
+
+    container.querySelectorAll('[data-jump-date]').forEach(function (el) {
+      el.addEventListener('click', function () {
+        const iso = el.dataset.jumpDate;
+        const m = iso.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+        if (m) {
+          local.calYear = parseInt(m[1], 10);
+          local.calMonth = parseInt(m[2], 10) - 1;
+          local.calSelectedDate = iso;
+          renderCalendarTab(container);
+        }
       });
     });
   }
