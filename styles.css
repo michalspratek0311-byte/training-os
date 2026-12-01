@@ -1139,3 +1139,68 @@ details summary::-webkit-details-marker { display: none; }
   border-radius: 50%;
   margin-right: 4px;
 }
+
+/* ===== Etapa 2: Profesionální anatomická SVG mapa těla ===== */
+.bm-wrap { margin-top: 2px; }
+.bm-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  align-items: start;
+}
+.bm-figure {
+  padding: 2px 0;
+  text-align: center;
+}
+.bm-fig-label {
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  color: var(--text-muted);
+  margin-bottom: 4px;
+}
+.bm-figure svg {
+  width: 100%;
+  max-width: 215px;
+  height: auto;
+  display: block;
+  margin: 0 auto;
+}
+.bm-compact .bm-figure svg {
+  max-width: 165px;
+}
+.bm-zone {
+  cursor: pointer;
+  transition: filter 0.14s ease;
+}
+.bm-zone:hover {
+  filter: brightness(1.12);
+}
+.bm-zone.bm-active {
+  stroke: rgba(255, 255, 255, 0.65);
+  stroke-width: 1.4;
+  filter: brightness(1.12);
+}
+.bm-legend {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px 14px;
+  margin: 8px 0;
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+.bm-dot {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  margin-right: 5px;
+  vertical-align: middle;
+}
+.bm-detail-box {
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+}
