@@ -583,16 +583,19 @@
       }
     }
 
+    const slotObj = o.slotId ? (TOS.state.data.planSlots || []).find(function (sl) { return sl.slotId === o.slotId; }) : null;
+    const isTime = (editLog && editLog.isTime) || TOS.isTimeExercise(exercise, slotObj);
+
     function defaultValsForType(t) {
       if (editLog) {
-        return { weight: editLog.weight, reps: editLog.reps, rir: editLog.rir !== '' ? editLog.rir : '0', setup: editLog.setupNote || exercise.machineSetup || '' };
+        return { weight: editLog.weight, reps: editLog.reps, rir: editLog.rir !== '' ? editLog.rir : '0', note: editLog.setupNote || '' };
       }
       if (t === 'Top Set' && (o.presetWeight !== undefined || o.presetReps !== undefined)) {
         return {
           weight: o.presetWeight !== undefined ? Math.max(0, TOS.toNum(o.presetWeight)) : (lastTop ? lastTop.weight : 0),
-          reps: o.presetReps !== undefined ? Math.max(1, Math.round(TOS.toNum(o.presetReps))) : (lastTop ? lastTop.reps : 8),
+          reps: o.presetReps !== undefined ? Math.max(1, Math.round(TOS.toNum(o.presetReps))) : (lastTop ? lastTop.reps : (isTime ? 45 : 8)),
           rir: o.presetRir !== undefined ? String(o.presetRir) : '1',
-          setup: exercise.machineSetup || (lastTop ? lastTop.setupNote : '') || ''
+          note: ''
         };
       }
       const refTop = todayTop || lastTop;
@@ -601,10 +604,10 @@
       if (t === 'Top Set' && liveRampWeight !== null && liveRampWeight > 0) {
         w = liveRampWeight;
       }
-      if (t === 'Back-off Set' && !lastBack && refTop && refTop.weight > 0) {
+      if (!isTime && t === 'Back-off Set' && !lastBack && refTop && refTop.weight > 0) {
         w = Math.round((refTop.weight * 0.85) / 2.5) * 2.5;
       }
-      const r = ref ? ref.reps : 8;
+      const r = ref ? ref.reps : (isTime ? 45 : 8);
       const rir = ref && ref.rir !== '' ? String(ref.rir) : (exercise.targetRir && exercise.targetRir.indexOf('0') !== -1 ? '0' : '1');
       return { weight: w, reps: r, rir: rir, note: '' };
     }
@@ -615,6 +618,7 @@
     let html =
       '<div class="row-wrap" style="margin-bottom:10px">' +
         '<span class="badge badge-blue">' + TOS.esc(machineKey) + '</span>' +
+        (isTime ? '<span class="badge badge-purple">Výdrž (s)</span>' : '') +
         (editLog ? '<span class="badge">' + TOS.formatDateCZ(editLog.date) + '</span>' : '') +
         (exercise.targetSetsReps ? '<span class="badge">' + TOS.esc(exercise.targetSetsReps) + '</span>' : '') +
         (exercise.targetRir ? '<span class="badge">' + TOS.esc(exercise.targetRir) + '</span>' : '') +
@@ -623,13 +627,13 @@
     if (lastTop || lastBack || bestPR) {
       html += '<div class="setup-box" style="margin-top:0;margin-bottom:10px">';
       if (lastTop) {
-        html += '<div><strong>Minulý Top Set:</strong> ' + TOS.esc(lastTop.perfText) + (lastTop.e1rm ? ' (1RM ' + lastTop.e1rm + ' kg)' : '') + ' • ' + TOS.formatDateShortCZ(lastTop.date) + '</div>';
+        html += '<div><strong>Minulý Top Set:</strong> ' + TOS.esc(lastTop.perfText) + (!isTime && lastTop.e1rm ? ' (1RM ' + lastTop.e1rm + ' kg)' : '') + ' • ' + TOS.formatDateShortCZ(lastTop.date) + '</div>';
       }
       if (lastBack) {
         html += '<div><strong>Minulý Back-off:</strong> ' + TOS.esc(lastBack.perfText) + ' • ' + TOS.formatDateShortCZ(lastBack.date) + '</div>';
       }
       if (bestPR) {
-        html += '<div style="color:var(--gold)"><strong>PR:</strong> ' + TOS.esc(bestPR.perfText) + (bestPR.e1rm ? ' | 1RM ' + bestPR.e1rm + ' kg' : '') + '</div>';
+        html += '<div style="color:var(--gold)"><strong>PR:</strong> ' + TOS.esc(bestPR.perfText) + (!isTime && bestPR.e1rm ? ' | 1RM ' + bestPR.e1rm + ' kg' : '') + '</div>';
       }
       html += '</div>';
     }
@@ -640,8 +644,8 @@
         '<div class="row-wrap" style="margin-bottom:10px">' +
           '<button type="button" class="chip" id="q-same">= Minule</button>' +
           '<button type="button" class="chip" id="q-plus-w">+2,5 kg</button>' +
-          '<button type="button" class="chip" id="q-plus-r">+1 op.</button>' +
-          '<button type="button" class="chip" id="q-minus-15">−15 % (Back-off)</button>' +
+          '<button type="button" class="chip" id="q-plus-r">' + (isTime ? '+5 s' : '+1 op.') + '</button>' +
+          (!isTime ? '<button type="button" class="chip" id="q-minus-15">−15 % (Back-off)</button>' : '') +
         '</div>';
     }
 
@@ -663,14 +667,25 @@
           '</div>' +
         '</div>' +
         '<div class="field">' +
-          '<label>Opakování</label>' +
+          '<label>' + (isTime ? 'Výdrž (s)' : 'Opakování') + '</label>' +
           '<div class="stepper">' +
-            '<button type="button" data-step-r="-1">−</button>' +
+            '<button type="button" data-step-r="' + (isTime ? '-5' : '-1') + '">−</button>' +
             '<input id="m-reps" class="input tabular" type="number" step="1" min="1" value="' + initVals.reps + '">' +
-            '<button type="button" data-step-r="1">+</button>' +
+            '<button type="button" data-step-r="' + (isTime ? '5' : '1') + '">+</button>' +
           '</div>' +
         '</div>' +
       '</div>' +
+      (isTime ? (
+        '<div class="iso-stopwatch">' +
+          '<div class="row-between" style="gap:8px">' +
+            '<div><div class="small muted">Vestavěné stopky výdrže</div><strong id="iso-sw-display" class="tabular" style="font-size:20px">00:00.0</strong></div>' +
+            '<div class="row" style="gap:6px">' +
+              '<button type="button" id="iso-sw-toggle" class="btn btn-sm btn-primary">▶ Start</button>' +
+              '<button type="button" id="iso-sw-reset" class="btn btn-sm btn-ghost">↺ Reset</button>' +
+            '</div>' +
+          '</div>' +
+        '</div>'
+      ) : '') +
       '<div class="field">' +
         '<label>RIR (opakování v rezervě)</label>' +
         '<div class="grid-4">' +
@@ -717,7 +732,9 @@
       function refreshLiveCalc() {
         const w = Math.max(0, TOS.toNum(wIn.value));
         const r = Math.max(0, TOS.toNum(rIn.value));
-        if (isBwNamed && bw > 0 && w > 0) {
+        if (isTime) {
+          calcEl.textContent = 'Výdrž: ' + Math.round(r) + ' s' + (w > 0 ? (' • Přídavná zátěž: +' + w + ' kg') : ' • Vlastní váha');
+        } else if (isBwNamed && bw > 0 && w > 0) {
           const effW = TOS.round1(bw + w);
           calcEl.textContent = 'Efektivně (BW ' + bw + ' + ' + w + ' kg = ' + effW + ' kg) • 1RM: ' + TOS.calcE1RM(effW, r) + ' kg';
         } else if (w <= 0) {
@@ -725,7 +742,7 @@
         } else {
           calcEl.textContent = 'Odhad 1RM: ' + TOS.calcE1RM(w, r) + ' kg  •  Tonáž série: ' + TOS.calcTonnage(w, r) + ' kg';
         }
-        if (plateEl) {
+        if (plateEl && !isTime) {
           const p = TOS.calcBarbellPlates(w, 20);
           if (w <= 20) {
             plateEl.textContent = 'Kotouče / strana (20 kg osa): pouze prázdná osa';
@@ -734,9 +751,66 @@
             plateEl.innerHTML = '<strong>Kotouče / strana (20 kg osa):</strong> ' + (parts || '—') +
               (p.remainder > 0 ? (' (+ zbytek ' + p.remainder + ' kg)') : '');
           }
+        } else if (plateEl && isTime) {
+          plateEl.style.display = 'none';
         }
       }
       refreshLiveCalc();
+
+      // Vestavěné 1-tap stopky (Date.now() bez driftu) pro izometrické cviky
+      let swRunning = false;
+      let swStartMs = 0;
+      let swAccumMs = 0;
+      let swTimerId = null;
+      const swDisp = bodyEl.querySelector('#iso-sw-display');
+      const swToggleBtn = bodyEl.querySelector('#iso-sw-toggle');
+      const swResetBtn = bodyEl.querySelector('#iso-sw-reset');
+
+      function formatSwMs(ms) {
+        const totalTenths = Math.max(0, Math.floor(ms / 100));
+        const tenths = totalTenths % 10;
+        const totalSec = Math.floor(totalTenths / 10);
+        const mins = Math.floor(totalSec / 60);
+        const secs = totalSec % 60;
+        return String(mins).padStart(2, '0') + ':' + String(secs).padStart(2, '0') + '.' + tenths;
+      }
+      function stopSwInterval() {
+        if (swTimerId) {
+          clearInterval(swTimerId);
+          swTimerId = null;
+        }
+      }
+      if (isTime && swDisp && swToggleBtn && swResetBtn) {
+        swToggleBtn.addEventListener('click', function () {
+          if (!swRunning) {
+            swRunning = true;
+            swStartMs = Date.now();
+            swToggleBtn.textContent = '⏹ Stop';
+            swToggleBtn.className = 'btn btn-sm btn-danger';
+            swTimerId = setInterval(function () {
+              swDisp.textContent = formatSwMs(swAccumMs + (Date.now() - swStartMs));
+            }, 100);
+          } else {
+            swRunning = false;
+            swAccumMs += (Date.now() - swStartMs);
+            stopSwInterval();
+            swDisp.textContent = formatSwMs(swAccumMs);
+            swToggleBtn.textContent = '▶ Start';
+            swToggleBtn.className = 'btn btn-sm btn-primary';
+            const elapsedSec = Math.max(1, Math.round(swAccumMs / 1000));
+            rIn.value = elapsedSec;
+            refreshLiveCalc();
+          }
+        });
+        swResetBtn.addEventListener('click', function () {
+          swRunning = false;
+          swAccumMs = 0;
+          stopSwInterval();
+          swDisp.textContent = '00:00.0';
+          swToggleBtn.textContent = '▶ Start';
+          swToggleBtn.className = 'btn btn-sm btn-primary';
+        });
+      }
 
       wIn.addEventListener('input', refreshLiveCalc);
       rIn.addEventListener('input', refreshLiveCalc);
@@ -773,7 +847,7 @@
         qPlusR.addEventListener('click', function () {
           const ref = curType === 'Back-off Set' ? (lastBack || lastTop) : lastTop;
           if (ref) wIn.value = ref.weight;
-          rIn.value = (ref ? ref.reps : TOS.toNum(rIn.value)) + 1;
+          rIn.value = (ref ? ref.reps : TOS.toNum(rIn.value)) + (isTime ? 5 : 1);
           refreshLiveCalc();
         });
       }
@@ -858,6 +932,7 @@
             slotId: o.slotId || '',
             exerciseId: exercise.id,
             exerciseName: exercise.name,
+            metricType: isTime ? 'time' : 'reps',
             setType: curType,
             weight: w,
             reps: r,
@@ -866,7 +941,7 @@
           });
           const startRest = bodyEl.querySelector('#m-start-rest');
           TOS.closeModal();
-          TOS.toast('Zapsáno: ' + (w > 0 ? (w + ' kg × ' + r) : ('BW × ' + r)));
+          TOS.toast('Zapsáno: ' + (isTime ? (w > 0 ? ('+' + w + ' kg × ' + r + ' s') : ('Výdrž ' + r + ' s')) : (w > 0 ? (w + ' kg × ' + r) : ('BW × ' + r))));
           if (startRest && startRest.checked) {
             TOS.restTimer.start(defaultRest, 'PAUZA • ' + exercise.name);
           }
@@ -880,12 +955,18 @@
           TOS.deleteSet(editLog.id, { allowUndo: true });
         });
       }
+
+      // Bezpečný úklid intervalu stopek při zavření modálu
+      return function () {
+        stopSwInterval();
+      };
     });
   }
 
   function openAddExtraExerciseModal(phaseCode, splitKey) {
     const activeGymId = TOS.state.ui.activeGymId;
     const allMatchingGym = TOS.state.data.catalog.filter(function (ex) {
+      if (ex.archived) return false;
       if (!activeGymId) return true;
       return ex.resistanceType === 'Volna_Vaha' || !ex.gymId || ex.gymId === activeGymId;
     }).sort(function (a, b) {
@@ -941,63 +1022,186 @@
     });
   }
 
-  function openCreateExerciseModal(defaultSplitKey, onCreated) {
-    const gyms = TOS.state.data.gyms;
+  function openCreateExerciseModal(defaultSplitKey, onCreated, opts) {
+    const o = opts || {};
+    const tpl = o.templateExercise || null;
+    const gyms = TOS.state.data.gyms || [];
     const activeGymId = TOS.state.ui.activeGymId || (gyms[0] ? gyms[0].id : '');
-    const muscles = ['Prsa', 'Záda', 'Ramena', 'Biceps', 'Triceps', 'Kvadricepsy', 'Hamstringy', 'Lýtka', 'Hýždě', 'Spodní záda', 'Břicho'];
-    const patterns = ['Dřepový vzor', 'Kyčelní ohyb', 'Vertikální tah', 'Horizontální tlak', 'Horizontální tah', 'Vertikální tlak', 'Izolace přední', 'Izolace zadní', 'Izolace vršek', 'Biceps', 'Triceps', 'Zadní delty', 'Čistá flexe břicha', 'Spodní břicho / Flexe kyčle', 'Anti-rotace / Anti-extenze', 'Anti-úklon / Boční stabilita', 'Izolace adduktory', 'Izolace hýždí', 'Lýtka', 'Přední strana holeně'];
+    let initGymId = activeGymId;
+    if (tpl && tpl.gymId && gyms.length > 1) {
+      const otherGym = gyms.find(function (g) { return g.id !== tpl.gymId; });
+      if (otherGym) initGymId = otherGym.id;
+    }
+    const muscles = TOS.MUSCLES.slice();
+    const patterns = TOS.PATTERNS.slice();
+    const catalogSorted = (TOS.state.data.catalog || []).filter(function (c) { return !c.archived; }).slice().sort(function (a, b) {
+      return String(a.name || '').localeCompare(String(b.name || ''), 'cs');
+    });
+
+    const initSlots = new Set(
+      Array.isArray(o.defaultSlotIds) && o.defaultSlotIds.length
+        ? o.defaultSlotIds
+        : (tpl ? TOS.getSlotIdsForExercise(tpl.id) : [])
+    );
+    const initMetric = tpl ? (TOS.isTimeExercise(tpl, null) ? 'time' : 'reps') : 'reps';
+    const initRes = tpl ? (tpl.resistanceType || 'Stroj/Kladka') : 'Stroj/Kladka';
+    const initSplits = tpl && Array.isArray(tpl.targetSplits) && tpl.targetSplits.length
+      ? tpl.targetSplits
+      : (defaultSplitKey ? [defaultSplitKey] : []);
 
     const gymOptions = gyms.length
-      ? gyms.map(function (g) { return '<option value="' + TOS.esc(g.id) + '" ' + (g.id === activeGymId ? 'selected' : '') + '>' + TOS.esc(g.name) + '</option>'; }).join('')
+      ? gyms.map(function (g) { return '<option value="' + TOS.esc(g.id) + '" ' + (g.id === initGymId ? 'selected' : '') + '>' + TOS.esc(g.name) + '</option>'; }).join('')
       : '<option value="">— Zatím bez fitka —</option>';
 
+    const slotsByPhase = { F1: [], F3: [], F6: [] };
+    (TOS.state.data.planSlots || []).forEach(function (sl) {
+      const ph = String(sl.phase || '').toUpperCase();
+      if (slotsByPhase[ph]) slotsByPhase[ph].push(sl);
+    });
+    const hasAnySlots = slotsByPhase.F1.length || slotsByPhase.F3.length || slotsByPhase.F6.length;
+    const slotsHtml = hasAnySlots
+      ? ('<div class="field"><label>Zařadit do slotů (Plan_Sloty)</label>' +
+          ['F1', 'F3', 'F6'].map(function (ph) {
+            if (!slotsByPhase[ph].length) return '';
+            return '<div style="margin-bottom:6px">' +
+              '<div class="small muted" style="font-weight:700;margin-bottom:3px">' + ph + '</div>' +
+              '<div class="row-wrap">' +
+                slotsByPhase[ph].map(function (sl) {
+                  const chk = initSlots.has(sl.slotId) ? 'checked' : '';
+                  return '<label class="chip" style="display:inline-flex;align-items:center;gap:5px;padding:4px 9px;font-size:12px">' +
+                    '<input type="checkbox" name="nx-slot" value="' + TOS.esc(sl.slotId) + '" ' + chk + '> ' + TOS.esc(sl.slotName || sl.slotId) +
+                  '</label>';
+                }).join('') +
+              '</div>' +
+            '</div>';
+          }).join('') +
+        '</div>')
+      : '';
+
     const html =
-      '<div class="field"><label>Název cviku *</label><input id="nx-name" class="input" placeholder="Např. Chest Press stroj"></div>' +
+      '<div class="field"><label>Předvyplnit ze šablony existujícího cviku</label>' +
+        '<select id="nx-tpl" class="select">' +
+          '<option value="">— Prázdný formulář —</option>' +
+          catalogSorted.map(function (c) {
+            return '<option value="' + TOS.esc(c.id) + '" ' + (tpl && tpl.id === c.id ? 'selected' : '') + '>' +
+              TOS.esc(c.name) + (c.gymName ? (' (' + TOS.esc(c.gymName) + ')') : '') +
+            '</option>';
+          }).join('') +
+        '</select>' +
+      '</div>' +
+      '<div class="field"><label>Název cviku *</label><input id="nx-name" class="input" value="' + TOS.esc(tpl ? tpl.name : '') + '" placeholder="Např. Chest Press stroj"></div>' +
       '<div class="grid-2">' +
-        '<div class="field"><label>Typ odporu</label><select id="nx-res" class="select"><option value="Stroj/Kladka">Stroj / Kladka</option><option value="Volna_Vaha">Volná váha</option></select></div>' +
-        '<div class="field" id="nx-gym-wrap"><label>Posilovna</label><select id="nx-gym" class="select">' + gymOptions + '</select></div>' +
+        '<div class="field"><label>Typ odporu</label><select id="nx-res" class="select">' +
+          '<option value="Stroj/Kladka" ' + (initRes !== 'Volna_Vaha' ? 'selected' : '') + '>Stroj / Kladka</option>' +
+          '<option value="Volna_Vaha" ' + (initRes === 'Volna_Vaha' ? 'selected' : '') + '>Volná váha</option>' +
+        '</select></div>' +
+        '<div class="field" id="nx-gym-wrap" style="' + (initRes === 'Volna_Vaha' ? 'display:none' : '') + '"><label>Posilovna</label><select id="nx-gym" class="select">' + gymOptions + '</select></div>' +
       '</div>' +
       '<div class="grid-2">' +
-        '<div class="field"><label>Svalová partie</label><select id="nx-muscle" class="select">' + muscles.map(function (m) { return '<option>' + m + '</option>'; }).join('') + '</select></div>' +
-        '<div class="field"><label>Pohybový vzor (CNS priorita)</label><select id="nx-pattern" class="select">' + patterns.map(function (p) { return '<option>' + p + '</option>'; }).join('') + '</select></div>' +
+        '<div class="field"><label>Pohybový vzor (CNS priorita)</label><select id="nx-pattern" class="select">' +
+          patterns.map(function (p) { return '<option value="' + TOS.esc(p) + '" ' + (tpl && tpl.pattern === p ? 'selected' : '') + '>' + TOS.esc(p) + '</option>'; }).join('') +
+        '</select></div>' +
+        '<div class="field"><label>Svalová partie</label><select id="nx-muscle" class="select">' +
+          muscles.map(function (m) { return '<option value="' + TOS.esc(m) + '" ' + (tpl && tpl.muscle === m ? 'selected' : '') + '>' + TOS.esc(m) + '</option>'; }).join('') +
+        '</select></div>' +
+      '</div>' +
+      '<div class="field"><label>Typ metriky</label>' +
+        '<div class="grid-2">' +
+          '<button type="button" class="btn btn-sm ' + (initMetric === 'reps' ? 'btn-primary' : '') + '" data-nx-metric="reps">Opakování</button>' +
+          '<button type="button" class="btn btn-sm ' + (initMetric === 'time' ? 'btn-primary' : '') + '" data-nx-metric="time">Izometrická výdrž (s)</button>' +
+        '</div>' +
       '</div>' +
       '<div class="field"><label>Určeno pro split</label>' +
         '<div class="row-wrap">' +
           ['Full Body (A)', 'Upper', 'Full Body (B)', 'Lower', 'Abs'].map(function (sp) {
-            const chk = sp === defaultSplitKey ? 'checked' : '';
+            const chk = initSplits.indexOf(sp) !== -1 ? 'checked' : '';
             return '<label class="chip" style="display:inline-flex;align-items:center;gap:5px"><input type="checkbox" name="nx-sp" value="' + sp + '" ' + chk + '> ' + sp + '</label>';
           }).join('') +
         '</div>' +
       '</div>' +
+      slotsHtml +
       '<div class="grid-2">' +
-        '<div class="field"><label>Cílové série × op.</label><input id="nx-sr" class="input" placeholder="2 × 8–10"></div>' +
-        '<div class="field"><label>Cílové RIR</label><input id="nx-rir" class="input" placeholder="RIR 1"></div>' +
+        '<div class="field"><label>Cílové série × op./čas</label><input id="nx-sr" class="input" value="' + TOS.esc(tpl ? (tpl.targetSetsReps || '') : '') + '" placeholder="2 × 8–10"></div>' +
+        '<div class="field"><label>Cílové RIR</label><input id="nx-rir" class="input" value="' + TOS.esc(tpl ? (tpl.targetRir || '') : '') + '" placeholder="RIR 1"></div>' +
       '</div>' +
       '<div class="field"><label>Nastavení stroje</label><input id="nx-setup" class="input" placeholder="Sedák, opěrka, adaptér..."></div>' +
-      '<div class="field"><label>Biomechanická poznámka</label><textarea id="nx-bio" class="textarea" placeholder="Tempo, pozice loktů..."></textarea></div>' +
+      '<div class="field"><label>Biomechanická poznámka</label><textarea id="nx-bio" class="textarea" placeholder="Tempo, pozice loktů...">' + TOS.esc(tpl ? (tpl.biomechanics || '') : '') + '</textarea></div>' +
+      '<div class="field"><label>Bezpečnostní protokol</label><input id="nx-safe" class="input" value="' + TOS.esc(tpl ? (tpl.safetyProtocol || '') : '') + '" placeholder="Volitelná poznámka k bezpečnosti..."></div>' +
       '<button type="button" id="nx-save" class="btn btn-green btn-block">Uložit cvik do katalogu</button>';
 
-    TOS.openModal('Nový cvik do Katalog_Cviku', html, function (bodyEl) {
+    TOS.openModal(tpl ? 'Duplikovat cvik do Katalog_Cviku' : 'Nový cvik do Katalog_Cviku', html, function (bodyEl) {
+      let curMetric = initMetric;
       const resSel = bodyEl.querySelector('#nx-res');
       const gymWrap = bodyEl.querySelector('#nx-gym-wrap');
+      const patSel = bodyEl.querySelector('#nx-pattern');
+      const musSel = bodyEl.querySelector('#nx-muscle');
+      const rirIn = bodyEl.querySelector('#nx-rir');
+
+      function setMetricUI(m) {
+        curMetric = m === 'time' ? 'time' : 'reps';
+        bodyEl.querySelectorAll('[data-nx-metric]').forEach(function (b) {
+          b.className = 'btn btn-sm ' + (b.dataset.nxMetric === curMetric ? 'btn-primary' : '');
+        });
+      }
+
+      bodyEl.querySelectorAll('[data-nx-metric]').forEach(function (btn) {
+        btn.addEventListener('click', function () { setMetricUI(btn.dataset.nxMetric); });
+      });
+
       resSel.addEventListener('change', function () {
         gymWrap.style.display = resSel.value === 'Volna_Vaha' ? 'none' : 'block';
       });
+
+      patSel.addEventListener('change', function () {
+        const def = TOS.PATTERN_DEFAULTS[patSel.value];
+        if (!def) return;
+        if (def.muscle) musSel.value = def.muscle;
+        if (def.metricType) setMetricUI(def.metricType);
+        if (def.targetRir && !rirIn.value.trim()) rirIn.value = def.targetRir;
+      });
+
+      const tplSel = bodyEl.querySelector('#nx-tpl');
+      if (tplSel) {
+        tplSel.addEventListener('change', function () {
+          const picked = TOS.getCatalogById(tplSel.value);
+          if (!picked) return;
+          bodyEl.querySelector('#nx-name').value = picked.name || '';
+          resSel.value = picked.resistanceType === 'Volna_Vaha' ? 'Volna_Vaha' : 'Stroj/Kladka';
+          gymWrap.style.display = resSel.value === 'Volna_Vaha' ? 'none' : 'block';
+          if (picked.pattern) patSel.value = picked.pattern;
+          if (picked.muscle) musSel.value = picked.muscle;
+          setMetricUI(TOS.isTimeExercise(picked, null) ? 'time' : 'reps');
+          bodyEl.querySelector('#nx-sr').value = picked.targetSetsReps || '';
+          rirIn.value = picked.targetRir || '';
+          bodyEl.querySelector('#nx-setup').value = '';
+          bodyEl.querySelector('#nx-bio').value = picked.biomechanics || '';
+          bodyEl.querySelector('#nx-safe').value = picked.safetyProtocol || '';
+          const spSet = new Set(Array.isArray(picked.targetSplits) ? picked.targetSplits : (picked.split ? [picked.split] : []));
+          bodyEl.querySelectorAll('input[name="nx-sp"]').forEach(function (cb) { cb.checked = spSet.has(cb.value); });
+          const slSet = new Set(TOS.getSlotIdsForExercise(picked.id));
+          bodyEl.querySelectorAll('input[name="nx-slot"]').forEach(function (cb) { cb.checked = slSet.has(cb.value); });
+        });
+      }
+
       bodyEl.querySelector('#nx-save').addEventListener('click', function () {
         const name = bodyEl.querySelector('#nx-name').value.trim();
         if (!name) return TOS.toast('Zadej název cviku.');
         const splits = Array.from(bodyEl.querySelectorAll('input[name="nx-sp"]:checked')).map(function (el) { return el.value; });
+        const slotIds = Array.from(bodyEl.querySelectorAll('input[name="nx-slot"]:checked')).map(function (el) { return el.value; });
         const ex = TOS.addExercise({
           name: name,
           resistanceType: resSel.value,
           gymId: bodyEl.querySelector('#nx-gym').value,
-          muscle: bodyEl.querySelector('#nx-muscle').value,
-          pattern: bodyEl.querySelector('#nx-pattern').value,
+          muscle: musSel.value,
+          pattern: patSel.value,
+          metricType: curMetric,
           targetSplits: splits,
+          slotIds: slotIds,
           targetSetsReps: bodyEl.querySelector('#nx-sr').value.trim(),
-          targetRir: bodyEl.querySelector('#nx-rir').value.trim(),
+          targetRir: rirIn.value.trim(),
           machineSetup: bodyEl.querySelector('#nx-setup').value.trim(),
-          biomechanics: bodyEl.querySelector('#nx-bio').value.trim()
+          biomechanics: bodyEl.querySelector('#nx-bio').value.trim(),
+          safetyProtocol: bodyEl.querySelector('#nx-safe').value.trim()
         });
         if (typeof onCreated === 'function') onCreated(ex);
         TOS.closeModal();
@@ -1018,7 +1222,7 @@
 
   function openCatalogPickerForSlot(slot, phaseCode, splitKey) {
     const activeGymId = TOS.state.ui.activeGymId;
-    const allCatalog = (TOS.state.data.catalog || []).slice().sort(function (a, b) {
+    const allCatalog = (TOS.state.data.catalog || []).filter(function (c) { return !c.archived; }).slice().sort(function (a, b) {
       const aIn = TOS.isExerciseAvailableInGym(a, activeGymId) ? 0 : 1;
       const bIn = TOS.isExerciseAvailableInGym(b, activeGymId) ? 0 : 1;
       if (aIn !== bIn) return aIn - bIn;
@@ -1073,7 +1277,7 @@
         TOS.closeModal();
         openCreateExerciseModal(splitKey, function (newEx) {
           TOS.setActiveSlotChoice(slot.slotId, newEx.id);
-        });
+        }, { defaultSlotIds: [slot.slotId] });
       });
     });
   }
@@ -1431,7 +1635,10 @@
       html += '<span>Zatím bez záznamu z minulých dnů</span>';
     }
     if (bestPR) {
-      html += '<span style="color:var(--gold)">PR: ' + (bestPR.isBW ? (bestPR.reps + ' op.') : (bestPR.e1rm + ' kg 1RM')) + '</span>';
+      const prTxt = bestPR.isTime
+        ? ((bestPR.weight > 0 ? ('+' + bestPR.weight + ' kg × ') : '') + bestPR.reps + ' s')
+        : (bestPR.isBW ? (bestPR.reps + ' op.') : (bestPR.e1rm + ' kg 1RM'));
+      html += '<span style="color:var(--gold)">PR: ' + prTxt + '</span>';
     }
     html += '</div>';
 
@@ -1456,26 +1663,28 @@
     }
 
     if (exTodaySets.length > 0) {
+      const cardIsTime = TOS.isTimeExercise(ex, slot) || exTodaySets.some(function (x) { return x.isTime; });
       const hasBackoffToday = exTodaySets.some(function (x) { return x.setType === 'Back-off Set'; });
       html +=
         '<div class="sets-table">' +
           '<div class="sets-head">' +
-            '<span>Typ</span><span>Kg</span><span>Opak.</span><span style="text-align:right">RIR</span>' +
+            '<span>Typ</span><span>Kg</span><span>' + (cardIsTime ? 'Čas' : 'Opak.') + '</span><span style="text-align:right">RIR</span>' +
           '</div>';
       exTodaySets.forEach(function (s) {
         const isTop = s.setType === 'Top Set';
+        const sTime = !!(s.isTime || cardIsTime);
         const setExId = s.exerciseId || ex.id;
         const diffEx = slot && s.exerciseId && s.exerciseId !== ex.id;
         const boW = s.weight > 0 ? Math.max(0, Math.round((s.weight * 0.85) / 2.5) * 2.5) : 0;
         const boR = Math.max(1, Math.round(TOS.toNum(s.reps) || 8) + 2);
-        const showQuickBo = isTop && !hasBackoffToday && boW > 0;
+        const showQuickBo = !sTime && isTop && !hasBackoffToday && boW > 0;
 
-        const kgTxt = s.weight <= 0 ? 'BW' : (s.usesBW ? ('+' + s.weight) : String(s.weight));
+        const kgTxt = s.weight <= 0 ? 'BW' : ((s.usesBW || sTime) ? ('+' + s.weight) : String(s.weight));
         const wArrow = s.weightUp
           ? ('<span class="prog-arrow prog-weight" title="Minule ' + (s.prevWeight !== null ? (s.prevWeight + ' kg') : '—') + '">↑ +' + s.deltaWeight + '</span>')
           : '';
         const rArrow = s.repsUp
-          ? ('<span class="prog-arrow prog-reps" title="Minule ' + (s.prevReps !== null ? (s.prevReps + ' op.') : '—') + '">↑ +' + s.deltaReps + '</span>')
+          ? ('<span class="prog-arrow prog-reps" title="Minule ' + (s.prevReps !== null ? (s.prevReps + (sTime ? ' s' : ' op.')) : '—') + '">↑ +' + s.deltaReps + (sTime ? ' s' : '') + '</span>')
           : '';
         const rirRaw = s.rir !== undefined && s.rir !== '' ? String(s.rir).trim() : '';
         const rirNum = rirRaw !== '' ? parseInt(rirRaw, 10) : NaN;
@@ -1484,21 +1693,21 @@
           ? ('<span class="rir-pill ' + rirCls + '">RIR ' + TOS.esc(rirRaw) + '</span>')
           : '<span class="small muted">—</span>';
 
-        const hasMeta = s.isPR || s.e1rm > 0 || diffEx || (s.setupNote && s.setupNote !== ex.machineSetup);
+        const hasMeta = s.isPR || (!sTime && s.e1rm > 0) || diffEx || (s.setupNote && s.setupNote !== ex.machineSetup);
 
         html +=
           '<div class="sets-item ' + (isTop ? 'top-set' : 'backoff-set') + (s.isProgress ? ' is-progress' : '') + '">' +
             '<div class="sets-row" data-edit-set="' + TOS.esc(s.id) + '" data-edit-ex="' + TOS.esc(setExId) + '">' +
               '<div class="sets-cell"><span class="badge ' + (isTop ? 'badge-gold' : 'badge-blue') + '" style="font-size:10.5px;padding:2px 6px">' + (isTop ? 'Top' : 'Back-off') + '</span></div>' +
               '<div class="sets-cell tabular"><strong>' + TOS.esc(kgTxt) + '</strong>' + wArrow + '</div>' +
-              '<div class="sets-cell tabular"><strong>' + s.reps + '</strong>' + rArrow + '</div>' +
+              '<div class="sets-cell tabular"><strong>' + s.reps + (sTime ? ' s' : '') + '</strong>' + rArrow + '</div>' +
               '<div class="sets-cell" style="justify-content:flex-end">' + rirHtml + '</div>' +
             '</div>' +
             (hasMeta ? (
               '<div class="sets-meta" style="cursor:pointer" data-edit-set="' + TOS.esc(s.id) + '" data-edit-ex="' + TOS.esc(setExId) + '">' +
                 '<div class="row-wrap" style="gap:5px">' +
                   (s.isPR ? '<span class="badge badge-gold">Nové PR</span>' : '') +
-                  (s.e1rm > 0 ? '<span class="small muted tabular">1RM: ' + s.e1rm + ' kg • ' + s.tonnage + ' kg</span>' : '') +
+                  (!sTime && s.e1rm > 0 ? '<span class="small muted tabular">1RM: ' + s.e1rm + ' kg • ' + s.tonnage + ' kg</span>' : '') +
                   (diffEx ? '<span class="small muted">Cvik: ' + TOS.esc(s.exerciseName) + '</span>' : '') +
                 '</div>' +
                 (s.setupNote && s.setupNote !== ex.machineSetup ? '<div class="small muted" style="width:100%">📝 ' + TOS.esc(s.setupNote) + '</div>' : '') +
@@ -1969,7 +2178,8 @@
               badges.push('<span class="prog-arrow prog-weight">↑ +' + dStr + ' kg (' + pStr + ' → ' + wStr + ' kg)</span>');
             }
             if (s.repsUp) {
-              badges.push('<span class="prog-arrow prog-reps">↑ +' + s.deltaReps + ' op. (' + s.prevReps + ' → ' + s.reps + ' op.)</span>');
+              const unit = s.isTime ? ' s' : ' op.';
+              badges.push('<span class="prog-arrow prog-reps">↑ +' + s.deltaReps + unit + ' (' + s.prevReps + ' → ' + s.reps + unit + ')</span>');
             }
             return '<div class="set-row" style="flex-direction:column;align-items:stretch;gap:4px">' +
               '<div class="row-between"><strong>' + TOS.esc(s.exerciseName) + '</strong><span class="small muted">' + TOS.esc(s.setType) + '</span></div>' +

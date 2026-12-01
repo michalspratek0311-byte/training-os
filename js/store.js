@@ -38,6 +38,50 @@
     'Přední strana holeně': 21
   };
 
+  const MUSCLES = [
+    'Prsa', 'Záda', 'Ramena', 'Biceps', 'Triceps',
+    'Kvadricepsy', 'Hamstringy', 'Hýždě', 'Adduktory',
+    'Spodní záda', 'Lýtka', 'Břicho'
+  ];
+
+  const PATTERNS = Object.keys(CNS_PRIORITY_MAP);
+
+  const PATTERN_DEFAULTS = {
+    'Dřepový vzor': { muscle: 'Kvadricepsy', metricType: 'reps', targetRir: 'RIR 1' },
+    'Kyčelní ohyb': { muscle: 'Hamstringy', metricType: 'reps', targetRir: 'RIR 1' },
+    'Vertikální tah': { muscle: 'Záda', metricType: 'reps', targetRir: 'RIR 1' },
+    'Horizontální tlak': { muscle: 'Prsa', metricType: 'reps', targetRir: 'RIR 1' },
+    'Horizontální tah': { muscle: 'Záda', metricType: 'reps', targetRir: 'RIR 1' },
+    'Vertikální tlak': { muscle: 'Ramena', metricType: 'reps', targetRir: 'RIR 1' },
+    'Tlakový vzor (ramena)': { muscle: 'Ramena', metricType: 'reps', targetRir: 'RIR 1' },
+    'Alternativní tlak': { muscle: 'Prsa', metricType: 'reps', targetRir: 'RIR 1' },
+    'Izolace přední': { muscle: 'Kvadricepsy', metricType: 'reps', targetRir: 'RIR 0' },
+    'Izolace zadní': { muscle: 'Hamstringy', metricType: 'reps', targetRir: 'RIR 0' },
+    'Izolace vršek': { muscle: 'Ramena', metricType: 'reps', targetRir: 'RIR 0' },
+    'Biceps': { muscle: 'Biceps', metricType: 'reps', targetRir: 'RIR 0' },
+    'Triceps': { muscle: 'Triceps', metricType: 'reps', targetRir: 'RIR 0' },
+    'Zadní delty': { muscle: 'Ramena', metricType: 'reps', targetRir: 'RIR 0' },
+    'Čistá flexe břicha': { muscle: 'Břicho', metricType: 'reps', targetRir: 'RIR 1' },
+    'Spodní břicho / Flexe kyčle': { muscle: 'Břicho', metricType: 'reps', targetRir: 'RIR 1' },
+    'Anti-rotace / Anti-extenze': { muscle: 'Břicho', metricType: 'time', targetRir: 'RIR 1' },
+    'Anti-rotace': { muscle: 'Břicho', metricType: 'time', targetRir: 'RIR 1' },
+    'Anti-úklon / Boční stabilita': { muscle: 'Břicho', metricType: 'time', targetRir: 'RIR 1' },
+    'Izolace adduktory': { muscle: 'Adduktory', metricType: 'reps', targetRir: 'RIR 0' },
+    'Izolace třísel (Addukce)': { muscle: 'Adduktory', metricType: 'reps', targetRir: 'RIR 0' },
+    'Izolace hýždí': { muscle: 'Hýždě', metricType: 'reps', targetRir: 'RIR 0' },
+    'Izolace bočních hýždí (Abdukce)': { muscle: 'Hýždě', metricType: 'reps', targetRir: 'RIR 0' },
+    'Lýtka': { muscle: 'Lýtka', metricType: 'reps', targetRir: 'RIR 0' },
+    'Přední strana holeně': { muscle: 'Lýtka', metricType: 'reps', targetRir: 'RIR 0' }
+  };
+
+  function isTimeExercise(ex, slot) {
+    if (ex && String(ex.metricType || '').toLowerCase() === 'time') return true;
+    const presc = String((slot && slot.targetReps) || (ex && ex.targetSetsReps) || '');
+    if (/\b(s|sek)\b/i.test(presc)) return true;
+    const name = String((ex && (ex.name || ex.exerciseName)) || (slot && slot.slotName) || '');
+    return /(plank|pallof|wall\s*sit|\bvis\b|dead\s*hang|\bhold\b|izometr|výdrž|vydrz)/i.test(name);
+  }
+
   const DEFAULT_SCHEDULE = [
     { phase: 'Fáze 1', unit: 'Síla', focus: 'Full Body A', context: 'Po dni volna (F7), maximální připravenost CNS pro těžký silový stimul celého těla.' },
     { phase: 'Fáze 2', unit: 'Vytrvalost', focus: 'Delší objem – primárně Kolo (Zóna 2)', context: 'Zóna 2 pod VT1 (striktně ≤ 132 t/m). Při únavě po F1 ubrat 5–10 W.' },
@@ -644,12 +688,22 @@
 
   let modalOpenFlag = false;
   let modalPushedHistory = false;
+  let modalCleanupFn = null;
+
+  function runModalCleanup() {
+    if (typeof modalCleanupFn === 'function') {
+      const fn = modalCleanupFn;
+      modalCleanupFn = null;
+      try { fn(); } catch (e) {}
+    }
+  }
 
   function openModal(title, htmlContent, onMount) {
     const overlay = document.getElementById('modal-overlay');
     const titleEl = document.getElementById('modal-title');
     const bodyEl = document.getElementById('modal-body');
     if (!overlay || !titleEl || !bodyEl) return;
+    runModalCleanup();
     titleEl.textContent = title;
     bodyEl.innerHTML = htmlContent;
     overlay.classList.remove('hidden');
@@ -662,10 +716,14 @@
         }
       } catch (e) {}
     }
-    if (typeof onMount === 'function') onMount(bodyEl);
+    if (typeof onMount === 'function') {
+      const maybeCleanup = onMount(bodyEl);
+      if (typeof maybeCleanup === 'function') modalCleanupFn = maybeCleanup;
+    }
   }
 
   function closeModal(fromPopState) {
+    runModalCleanup();
     const overlay = document.getElementById('modal-overlay');
     if (overlay) overlay.classList.add('hidden');
     const wasPushed = modalPushedHistory;
@@ -690,6 +748,12 @@
     _enrichedCache: null,
     _syncing: false,
     _pulling: false,
+
+    // Konstanty (jediný zdroj pravdy)
+    MUSCLES: MUSCLES,
+    PATTERNS: PATTERNS,
+    PATTERN_DEFAULTS: PATTERN_DEFAULTS,
+    isTimeExercise: isTimeExercise,
 
     // Utility
     esc: esc,
@@ -806,7 +870,7 @@
       const rirStr = String((slot && slot.targetRir) || (ex && ex.targetRir) || '');
       const rirMatch = rirStr.match(/\b([0-3])\b/);
       const targetRir = rirMatch ? rirMatch[1] : '1';
-      const isTimeBased = /\b(s|sek)\b/i.test(repsStr);
+      const isTimeBased = isTimeExercise(ex, slot);
 
       const rangeMatch = repsStr.match(/(\d+)\s*[–\-]\s*(\d+)/);
       const singleMatch = !rangeMatch ? repsStr.match(/(?:×|x)?\s*(\d+)\s*(?:s|sek)?\s*$/i) : null;
@@ -1058,9 +1122,52 @@
         if (!id || seen.has(id)) continue;
         seen.add(id);
         const cat = this.getCatalogById(id);
-        if (cat) result.push(cat);
+        if (cat && !cat.archived) result.push(cat);
       }
       return result;
+    },
+
+    getSlotIdsForExercise: function (exerciseId) {
+      if (!exerciseId) return [];
+      const res = [];
+      (this.state.data.planSlots || []).forEach(function (sl) {
+        if (!sl || !sl.slotId) return;
+        const inDef = sl.defaultExerciseId === exerciseId;
+        const inAlt = Array.isArray(sl.alternativeIds) && sl.alternativeIds.indexOf(exerciseId) !== -1;
+        if (inDef || inAlt) res.push(sl.slotId);
+      });
+      return res;
+    },
+
+    syncLocalPlanSlotsForExercise: function (exerciseId, slotIds, mode) {
+      if (!exerciseId || !Array.isArray(slotIds)) return;
+      const m = mode || 'replace';
+      const wanted = new Set(slotIds.map(function (s) { return String(s || '').trim(); }).filter(Boolean));
+      (this.state.data.planSlots || []).forEach(function (sl) {
+        if (!sl || !sl.slotId) return;
+        if (!Array.isArray(sl.alternativeIds)) sl.alternativeIds = [];
+        const hasWanted = wanted.has(sl.slotId);
+        const isDef = sl.defaultExerciseId === exerciseId;
+        const altIdx = sl.alternativeIds.indexOf(exerciseId);
+        if (hasWanted) {
+          if (!isDef && altIdx === -1) sl.alternativeIds.push(exerciseId);
+        } else if (m === 'replace') {
+          if (altIdx !== -1) sl.alternativeIds.splice(altIdx, 1);
+        }
+      });
+    },
+
+    updateSlotVariants: function (exerciseId, slotIds) {
+      if (!exerciseId || !Array.isArray(slotIds)) return false;
+      const clean = slotIds.map(function (s) { return String(s || '').trim(); }).filter(Boolean);
+      this.syncLocalPlanSlotsForExercise(exerciseId, clean, 'replace');
+      this.enqueue({
+        action: 'update_slot_variants',
+        exerciseId: exerciseId,
+        slotIds: clean
+      });
+      this.renderActiveTab();
+      return true;
     },
 
     hasTodaySetForSlot: function (slot) {
@@ -1264,6 +1371,7 @@
       const gId = gymId !== undefined ? gymId : this.state.ui.activeGymId;
       return this.state.data.catalog
         .filter(function (ex) {
+          if (ex.archived) return false;
           const matchesSplit = !splitKey ||
             (Array.isArray(ex.targetSplits) && ex.targetSplits.indexOf(splitKey) !== -1) ||
             ex.split === splitKey;
@@ -1332,12 +1440,21 @@
         const pairKey = key + '||' + setType;
         const w = Math.max(0, toNum(l.weight));
         const r = Math.max(0, toNum(l.reps));
-        const isPureBW = !usesCombinedBW[key] && w <= 0;
-        const usesBW = !!usesCombinedBW[key];
+        const catRef = (l.exerciseId && catById[l.exerciseId]) ||
+          (l.exerciseName ? catByName[String(l.exerciseName).trim().toLowerCase()] : null);
+        const catalogPattern = catRef && catRef.pattern ? String(catRef.pattern).trim() : '';
+        const cnsPriority = catRef && catRef.cnsPriority !== undefined
+          ? catRef.cnsPriority
+          : (catalogPattern ? getCnsPriority(catalogPattern) : 99);
+        const isTime = String(l.metricType || '').toLowerCase() === 'time' || isTimeExercise(catRef || l, null);
 
-        const effWeight = usesBW ? round1(bw + w) : w;
-        const e1rm = isPureBW ? 0 : calcE1RM(effWeight, r);
-        const score = isPureBW ? r : e1rm;
+        const isPureBW = !isTime && !usesCombinedBW[key] && w <= 0;
+        const usesBW = !isTime && !!usesCombinedBW[key];
+
+        const effWeight = isTime ? w : (usesBW ? round1(bw + w) : w);
+        const e1rm = (isTime || isPureBW) ? 0 : calcE1RM(effWeight, r);
+        const tonnageVal = isTime ? 0 : (l.tonnage || calcTonnage(w, r));
+        const score = isTime ? (r + (w > 0 ? w * 0.0001 : 0)) : (isPureBW ? r : e1rm);
 
         // Uzavřít předchozí den při přechodu na nové datum
         if (currentDayDate[pairKey] && currentDayDate[pairKey] !== l.date) {
@@ -1364,13 +1481,6 @@
           };
         }
 
-        const catRef = (l.exerciseId && catById[l.exerciseId]) ||
-          (l.exerciseName ? catByName[String(l.exerciseName).trim().toLowerCase()] : null);
-        const catalogPattern = catRef && catRef.pattern ? String(catRef.pattern).trim() : '';
-        const cnsPriority = catRef && catRef.cnsPriority !== undefined
-          ? catRef.cnsPriority
-          : (catalogPattern ? getCnsPriority(catalogPattern) : 99);
-
         // Striktní chronologické PR (pouze při překonání dosavadního maxima z předchozích záznamů)
         const prevMax = runningMaxByMachine[key] || 0;
         const isPR = score > 0 && prevMax > 0 && score > prevMax;
@@ -1390,7 +1500,10 @@
         seenSession[sessKey] = true;
 
         let perfText = '';
-        if (w <= 0) {
+        if (isTime) {
+          perfText = (w > 0 ? ('+' + w + ' kg × ' + r + ' s') : ('Výdrž ' + r + ' s')) +
+            (l.rir !== '' && l.rir !== undefined ? (' (RIR ' + l.rir + ')') : '');
+        } else if (w <= 0) {
           perfText = 'Vlastní váha × ' + r + (l.rir !== '' ? ' (RIR ' + l.rir + ')' : '');
         } else if (usesBW) {
           perfText = 'BW +' + w + ' kg × ' + r + (l.rir !== '' ? ' (RIR ' + l.rir + ')' : '');
@@ -1403,9 +1516,11 @@
           reps: r,
           effectiveWeight: effWeight,
           e1rm: e1rm,
-          tonnage: l.tonnage || calcTonnage(w, r),
+          tonnage: tonnageVal,
           isBW: isPureBW,
           usesBW: usesBW,
+          isTime: isTime,
+          metricType: isTime ? 'time' : 'reps',
           score: score,
           isProgress: isProgress,
           prevWeight: prevRef ? prevRef.weight : null,
@@ -1606,13 +1721,16 @@
       const setType = payload.setType === 'Back-off Set' ? 'Back-off Set' : 'Top Set';
       const weight = Math.max(0, toNum(payload.weight));
       const reps = Math.max(1, Math.round(toNum(payload.reps)));
-      const e1rm = calcE1RM(weight, reps);
-      const tonnage = calcTonnage(weight, reps);
+      const isTime = String(payload.metricType || '').toLowerCase() === 'time' || isTimeExercise(cat || payload, null);
+      const e1rm = isTime ? 0 : calcE1RM(weight, reps);
+      const tonnage = isTime ? 0 : calcTonnage(weight, reps);
       const dateStr = payload.date || todayISO();
 
       const prev = this.getLastSetForMachine(machineKey, setType, dateStr);
       const prevPerformance = prev
-        ? (prev.isBW ? ('Vlastní váha × ' + prev.reps) : (prev.weight + ' kg × ' + prev.reps + ' (1RM: ' + prev.e1rm + ' kg)'))
+        ? (prev.isTime
+          ? (prev.weight > 0 ? ('+' + prev.weight + ' kg × ' + prev.reps + ' s') : ('Výdrž ' + prev.reps + ' s'))
+          : (prev.isBW ? ('Vlastní váha × ' + prev.reps) : (prev.weight + ' kg × ' + prev.reps + ' (1RM: ' + prev.e1rm + ' kg)')))
         : '';
 
       const id = uid('s');
@@ -1635,6 +1753,7 @@
         exerciseName: exName,
         resistanceType: resType,
         machineKey: machineKey,
+        metricType: isTime ? 'time' : 'reps',
         setType: setType,
         weight: weight,
         reps: reps,
@@ -1701,8 +1820,11 @@
       if (patch.setupNote !== undefined) {
         rec.setupNote = String(patch.setupNote).trim();
       }
-      rec.e1rm = calcE1RM(rec.weight, rec.reps);
-      rec.tonnage = calcTonnage(rec.weight, rec.reps);
+      const catRec = this.getCatalogById(rec.exerciseId);
+      const isTimeRec = String(rec.metricType || '').toLowerCase() === 'time' || isTimeExercise(catRec || rec, null);
+      rec.metricType = isTimeRec ? 'time' : 'reps';
+      rec.e1rm = isTimeRec ? 0 : calcE1RM(rec.weight, rec.reps);
+      rec.tonnage = isTimeRec ? 0 : calcTonnage(rec.weight, rec.reps);
 
       this.enqueue({
         action: 'update_set',
@@ -1771,6 +1893,11 @@
       const targetSplits = Array.isArray(payload.targetSplits) ? payload.targetSplits : [];
       const split = payload.split || (targetSplits[0] || 'Upper');
 
+      const metricType = String(payload.metricType || '').toLowerCase() === 'time' ? 'time' : 'reps';
+      const slotIds = Array.isArray(payload.slotIds)
+        ? payload.slotIds.map(function (s) { return String(s || '').trim(); }).filter(Boolean)
+        : [];
+
       const ex = {
         id: newId,
         name: String(payload.name || '').trim(),
@@ -1787,11 +1914,18 @@
         targetSetsReps: String(payload.targetSetsReps || '').trim(),
         targetRir: String(payload.targetRir || '').trim(),
         biomechanics: String(payload.biomechanics || '').trim(),
+        metricType: metricType,
+        archived: !!payload.archived,
         cnsPriority: getCnsPriority(payload.pattern)
       };
 
       this.state.data.catalog.push(ex);
-      this.enqueue(Object.assign({ action: 'add_exercise' }, ex));
+      if (slotIds.length) {
+        this.syncLocalPlanSlotsForExercise(ex.id, slotIds, 'add');
+      }
+      const outPayload = Object.assign({ action: 'add_exercise' }, ex);
+      if (slotIds.length) outPayload.slotIds = slotIds;
+      this.enqueue(outPayload);
       this.renderActiveTab();
       return ex;
     },
@@ -1826,10 +1960,24 @@
       if (patch.safetyProtocol !== undefined) cat.safetyProtocol = String(patch.safetyProtocol).trim();
       if (patch.targetSetsReps !== undefined) cat.targetSetsReps = String(patch.targetSetsReps).trim();
       if (patch.targetRir !== undefined) cat.targetRir = String(patch.targetRir).trim();
+      if (patch.metricType !== undefined) {
+        cat.metricType = String(patch.metricType).toLowerCase() === 'time' ? 'time' : 'reps';
+      }
+      if (patch.archived !== undefined) {
+        cat.archived = !!patch.archived;
+      }
+
+      const hasSlotIds = Array.isArray(patch.slotIds);
+      const cleanSlotIds = hasSlotIds
+        ? patch.slotIds.map(function (s) { return String(s || '').trim(); }).filter(Boolean)
+        : null;
+      if (hasSlotIds) {
+        this.syncLocalPlanSlotsForExercise(exerciseId, cleanSlotIds, 'replace');
+      }
 
       cat.machineKey = computeMachineKey(cat.resistanceType, cat.gymName, cat.name);
 
-      this.enqueue({
+      const enq = {
         action: 'update_setup',
         exerciseId: exerciseId,
         name: cat.name,
@@ -1843,8 +1991,12 @@
         biomechanics: cat.biomechanics,
         safetyProtocol: cat.safetyProtocol,
         targetSetsReps: cat.targetSetsReps,
-        targetRir: cat.targetRir
-      });
+        targetRir: cat.targetRir,
+        metricType: cat.metricType || 'reps',
+        archived: !!cat.archived
+      };
+      if (hasSlotIds) enq.slotIds = cleanSlotIds;
+      this.enqueue(enq);
       this.renderActiveTab();
       return true;
     },
@@ -2011,7 +2163,47 @@
       this.renderActiveTab();
     },
 
-    /* ==================== SYNCHRONIZACE S API v2.1 ==================== */
+    /* ==================== SYNCHRONIZACE S API v2.6 ==================== */
+
+    _remapCreatedIds: function (map) {
+      const keys = Object.keys(map || {});
+      if (!keys.length) return;
+      const remap = function (v) { return (v && map[v] && map[v] !== v) ? map[v] : v; };
+
+      (this.state.data.catalog || []).forEach(function (c) {
+        if (c && c.id) c.id = remap(c.id);
+        if (c && c.gymId) c.gymId = remap(c.gymId);
+      });
+      (this.state.data.gyms || []).forEach(function (g) {
+        if (g && g.id) g.id = remap(g.id);
+      });
+      (this.state.data.planSlots || []).forEach(function (sl) {
+        if (!sl) return;
+        if (sl.defaultExerciseId) sl.defaultExerciseId = remap(sl.defaultExerciseId);
+        if (Array.isArray(sl.alternativeIds)) {
+          sl.alternativeIds = sl.alternativeIds.map(remap);
+        }
+      });
+      (this.state.data.strengthLogs || []).forEach(function (l) {
+        if (!l) return;
+        if (l.exerciseId) l.exerciseId = remap(l.exerciseId);
+        if (l.gymId) l.gymId = remap(l.gymId);
+      });
+      if (this.state.ui.activeGymId) {
+        this.state.ui.activeGymId = remap(this.state.ui.activeGymId);
+      }
+      if (this.state.ui.activeSlotChoices && typeof this.state.ui.activeSlotChoices === 'object') {
+        Object.keys(this.state.ui.activeSlotChoices).forEach((k) => {
+          this.state.ui.activeSlotChoices[k] = remap(this.state.ui.activeSlotChoices[k]);
+        });
+      }
+      (this.state.outbox || []).forEach(function (item) {
+        if (!item) return;
+        if (item.exerciseId) item.exerciseId = remap(item.exerciseId);
+        if (item.gymId) item.gymId = remap(item.gymId);
+        if (item.id && (item.action === 'add_exercise' || item.action === 'add_gym')) item.id = remap(item.id);
+      });
+    },
 
     pushOutbox: async function (silent) {
       const url = (this.state.settings.apiUrl || '').trim();
@@ -2041,6 +2233,10 @@
           if (json.status !== 'ok') throw new Error(json.message || 'Chyba zápisu API');
 
           this.state.outbox = this.state.outbox.slice(batch.length);
+          // Přemapování dočasných EX_ / GYM_ ID, pokud server přiřadil nové ID
+          if (json.createdIds && typeof json.createdIds === 'object') {
+            this._remapCreatedIds(json.createdIds);
+          }
           totalSent += (json.saved !== undefined ? json.saved : batch.length);
           lastJson = json;
           this.state.ui.lastSyncAt = new Date().toISOString();

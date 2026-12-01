@@ -253,10 +253,10 @@
       const isSel = selectedZone === zid;
       const title = (z ? z.label : zid) + ': ' + fmtCZ(z ? z.score : 0) + ' ef. sér. (' + HEAT_LABELS[lvl] + ')';
       const paths = data.zones[zid];
-      svg += '<g class="bm-zone' + (isSel ? ' bm-active' : '') + '" data-bm-zone="' + zid + '" fill="' + fill + '" stroke="#0e1118" stroke-width="1" stroke-linejoin="round">';
+      svg += '<g class="bm-zone' + (isSel ? ' bm-active' : '') + '" data-bm-zone="' + zid + '" fill="' + fill + '" stroke="#0e1118" stroke-width="0.8" stroke-linejoin="round">';
       svg += '<title>' + title + '</title>';
       paths.forEach(function (d) {
-        svg += '<path d="' + d + '"/>';
+        svg += '<path d="' + d + '" vector-effect="non-scaling-stroke"/>';
       });
       svg += '</g>';
     });
