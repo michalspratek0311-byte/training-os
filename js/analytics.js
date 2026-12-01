@@ -1948,7 +1948,7 @@
     html +=
       '<div class="card">' +
         '<details' + (!s.apiToken ? ' open' : '') + '>' +
-          '<summary style="font-weight:700;font-size:15px">Google Apps Script API v2.6' + (s.apiToken ? ' <span class="badge badge-green" style="margin-left:6px">Připojeno</span>' : '') + '</summary>' +
+          '<summary style="font-weight:700;font-size:15px">Google Apps Script API v2.7' + (s.apiToken ? ' <span class="badge badge-green" style="margin-left:6px">Připojeno</span>' : '') + '</summary>' +
           '<div style="margin-top:10px">' +
             '<div class="field"><label>Web App URL (/exec)</label><input id="set-url" class="input" value="' + TOS.esc(s.apiUrl) + '"></div>' +
             '<div class="field"><label>API Token (uloží se jen lokálně)</label><input id="set-token" class="input" type="password" placeholder="Zadej svůj tajný API token" value="' + TOS.esc(s.apiToken) + '"></div>' +
@@ -1960,7 +1960,10 @@
     // Kalibrace zón, tělesné váhy, pauzovače a zvuku
     html +=
       '<div class="card">' +
-        '<h3 class="card-title" style="margin-bottom:10px">Kalibrace výkonu & Časovače</h3>' +
+        '<div class="row-between" style="margin-bottom:10px;gap:8px">' +
+          '<h3 class="card-title">Kalibrace výkonu & Časovače</h3>' +
+          '<span class="badge badge-green">Sync: Nastaveni</span>' +
+        '</div>' +
         '<div class="grid-3">' +
           '<div class="field"><label>Indoor FTP (W)</label><input id="set-ftp" class="input tabular" type="number" value="' + s.ftp + '"></div>' +
           '<div class="field"><label>MAP (W)</label><input id="set-map" class="input tabular" type="number" value="' + s.map + '"></div>' +
@@ -2010,9 +2013,14 @@
           ? '<details style="margin-bottom:8px"><summary>Detail čekající fronty (' + outbox.length + ')</summary>' +
             '<div style="margin-top:6px">' +
               outbox.map(function (it, idx) {
-                const desc = it.exerciseName
-                  ? (it.exerciseName + (it.weight !== undefined ? (' ' + it.weight + '×' + it.reps) : ''))
-                  : (it.detail || it.name || it.id || '');
+                let desc = '';
+                if (it.action === 'update_settings' && it.settings) {
+                  desc = 'Kalibrace (FTP ' + it.settings.ftp + ' W, MAP ' + it.settings.map + ' W)';
+                } else if (it.exerciseName) {
+                  desc = it.exerciseName + (it.weight !== undefined ? (' ' + it.weight + '×' + it.reps) : '');
+                } else {
+                  desc = it.detail || it.name || it.id || '';
+                }
                 return '<div class="set-row" style="padding:6px 8px">' +
                   '<div class="small"><span class="badge">' + TOS.esc(it.action || 'item') + '</span> ' + TOS.esc(desc) + '</div>' +
                   '<button type="button" class="btn btn-sm btn-ghost" data-drop-outbox="' + idx + '" aria-label="Odstranit položku z fronty">×</button>' +
@@ -2055,19 +2063,18 @@
       TOS.syncAll(false);
     });
     container.querySelector('#set-save-cal').addEventListener('click', function () {
-      TOS.state.settings.ftp = Math.max(100, Math.round(TOS.toNum(container.querySelector('#set-ftp').value) || 265));
-      TOS.state.settings.map = Math.max(150, Math.round(TOS.toNum(container.querySelector('#set-map').value) || 360));
-      TOS.state.settings.vt1 = Math.max(90, Math.round(TOS.toNum(container.querySelector('#set-vt1').value) || 132));
-      const bwVal = Math.max(35, TOS.round1(TOS.toNum(container.querySelector('#set-bw').value) || 96));
-      TOS.state.settings.bodyWeightKg = bwVal;
-      TOS.state.settings.bodyweight = bwVal;
-      TOS.state.settings.bodyWeightManualOverride = container.querySelector('#set-bw-override').checked;
-      TOS.state.settings.restCompound = Math.max(30, Math.round(TOS.toNum(container.querySelector('#set-rc').value) || 150));
-      TOS.state.settings.restIso = Math.max(20, Math.round(TOS.toNum(container.querySelector('#set-ri').value) || 75));
-      TOS.state.settings.sound = container.querySelector('#set-sound').checked;
-      TOS.state.settings.voice = container.querySelector('#set-voice').checked;
-      TOS.save();
-      TOS.toast('Nastavení uloženo');
+      TOS.updateSettings({
+        ftp: Math.max(100, Math.round(TOS.toNum(container.querySelector('#set-ftp').value) || 265)),
+        map: Math.max(150, Math.round(TOS.toNum(container.querySelector('#set-map').value) || 360)),
+        vt1: Math.max(90, Math.round(TOS.toNum(container.querySelector('#set-vt1').value) || 132)),
+        bodyWeightKg: Math.max(35, TOS.round1(TOS.toNum(container.querySelector('#set-bw').value) || 96)),
+        bodyWeightManualOverride: container.querySelector('#set-bw-override').checked,
+        restCompound: Math.max(30, Math.round(TOS.toNum(container.querySelector('#set-rc').value) || 150)),
+        restIso: Math.max(20, Math.round(TOS.toNum(container.querySelector('#set-ri').value) || 75)),
+        sound: container.querySelector('#set-sound').checked,
+        voice: container.querySelector('#set-voice').checked
+      });
+      TOS.toast('Nastavení uloženo & odesláno do Sheetu');
     });
     container.querySelector('#set-manage-gyms').addEventListener('click', function () {
       TOS.openQuickGymModal();

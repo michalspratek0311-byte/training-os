@@ -10,6 +10,65 @@
   // Token nikdy neukládáme natvrdo ve veřejném kódu — uživatel ho zadá jednou v záložce Sync (uloží se jen do localStorage)
   const DEFAULT_API_TOKEN = '';
 
+  const SYNCED_SETTING_KEYS = [
+    'ftp',
+    'map',
+    'vt1',
+    'bodyWeightKg',
+    'bodyWeightManualOverride',
+    'restCompound',
+    'restIso',
+    'sound',
+    'voice'
+  ];
+
+  function parseBoolSetting_(val, fallback) {
+    if (typeof val === 'boolean') return val;
+    if (typeof val === 'number') return val !== 0;
+    const s = String(val === undefined || val === null ? '' : val).trim().toLowerCase();
+    if (s === 'true' || s === '1' || s === 'ano' || s === 'yes') return true;
+    if (s === 'false' || s === '0' || s === 'ne' || s === 'no') return false;
+    return fallback;
+  }
+
+  function applySyncedSettings_(target, incoming) {
+    if (!target || !incoming || typeof incoming !== 'object') return;
+    if (incoming.ftp !== undefined) {
+      const v = toNum(incoming.ftp);
+      if (v > 0) target.ftp = Math.max(100, Math.round(v));
+    }
+    if (incoming.map !== undefined) {
+      const v = toNum(incoming.map);
+      if (v > 0) target.map = Math.max(150, Math.round(v));
+    }
+    if (incoming.vt1 !== undefined) {
+      const v = toNum(incoming.vt1);
+      if (v > 0) target.vt1 = Math.max(90, Math.round(v));
+    }
+    if (incoming.bodyWeightKg !== undefined) {
+      const v = toNum(incoming.bodyWeightKg);
+      if (v > 0) target.bodyWeightKg = Math.max(35, round1(v));
+    }
+    if (incoming.restCompound !== undefined) {
+      const v = toNum(incoming.restCompound);
+      if (v > 0) target.restCompound = Math.max(30, Math.round(v));
+    }
+    if (incoming.restIso !== undefined) {
+      const v = toNum(incoming.restIso);
+      if (v > 0) target.restIso = Math.max(20, Math.round(v));
+    }
+    if (incoming.bodyWeightManualOverride !== undefined) {
+      target.bodyWeightManualOverride = parseBoolSetting_(incoming.bodyWeightManualOverride, !!target.bodyWeightManualOverride);
+    }
+    if (incoming.sound !== undefined) {
+      target.sound = parseBoolSetting_(incoming.sound, !!target.sound);
+    }
+    if (incoming.voice !== undefined) {
+      target.voice = parseBoolSetting_(incoming.voice, !!target.voice);
+    }
+    target.bodyweight = target.bodyWeightKg;
+  }
+
   const CNS_PRIORITY_MAP = {
     'Dřepový vzor': 1,
     'Kyčelní ohyb': 2,
@@ -753,6 +812,7 @@
     MUSCLES: MUSCLES,
     PATTERNS: PATTERNS,
     PATTERN_DEFAULTS: PATTERN_DEFAULTS,
+    SYNCED_SETTING_KEYS: SYNCED_SETTING_KEYS,
     isTimeExercise: isTimeExercise,
 
     // Utility
@@ -2163,7 +2223,40 @@
       this.renderActiveTab();
     },
 
-    /* ==================== SYNCHRONIZACE S API v2.6 ==================== */
+    /* ==================== CENTRÁLNÍ KALIBRACE (LIST NASTAVENI) ==================== */
+
+    updateSettings: function (patch) {
+      const s = this.state.settings;
+      applySyncedSettings_(s, patch || {});
+
+      // Pokud uživatel vypnul ruční váhu a máme čerstvou váhu z Intervals.icu, ihned ji promítneme
+      if (patch && patch.bodyWeightManualOverride === false) {
+        const wVal = this.state.data.latestWellness ? toNum(this.state.data.latestWellness.weight) : 0;
+        if (wVal >= 35) {
+          s.bodyWeightKg = round1(wVal);
+          s.bodyweight = s.bodyWeightKg;
+        }
+      }
+
+      // Sestavit čistý payload obsahující výhradně 9 synchronizovaných klíčů (nikdy apiUrl / apiToken)
+      const settingsPayload = {};
+      SYNCED_SETTING_KEYS.forEach(function (k) {
+        settingsPayload[k] = s[k];
+      });
+
+      // Deduplikace v offline frontě: ponechat vždy jen nejnovější update_settings
+      this.state.outbox = (this.state.outbox || []).filter(function (it) {
+        return !it || it.action !== 'update_settings';
+      });
+      this.enqueue({
+        action: 'update_settings',
+        settings: settingsPayload
+      });
+      this.renderActiveTab();
+      return settingsPayload;
+    },
+
+    /* ==================== SYNCHRONIZACE S API v2.7 ==================== */
 
     _remapCreatedIds: function (map) {
       const keys = Object.keys(map || {});
@@ -2292,6 +2385,9 @@
           return { ok: true, deferredOverwrite: true };
         }
 
+        if (json.settings && typeof json.settings === 'object') {
+          applySyncedSettings_(this.state.settings, json.settings);
+        }
         if (Array.isArray(json.schedule) && json.schedule.length) this.state.data.schedule = json.schedule;
         if (json.strength) this.state.data.planStrength = json.strength;
         if (Array.isArray(json.planSlots)) this.state.data.planSlots = json.planSlots;
