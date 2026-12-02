@@ -1168,6 +1168,17 @@
           bodyEl.querySelector('#nx-name').value = picked.name || '';
           resSel.value = picked.resistanceType === 'Volna_Vaha' ? 'Volna_Vaha' : 'Stroj/Kladka';
           gymWrap.style.display = resSel.value === 'Volna_Vaha' ? 'none' : 'block';
+          if (picked.resistanceType !== 'Volna_Vaha' && gyms.length > 1) {
+            const gymSel = bodyEl.querySelector('#nx-gym');
+            if (gymSel) {
+              if (activeGymId && activeGymId !== picked.gymId) {
+                gymSel.value = activeGymId;
+              } else {
+                const other = gyms.find(function (g) { return g.id !== picked.gymId; });
+                if (other) gymSel.value = other.id;
+              }
+            }
+          }
           if (picked.pattern) patSel.value = picked.pattern;
           if (picked.muscle) musSel.value = picked.muscle;
           setMetricUI(TOS.isTimeExercise(picked, null) ? 'time' : 'reps');
@@ -1179,6 +1190,9 @@
           const spSet = new Set(Array.isArray(picked.targetSplits) ? picked.targetSplits : (picked.split ? [picked.split] : []));
           bodyEl.querySelectorAll('input[name="nx-sp"]').forEach(function (cb) { cb.checked = spSet.has(cb.value); });
           const slSet = new Set(TOS.getSlotIdsForExercise(picked.id));
+          if (Array.isArray(o.defaultSlotIds)) {
+            o.defaultSlotIds.forEach(function (sid) { if (sid) slSet.add(sid); });
+          }
           bodyEl.querySelectorAll('input[name="nx-slot"]').forEach(function (cb) { cb.checked = slSet.has(cb.value); });
         });
       }
@@ -1484,6 +1498,9 @@
       targetW = Math.max(0, TOS.toNum(lastTop.weight));
     }
 
+    // U izometrie s vlastní vahou (bez přidané zátěže) nedává procentuální váhové zahřívání smysl
+    if (TOS.isTimeExercise(ex, slot) && targetW <= 0) return '';
+
     const optD = !!(daily.optDEnabled && daily.optDEnabled[cardKey]);
     if (category === 'D' && !optD) {
       return '<div style="margin-top:8px">' +
@@ -1599,8 +1616,8 @@
           '</div>' +
           '<div class="row-wrap" style="gap:6px">' +
             '<span style="font-weight:700;font-size:15.5px">' + TOS.esc(ex.name) + '</span>' +
-            (slot && variantsCount > 1
-              ? '<button type="button" class="btn-swap-variant" data-swap-slot="' + TOS.esc(slot.slotId) + '" aria-label="Přepnout variantu cviku" title="Přepnout variantu cviku">⇄ ' + variantsCount + '</button>'
+            (slot
+              ? '<button type="button" class="btn-swap-variant" data-swap-slot="' + TOS.esc(slot.slotId) + '" aria-label="Přepnout variantu cviku" title="Přepnout variantu cviku">' + (variantsCount > 1 ? ('⇄ ' + variantsCount) : '⇄') + '</button>'
               : '') +
           '</div>' +
           (slot && slot.note ? '<div class="slot-note">' + TOS.esc(slot.note) + '</div>' : '') +
@@ -2688,8 +2705,11 @@
       btn.addEventListener('click', function () {
         const ex = TOS.getCatalogById(btn.dataset.dpQuick);
         if (!ex) return;
+        const slotId = btn.dataset.slotId || '';
+        const slotObj = slotId ? (TOS.state.data.planSlots || []).find(function (sl) { return sl.slotId === slotId; }) : null;
+        const isTime = TOS.isTimeExercise(ex, slotObj);
         const w = Math.max(0, TOS.toNum(btn.dataset.dpW));
-        const r = Math.max(1, Math.round(TOS.toNum(btn.dataset.dpR) || 8));
+        const r = Math.max(1, Math.round(TOS.toNum(btn.dataset.dpR) || (isTime ? 45 : 8)));
         const rir = btn.dataset.dpRir !== undefined ? String(btn.dataset.dpRir) : '1';
         const activeGym = TOS.getActiveGym();
         const gymId = ex.resistanceType === 'Volna_Vaha'
@@ -2701,9 +2721,10 @@
           gymId: gymId,
           split: splitForSet,
           muscle: ex.muscle,
-          slotId: btn.dataset.slotId || '',
+          slotId: slotId,
           exerciseId: ex.id,
           exerciseName: ex.name,
+          metricType: isTime ? 'time' : 'reps',
           setType: 'Top Set',
           weight: w,
           reps: r,
@@ -2711,7 +2732,10 @@
           setupNote: ''
         });
         const defaultRest = (ex.cnsPriority || 99) <= 7 ? TOS.state.settings.restCompound : TOS.state.settings.restIso;
-        TOS.toast('1-tap zapsáno: ' + (w > 0 ? (w + ' kg × ' + r) : ('BW × ' + r)) + ' (RIR ' + rir + ')');
+        const toastMsg = isTime
+          ? ('1-tap zapsáno: ' + (w > 0 ? ('+' + w + ' kg × ' + r + ' s') : ('Výdrž ' + r + ' s')) + ' (RIR ' + rir + ')')
+          : ('1-tap zapsáno: ' + (w > 0 ? (w + ' kg × ' + r) : ('BW × ' + r)) + ' (RIR ' + rir + ')');
+        TOS.toast(toastMsg);
         TOS.restTimer.start(defaultRest, 'PAUZA • ' + ex.name);
       });
     });

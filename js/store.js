@@ -135,6 +135,7 @@
 
   function isTimeExercise(ex, slot) {
     if (ex && String(ex.metricType || '').toLowerCase() === 'time') return true;
+    if (ex && String(ex.metricType || '').toLowerCase() === 'reps') return false;
     const presc = String((slot && slot.targetReps) || (ex && ex.targetSetsReps) || '');
     if (/\b(s|sek)\b/i.test(presc)) return true;
     const name = String((ex && (ex.name || ex.exerciseName)) || (slot && slot.slotName) || '');
@@ -1258,19 +1259,24 @@
       const variants = this.getSlotVariants(slot);
       const variantIds = new Set(variants.map(function (v) { return v.id; }));
       const logs = this.getEnrichedLogs();
+      const getActiveCat = (id) => {
+        if (!id) return null;
+        const c = this.getCatalogById(id);
+        return (c && !c.archived) ? c : null;
+      };
 
       // 1. Poslední log se stejným slotId a gymId
       if (gId) {
         for (let i = logs.length - 1; i >= 0; i--) {
           const l = logs[i];
-          if (l.slotId === slot.slotId && l.gymId === gId && l.exerciseId && this.getCatalogById(l.exerciseId)) {
+          if (l.slotId === slot.slotId && l.gymId === gId && getActiveCat(l.exerciseId)) {
             return l.exerciseId;
           }
         }
         // 2. Zpětná kompatibilita: starší historie bez slotId ve stejném gymId patřící do variant slotu
         for (let i = logs.length - 1; i >= 0; i--) {
           const l = logs[i];
-          if (l.gymId === gId && l.exerciseId && variantIds.has(l.exerciseId) && this.getCatalogById(l.exerciseId)) {
+          if (l.gymId === gId && l.exerciseId && variantIds.has(l.exerciseId) && getActiveCat(l.exerciseId)) {
             return l.exerciseId;
           }
         }
@@ -1279,7 +1285,7 @@
       // 3a. Poslední log se stejným slotId v jakémkoli fitku (preferuje cvik dostupný v aktuálním fitku)
       for (let i = logs.length - 1; i >= 0; i--) {
         const l = logs[i];
-        const cat = l.exerciseId ? this.getCatalogById(l.exerciseId) : null;
+        const cat = getActiveCat(l.exerciseId);
         if (l.slotId === slot.slotId && cat && this.isExerciseAvailableInGym(cat, gId)) {
           return l.exerciseId;
         }
@@ -1287,14 +1293,14 @@
       // 3b. Poslední log patřící do variant slotu v jakémkoli fitku (dostupný v aktuálním fitku)
       for (let i = logs.length - 1; i >= 0; i--) {
         const l = logs[i];
-        const cat = l.exerciseId ? this.getCatalogById(l.exerciseId) : null;
+        const cat = getActiveCat(l.exerciseId);
         if (cat && variantIds.has(l.exerciseId) && this.isExerciseAvailableInGym(cat, gId)) {
           return l.exerciseId;
         }
       }
 
       // 4. Výchozí defaultExerciseId (případně první varianta z daného fitka)
-      const defEx = slot.defaultExerciseId ? this.getCatalogById(slot.defaultExerciseId) : null;
+      const defEx = getActiveCat(slot.defaultExerciseId);
       if (defEx && this.isExerciseAvailableInGym(defEx, gId)) {
         return defEx.id;
       }
@@ -1305,12 +1311,12 @@
       // Fallback: pokud v aktuálním fitku není žádná dostupná varianta, vrať poslední z jakéhokoli fitka nebo default
       for (let i = logs.length - 1; i >= 0; i--) {
         const l = logs[i];
-        if (l.exerciseId && (l.slotId === slot.slotId || variantIds.has(l.exerciseId)) && this.getCatalogById(l.exerciseId)) {
+        if (l.exerciseId && (l.slotId === slot.slotId || variantIds.has(l.exerciseId)) && getActiveCat(l.exerciseId)) {
           return l.exerciseId;
         }
       }
       if (defEx) return defEx.id;
-      return variants.length ? variants[0].id : (slot.defaultExerciseId || '');
+      return variants.length ? variants[0].id : '';
     },
 
     getActiveExerciseIdForSlot: function (slot) {
@@ -1318,7 +1324,8 @@
       this.ensureTodayReadiness();
       const choices = this.state.ui.activeSlotChoices || {};
       const chosenId = choices[slot.slotId];
-      if (chosenId && this.getCatalogById(chosenId)) {
+      const chosenCat = chosenId ? this.getCatalogById(chosenId) : null;
+      if (chosenCat && !chosenCat.archived) {
         return chosenId;
       }
       return this.resolveDefaultExerciseForSlot(slot, this.state.ui.activeGymId);
