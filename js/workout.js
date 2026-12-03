@@ -74,7 +74,7 @@
         summary: blocks4A + '×10×(30s @ ' + w(map, 100) + ' W / 15s @ ' + w(ftp, 40) + ' W), pauza 3 min',
         targetText: 'Práce: 100 % MAP (' + w(map, 100) + ' W) | Odpočinek: 40 % FTP (' + w(ftp, 40) + ' W)',
         defaultWatts: w(map, 88),
-        defaultDuration: (blocks4A * 8) + (useWarmup ? 10 : 0) + (useCooldown ? 5 : 0),
+        defaultDuration: Math.round(((blocks4A * 435) + ((blocks4A - 1) * 180)) / 60) + (useWarmup ? 10 : 0) + (useCooldown ? 5 : 0),
         buildSteps: function () {
           const core = [];
           for (let block = 1; block <= blocks4A; block++) {
@@ -215,9 +215,11 @@
     if (local.iv.paused) {
       local.iv.paused = false;
       local.iv.stepEndTime = Date.now() + Math.max(1000, local.iv.pausedRemMs);
+      TOS.wakeLock.acquire('intervalTimer');
     } else {
       local.iv.pausedRemMs = Math.max(0, local.iv.stepEndTime - Date.now());
       local.iv.paused = true;
+      TOS.wakeLock.release('intervalTimer');
     }
     updateIntervalTimerUI();
     TOS.restTimer.syncExternalBar();
@@ -297,7 +299,7 @@
     if (!box) return;
     const activePhaseCode = TOS.phaseIdxToCode(TOS.state.ui.currentPhaseIdx);
     if (!local.iv.running || (local.iv.ownerPhase && local.iv.ownerPhase !== activePhaseCode)) {
-      box.innerHTML = '';
+      if (box.innerHTML) box.innerHTML = '';
       return;
     }
     const step = local.iv.steps[local.iv.stepIdx];
@@ -306,35 +308,55 @@
     const pct = step && step.sec ? Math.min(100, Math.max(0, Math.round(((step.sec - remSec) / step.sec) * 100))) : 0;
     const badgeCls = step.kind === 'work' ? 'badge-red' : (step.kind === 'rest' || step.kind === 'blockRest' ? 'badge-green' : 'badge-blue');
 
-    // Výpočet zbývajícího celkového času
     let totalRemSec = remSec;
     for (let i = local.iv.stepIdx + 1; i < local.iv.steps.length; i++) {
       totalRemSec += local.iv.steps[i].sec || 0;
     }
 
-    box.innerHTML =
-      '<div class="card" style="border-color:var(--accent);background:var(--surface-2)">' +
-      '<div class="row-between">' +
-        '<span class="badge ' + badgeCls + '">' + TOS.esc(step.name) + '</span>' +
-        '<span class="small muted tabular">Krok ' + (local.iv.stepIdx + 1) + '/' + local.iv.steps.length + ' • Zbývá ' + formatMMSS(totalRemSec) + '</span>' +
-      '</div>' +
-      '<div class="timer-display">' + formatMMSS(remSec) + '</div>' +
-      '<div class="small" style="text-align:center;margin-bottom:10px;font-weight:600">' + TOS.esc(step.target || step.cue || '') + '</div>' +
-      '<div class="progress-track" style="margin-bottom:10px"><div class="progress-fill" style="width:' + pct + '%"></div></div>' +
-      (next ? '<div class="small muted" style="text-align:center;margin-bottom:10px">Následuje: ' + TOS.esc(next.name) + ' (' + formatMMSS(next.sec) + ')</div>' : '') +
-      '<div class="grid-3">' +
-        '<button type="button" class="btn btn-sm" id="iv-pause">' + (local.iv.paused ? 'Pokračovat' : 'Pauza') + '</button>' +
-        '<button type="button" class="btn btn-sm" id="iv-skip">Přeskočit</button>' +
-        '<button type="button" class="btn btn-sm btn-danger" id="iv-stop">Zastavit</button>' +
-      '</div>' +
-      '</div>';
+    // Mountovat kostru časovače jen jednou, aby 250ms tiky neztrácely dotykové události na tlačítkách
+    if (!box.querySelector('#iv-card-root')) {
+      box.innerHTML =
+        '<div id="iv-card-root" class="card" style="border-color:var(--accent);background:var(--surface-2)">' +
+          '<div class="row-between">' +
+            '<span id="iv-step-badge" class="badge"></span>' +
+            '<span id="iv-step-meta" class="small muted tabular"></span>' +
+          '</div>' +
+          '<div id="iv-time-disp" class="timer-display"></div>' +
+          '<div id="iv-cue-disp" class="small" style="text-align:center;margin-bottom:10px;font-weight:600"></div>' +
+          '<div class="progress-track" style="margin-bottom:10px"><div id="iv-prog-fill" class="progress-fill"></div></div>' +
+          '<div id="iv-next-disp" class="small muted" style="text-align:center;margin-bottom:10px"></div>' +
+          '<div class="grid-3">' +
+            '<button type="button" class="btn btn-sm" id="iv-pause"></button>' +
+            '<button type="button" class="btn btn-sm" id="iv-skip">Přeskočit</button>' +
+            '<button type="button" class="btn btn-sm btn-danger" id="iv-stop">Zastavit</button>' +
+          '</div>' +
+        '</div>';
+      const pBtn = box.querySelector('#iv-pause');
+      const sBtn = box.querySelector('#iv-skip');
+      const stBtn = box.querySelector('#iv-stop');
+      if (pBtn) pBtn.onclick = togglePauseIntervalTimer;
+      if (sBtn) sBtn.onclick = advanceIntervalStep;
+      if (stBtn) stBtn.onclick = function () { stopIntervalTimer(false); };
+    }
 
-    const pBtn = document.getElementById('iv-pause');
-    const sBtn = document.getElementById('iv-skip');
-    const stBtn = document.getElementById('iv-stop');
-    if (pBtn) pBtn.onclick = togglePauseIntervalTimer;
-    if (sBtn) sBtn.onclick = advanceIntervalStep;
-    if (stBtn) stBtn.onclick = function () { stopIntervalTimer(false); };
+    const badgeEl = box.querySelector('#iv-step-badge');
+    const metaEl = box.querySelector('#iv-step-meta');
+    const timeEl = box.querySelector('#iv-time-disp');
+    const cueEl = box.querySelector('#iv-cue-disp');
+    const fillEl = box.querySelector('#iv-prog-fill');
+    const nextEl = box.querySelector('#iv-next-disp');
+    const pauseEl = box.querySelector('#iv-pause');
+
+    if (badgeEl) { badgeEl.className = 'badge ' + badgeCls; badgeEl.textContent = step.name || ''; }
+    if (metaEl) metaEl.textContent = 'Krok ' + (local.iv.stepIdx + 1) + '/' + local.iv.steps.length + ' • Zbývá ' + formatMMSS(totalRemSec);
+    if (timeEl) timeEl.textContent = formatMMSS(remSec);
+    if (cueEl) cueEl.textContent = step.target || step.cue || '';
+    if (fillEl) fillEl.style.width = pct + '%';
+    if (nextEl) {
+      nextEl.textContent = next ? ('Následuje: ' + next.name + ' (' + formatMMSS(next.sec) + ')') : '';
+      nextEl.style.display = next ? '' : 'none';
+    }
+    if (pauseEl) pauseEl.textContent = local.iv.paused ? 'Pokračovat' : 'Pauza';
   }
 
   // Registrace do plovoucí lišty (aby byl běžící F4/F7 časovač vidět při přepnutí fáze/záložky)
@@ -572,8 +594,9 @@
     }).slice(-1)[0] : null;
     const bestPR = TOS.getBestPRForMachine(machineKey);
     const bw = Math.max(0, TOS.toNum(TOS.state.settings.bodyWeightKg || TOS.state.settings.bodyweight || 96));
-    const isBwNamed = TOS.isWeightedBodyweightName(exercise.name);
-    const showPlates = !isBwNamed && exercise.resistanceType === 'Volna_Vaha';
+    const isBwNamed = TOS.isWeightedBodyweightName(exercise.name, exercise.resistanceType);
+    const isDumbbellOrKb = /(jednoruč|jednoruc|dumbbell|\bdb\b|kettlebell|\bkb\b|ez\s*osa|unilat)/i.test(String(exercise.name || ''));
+    const showPlates = !isBwNamed && !isDumbbellOrKb && exercise.resistanceType === 'Volna_Vaha';
 
     // Propojení živé cílové váhy z RAMP/PAPE panelu do modálu + Série
     let liveRampWeight = null;
@@ -607,7 +630,7 @@
         w = liveRampWeight;
       }
       if (!isTime && t === 'Back-off Set' && !lastBack && refTop && refTop.weight > 0) {
-        w = Math.round((refTop.weight * 0.85) / 2.5) * 2.5;
+        w = TOS.computeBackoffWeight(refTop.weight, isBwNamed, bw);
       }
       const r = ref ? ref.reps : (isTime ? 45 : 8);
       const rir = ref && ref.rir !== '' ? String(ref.rir) : (exercise.targetRir && exercise.targetRir.indexOf('0') !== -1 ? '0' : '1');
@@ -781,12 +804,14 @@
           clearInterval(swTimerId);
           swTimerId = null;
         }
+        TOS.wakeLock.release('isoStopwatch');
       }
       if (isTime && swDisp && swToggleBtn && swResetBtn) {
         swToggleBtn.addEventListener('click', function () {
           if (!swRunning) {
             swRunning = true;
             swStartMs = Date.now();
+            TOS.wakeLock.acquire('isoStopwatch');
             swToggleBtn.textContent = '⏹ Stop';
             swToggleBtn.className = 'btn btn-sm btn-danger';
             swTimerId = setInterval(function () {
@@ -859,7 +884,7 @@
           const base = todayTop || lastTop;
           selectSetType('Back-off Set');
           if (base && base.weight > 0) {
-            wIn.value = Math.max(0, Math.round((base.weight * 0.85) / 2.5) * 2.5);
+            wIn.value = TOS.computeBackoffWeight(base.weight, isBwNamed, bw);
             rIn.value = base.reps;
           }
           refreshLiveCalc();
@@ -873,6 +898,10 @@
             const v = defaultValsForType(curType);
             wIn.value = v.weight;
             rIn.value = v.reps;
+            curRir = String(v.rir);
+            bodyEl.querySelectorAll('[data-rir]').forEach(function (b) {
+              b.className = 'btn btn-sm ' + (b.dataset.rir === curRir ? 'btn-primary' : '');
+            });
             refreshLiveCalc();
           }
         });
@@ -904,6 +933,14 @@
       });
 
       bodyEl.querySelector('#m-save-set').addEventListener('click', function () {
+        // Pokud při ukládání izometrie stále běží stopky, automaticky je zastavíme a převezmeme čas
+        if (isTime && swRunning) {
+          swRunning = false;
+          swAccumMs += (Date.now() - swStartMs);
+          stopSwInterval();
+          const elapsedSec = Math.max(1, Math.round(swAccumMs / 1000));
+          rIn.value = elapsedSec;
+        }
         const w = Math.max(0, TOS.toNum(wIn.value));
         const r = Math.max(1, Math.round(TOS.toNum(rIn.value)));
         const setupNote = bodyEl.querySelector('#m-setup').value.trim();
@@ -1015,7 +1052,6 @@
       searchEl.addEventListener('input', function () { renderList(searchEl.value); });
 
       bodyEl.querySelector('#btn-go-new-ex').addEventListener('click', function () {
-        TOS.closeModal();
         openCreateExerciseModal(splitKey, function (newEx) {
           if (!local.extraExerciseIds[phaseCode]) local.extraExerciseIds[phaseCode] = [];
           local.extraExerciseIds[phaseCode].push(newEx.id);
@@ -1207,7 +1243,7 @@
         const ex = TOS.addExercise({
           name: name,
           resistanceType: resSel.value,
-          gymId: bodyEl.querySelector('#nx-gym').value,
+          gymId: resSel.value === 'Volna_Vaha' ? '' : bodyEl.querySelector('#nx-gym').value,
           muscle: musSel.value,
           pattern: patSel.value,
           metricType: curMetric,
@@ -1290,7 +1326,6 @@
       searchEl.addEventListener('input', function () { renderList(searchEl.value); });
 
       bodyEl.querySelector('#slot-cat-new').addEventListener('click', function () {
-        TOS.closeModal();
         openCreateExerciseModal(splitKey, function (newEx) {
           TOS.setActiveSlotChoice(slot.slotId, newEx.id);
         }, { defaultSlotIds: [slot.slotId] });
@@ -1684,19 +1719,23 @@
     if (exTodaySets.length > 0) {
       const cardIsTime = TOS.isTimeExercise(ex, slot) || exTodaySets.some(function (x) { return x.isTime; });
       const hasBackoffToday = exTodaySets.some(function (x) { return x.setType === 'Back-off Set'; });
+      const lastTopIdx = exTodaySets.reduce(function (acc, x, idx) { return x.setType === 'Top Set' ? idx : acc; }, -1);
+      const cardBw = Math.max(0, TOS.toNum(TOS.state.settings.bodyWeightKg || TOS.state.settings.bodyweight || 96));
+      const cardIsSys = TOS.isWeightedBodyweightName(ex.name, ex.resistanceType);
       html +=
         '<div class="sets-table">' +
           '<div class="sets-head">' +
             '<span>Typ</span><span>Kg</span><span>' + (cardIsTime ? 'Čas' : 'Opak.') + '</span><span style="text-align:right">RIR</span>' +
           '</div>';
-      exTodaySets.forEach(function (s) {
+      exTodaySets.forEach(function (s, sIdx) {
         const isTop = s.setType === 'Top Set';
+        const isLastTop = isTop && sIdx === lastTopIdx;
         const sTime = !!(s.isTime || cardIsTime);
         const setExId = s.exerciseId || ex.id;
         const diffEx = slot && s.exerciseId && s.exerciseId !== ex.id;
-        const boW = s.weight > 0 ? Math.max(0, Math.round((s.weight * 0.85) / 2.5) * 2.5) : 0;
+        const boW = s.weight > 0 ? TOS.computeBackoffWeight(s.weight, cardIsSys, cardBw) : 0;
         const boR = Math.max(1, Math.round(TOS.toNum(s.reps) || 8) + 2);
-        const showQuickBo = !sTime && isTop && !hasBackoffToday && boW > 0;
+        const showQuickBo = !sTime && isLastTop && !hasBackoffToday && boW > 0;
 
         const kgTxt = s.weight <= 0 ? 'BW' : ((s.usesBW || sTime) ? ('+' + s.weight) : String(s.weight));
         const wArrow = s.weightUp
@@ -1732,7 +1771,7 @@
                 (s.setupNote && s.setupNote !== ex.machineSetup ? '<div class="small muted" style="width:100%">📝 ' + TOS.esc(s.setupNote) + '</div>' : '') +
               '</div>'
             ) : '') +
-            (isTop ? (
+            (isLastTop ? (
               '<div class="sets-actions">' +
                 (showQuickBo ? '<button type="button" class="btn btn-sm btn-green tabular" data-backoff-quick="' + TOS.esc(ex.id) + '"' + slotAttr + ' data-bo-w="' + boW + '" data-bo-r="' + boR + '" title="Rychle zapsat Back-off −15 %">✓ ' + boW + '×' + boR + '</button>' : '') +
                 '<button type="button" class="btn btn-sm" data-backoff-ex="' + TOS.esc(ex.id) + '"' + slotAttr + '>+ Back-off</button>' +
@@ -2312,7 +2351,9 @@
       const curPhaseIdx = typeof o.phaseIdx === 'number' ? o.phaseIdx : (TOS.state.ui.currentPhaseIdx || 0);
       nextIdx = (curPhaseIdx + 1) % (schedule.length || 7);
       nextPhase = schedule[nextIdx];
-      actionsHtml = '<button type="button" id="btn-finish-next" class="btn btn-green btn-block">Přepnout na ' + TOS.esc(nextPhase ? nextPhase.phase : ('F' + (nextIdx + 1))) + ' & synchronizovat</button>';
+      actionsHtml =
+        '<button type="button" id="btn-finish-next" class="btn btn-green btn-block" style="margin-bottom:8px">Přepnout na ' + TOS.esc(nextPhase ? nextPhase.phase : ('F' + (nextIdx + 1))) + ' & synchronizovat</button>' +
+        '<button type="button" id="btn-sum-close" class="btn btn-ghost btn-block">Zavřít bez přepnutí fáze</button>';
     } else {
       const allDates = Array.from(new Set(enriched.map(function (l) { return l.date; }).filter(Boolean))).sort();
       const pos = allDates.indexOf(targetDate);
@@ -2367,6 +2408,10 @@
             TOS.toast('Skvělá práce! Přepnuto na ' + (nextPhase ? nextPhase.phase : ('F' + (nextIdx + 1))));
           });
         }
+        const closeFinBtn = bodyEl.querySelector('#btn-sum-close');
+        if (closeFinBtn) {
+          closeFinBtn.addEventListener('click', function () { TOS.closeModal(); });
+        }
       } else {
         const prevBtn = bodyEl.querySelector('#btn-sum-prev');
         const nextBtn = bodyEl.querySelector('#btn-sum-next');
@@ -2374,11 +2419,15 @@
         if (prevBtn && prevHistDate) {
           prevBtn.addEventListener('click', function () {
             openWorkoutSummaryModal({ date: prevHistDate, mode: 'history' });
+            const sh = document.querySelector('.modal-sheet');
+            if (sh) sh.scrollTop = 0;
           });
         }
         if (nextBtn && nextHistDate) {
           nextBtn.addEventListener('click', function () {
             openWorkoutSummaryModal({ date: nextHistDate, mode: 'history' });
+            const sh = document.querySelector('.modal-sheet');
+            if (sh) sh.scrollTop = 0;
           });
         }
         if (closeBtn) {
@@ -2566,7 +2615,6 @@
             '<div class="row-wrap" style="margin-bottom:3px">' +
               '<span class="badge badge-blue">' + TOS.esc(phase.phase) + '</span>' +
               '<span class="badge">' + TOS.esc(phase.unit) + '</span>' +
-              (splitKey ? renderStrengthCnsHeaderBadge() : '') +
             '</div>' +
             '<h2 class="card-title">' + TOS.esc(phase.focus) + '</h2>' +
           '</div>' +
@@ -2828,7 +2876,15 @@
     container.querySelectorAll('[data-log-ex]').forEach(function (btn) {
       btn.addEventListener('click', function () {
         const ex = TOS.getCatalogById(btn.dataset.logEx);
-        if (ex) openLogSetModal(ex, { setType: 'Top Set', slotId: btn.dataset.slotId || '' });
+        if (!ex) return;
+        const today = TOS.todayISO();
+        const todaySetsForEx = (TOS.state.data.strengthLogs || []).filter(function (l) {
+          return l.date === today && l.exerciseId === ex.id;
+        });
+        const hasTop = todaySetsForEx.some(function (l) { return l.setType === 'Top Set'; });
+        const hasBo = todaySetsForEx.some(function (l) { return l.setType === 'Back-off Set'; });
+        const defaultSetType = (hasTop && !hasBo) ? 'Back-off Set' : 'Top Set';
+        openLogSetModal(ex, { setType: defaultSetType, slotId: btn.dataset.slotId || '' });
       });
     });
 
@@ -2842,8 +2898,8 @@
     container.querySelectorAll('[data-edit-set]').forEach(function (el) {
       el.addEventListener('click', function () {
         const log = TOS.state.data.strengthLogs.find(function (l) { return l.id === el.dataset.editSet; });
-        const ex = TOS.getCatalogById(el.dataset.editEx) || (log ? { id: log.exerciseId, name: log.exerciseName, resistanceType: log.resistanceType, gymId: log.gymId } : null);
-        if (log && ex) openLogSetModal(ex, { editLog: log });
+        const ex = TOS.getCatalogById(el.dataset.editEx) || (log ? { id: log.exerciseId, name: log.exerciseName, resistanceType: log.resistanceType, gymId: log.gymId, metricType: log.metricType } : null);
+        if (log && ex) openLogSetModal(ex, { editLog: log, slotId: log.slotId || '' });
       });
     });
 
@@ -2862,7 +2918,7 @@
           ? (activeGym ? activeGym.id : '')
           : (ex.gymId || (activeGym ? activeGym.id : ''));
         const splitForSet = splitKey || ex.split || 'Upper';
-        TOS.logSet({
+        const savedRec = TOS.logSet({
           date: TOS.todayISO(),
           gymId: gymId,
           split: splitForSet,
@@ -2881,7 +2937,14 @@
         const toastMsg = isTime
           ? ('1-tap zapsáno: ' + (w > 0 ? ('+' + w + ' kg × ' + r + ' s') : ('Výdrž ' + r + ' s')) + ' (RIR ' + rir + ')')
           : ('1-tap zapsáno: ' + (w > 0 ? (w + ' kg × ' + r) : ('BW × ' + r)) + ' (RIR ' + rir + ')');
-        TOS.toast(toastMsg);
+        TOS.toast(toastMsg, 4500, savedRec && savedRec.id ? {
+          label: 'Zpět',
+          onClick: function () {
+            TOS.deleteSet(savedRec.id);
+            TOS.restTimer.stop();
+            TOS.toast('1-tap zápis zrušen');
+          }
+        } : null);
         TOS.restTimer.start(defaultRest, 'PAUZA • ' + ex.name);
       });
     });

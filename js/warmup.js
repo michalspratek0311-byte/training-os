@@ -208,15 +208,15 @@
     // max. 1 sub-BW přípravná série + technická série s vlastní vahou + volitelná PAPE jednička při +5 kg a více.
     if (isSys) {
       const sw = bw + targetWeight;
-      const subW = roundToStep(sw * 0.60, step);
+      const subW = Math.min(Math.max(step, bw - step), roundToStep(sw * 0.60, step));
       const subText = isPull
         ? ('~' + subW + ' kg na horní kladce')
         : ('~' + subW + ' kg (kliky / asist. dipy)');
       result.push({
-        key: 'sys_sub_' + subW,
+        key: 'sys_0',
         dedupKey: 'sub_' + subW,
         weightLabel: subText,
-        pctLabel: '60 % SW',
+        pctLabel: Math.round((subW / sw) * 100) + ' % SW',
         reps: '6–8',
         restSec: 60,
         restLabel: formatRestLabel(60),
@@ -226,7 +226,7 @@
 
       const bwPct = Math.round((bw / sw) * 100);
       result.push({
-        key: 'sys_bw',
+        key: 'sys_1',
         dedupKey: 'bw',
         weightLabel: 'Vlastní váha',
         pctLabel: bwPct + ' % SW',
@@ -237,12 +237,12 @@
         isPape: false
       });
 
-      if (targetWeight >= 5) {
+      if (targetWeight >= 5 && (cat === 'A' || (cat === 'B' && includePapeB))) {
         const diff = Math.max(step, roundToStep(targetWeight / 2, step));
         const effPct = Math.round(((bw + diff) / sw) * 100);
         const papeRest = cat === 'A' ? 150 : 120;
         result.push({
-          key: 'sys_add_' + diff,
+          key: 'sys_2',
           dedupKey: 'add_' + diff,
           weightLabel: '+' + diff + ' kg',
           pctLabel: effPct + ' % SW',
@@ -259,9 +259,9 @@
     template.forEach(function (t, idx) {
       let item;
       if (targetWeight > 0) {
-        const calcW = roundToStep(targetWeight * (t.pct / 100), step);
+        const calcW = Math.max(step, roundToStep(targetWeight * (t.pct / 100), step));
         item = {
-          key: 'w_' + calcW + '_' + idx,
+          key: 'w_' + idx,
           dedupKey: 'w_' + calcW,
           weightLabel: calcW + ' kg',
           pctLabel: t.pct + ' %',
@@ -273,7 +273,7 @@
         };
       } else {
         item = {
-          key: 'pct_' + t.pct + '_' + idx,
+          key: 'w_' + idx,
           dedupKey: 'pct_' + t.pct,
           weightLabel: t.pct + ' %',
           pctLabel: '',

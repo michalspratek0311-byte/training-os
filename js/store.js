@@ -293,12 +293,17 @@
     } else if (pSet.bodyWeightKg !== undefined && toNum(pSet.bodyWeightKg) > 0) {
       normalized.settings.bodyWeightKg = toNum(pSet.bodyWeightKg);
       normalized.settings.bodyweight = normalized.settings.bodyWeightKg;
-    } else if (pSet.bodyweight !== undefined && toNum(pSet.bodyweight) > 0 && toNum(pSet.bodyweight) !== 80) {
+    } else if (pSet.bodyweight !== undefined && toNum(pSet.bodyweight) > 0) {
       normalized.settings.bodyWeightKg = toNum(pSet.bodyweight);
       normalized.settings.bodyweight = normalized.settings.bodyWeightKg;
     } else {
       normalized.settings.bodyWeightKg = 96;
       normalized.settings.bodyweight = 96;
+    }
+    // Bezpečná kontrola rozsahu currentPhaseIdx
+    const schedLen = normalized.data.schedule.length || 7;
+    if (typeof normalized.ui.currentPhaseIdx !== 'number' || normalized.ui.currentPhaseIdx < 0 || normalized.ui.currentPhaseIdx >= schedLen) {
+      normalized.ui.currentPhaseIdx = 0;
     }
     // Automatický reset připravenosti (readiness) a denních voleb slotů na nový den
     const today = todayISO();
@@ -307,7 +312,9 @@
       normalized.ui.readinessDate = today;
       normalized.ui.readinessManualOverride = false;
     }
-    if (!normalized.ui.readinessManualOverride && rawLatestWellness && rawLatestWellness.cnsStatus) {
+    const lwDate = rawLatestWellness && (rawLatestWellness.date || rawLatestWellness.hrvDate);
+    const lwAge = lwDate ? daysBetween(lwDate, today) : null;
+    if (!normalized.ui.readinessManualOverride && rawLatestWellness && rawLatestWellness.cnsStatus && (lwAge === null || (lwAge >= 0 && lwAge <= 2))) {
       const cns = String(rawLatestWellness.cnsStatus).toLowerCase();
       if (cns === 'green') normalized.ui.readiness = 'full';
       else if (cns === 'amber') normalized.ui.readiness = 'mild';
@@ -450,9 +457,23 @@
     return 'F' + (idx + 1);
   }
 
-  function isWeightedBodyweightName(name) {
+  function isWeightedBodyweightName(name, resistanceType) {
+    if (resistanceType && resistanceType !== 'Volna_Vaha') return false;
     const n = String(name || '').toLowerCase();
-    return /(dip|dipy|shyb|pull[\s-]?up|chin[\s-]?up|klik|muscle[\s-]?up)/i.test(n);
+    if (/(kladk|asist|stroj|machine)/i.test(n)) return false;
+    return /(dip|dipy|bradl|shyb|pull[\s-]?up|chin[\s-]?up|klik|muscle[\s-]?up)/i.test(n);
+  }
+
+  function computeBackoffWeight(weight, isSys, bw) {
+    const w = Math.max(0, toNum(weight));
+    const bodyW = Math.max(0, toNum(bw));
+    if (isSys && bodyW > 0) {
+      const sysTarget = (bodyW + w) * 0.85;
+      return Math.max(0, Math.round((sysTarget - bodyW) / 2.5) * 2.5);
+    }
+    if (w <= 0) return 0;
+    const step = w < 25 ? 1.25 : 2.5;
+    return Math.max(0, Math.round((w * 0.85) / step) * step);
   }
 
   function parseTargetSetsCount(targetSetsReps) {
@@ -890,6 +911,7 @@
     phaseIdxToSplitKey: phaseIdxToSplitKey,
     phaseIdxToCode: phaseIdxToCode,
     isWeightedBodyweightName: isWeightedBodyweightName,
+    computeBackoffWeight: computeBackoffWeight,
     parseTargetSetsCount: parseTargetSetsCount,
     parseEnduranceMetrics: parseEnduranceMetrics,
     computeActivityEf: computeActivityEf,
@@ -925,6 +947,11 @@
     syncReadinessFromWellness: function () {
       const w = this.state.data.latestWellness;
       if (!w || !w.cnsStatus) return;
+      const wDate = w.date || w.hrvDate;
+      if (wDate) {
+        const age = daysBetween(wDate, todayISO());
+        if (age !== null && (age < 0 || age > 2)) return;
+      }
       const cns = String(w.cnsStatus).toLowerCase();
       if (cns === 'green') this.state.ui.readiness = 'full';
       else if (cns === 'amber') this.state.ui.readiness = 'mild';
@@ -981,28 +1008,44 @@
      */
     computeDoubleProgressionTarget: function (slot, ex, lastTop, readiness) {
       if (!lastTop || toNum(lastTop.reps) <= 0) return null;
-      const repsStr = String((slot && slot.targetReps) || (ex && ex.targetSetsReps) || '');
+      const rawPresc = String((slot && slot.targetReps) || (ex && ex.targetSetsReps) || '');
+      // Odstranit úvodní počet sérií (např. "2-3 × 8-10" -> "8-10"), aby regex nechytil rozsah sérií
+      const repsStr = rawPresc.replace(/^\s*\d+(?:\s*[–\-]\s*\d+)?\s*[×xX*]\s*/, '');
       const rirStr = String((slot && slot.targetRir) || (ex && ex.targetRir) || '');
       const rirMatch = rirStr.match(/\b([0-3])\b/);
       const targetRir = rirMatch ? rirMatch[1] : '1';
+      const targetRirNum = parseInt(targetRir, 10);
       const isTimeBased = isTimeExercise(ex, slot);
 
       const rangeMatch = repsStr.match(/(\d+)\s*[–\-]\s*(\d+)/);
-      const singleMatch = !rangeMatch ? repsStr.match(/(?:×|x)?\s*(\d+)\s*(?:s|sek)?\s*$/i) : null;
+      const singleMatch = !rangeMatch ? repsStr.match(/(\d+)\s*(?:s|sek)?\s*$/i) : null;
       const minReps = rangeMatch ? parseInt(rangeMatch[1], 10) : (singleMatch ? parseInt(singleMatch[1], 10) : (isTimeBased ? 30 : 6));
       const maxReps = rangeMatch ? parseInt(rangeMatch[2], 10) : (singleMatch ? parseInt(singleMatch[1], 10) : (isTimeBased ? 60 : 10));
 
       const prevW = Math.max(0, toNum(lastTop.weight));
       const prevR = Math.max(1, Math.round(toNum(lastTop.reps)));
+      const prevRirRaw = lastTop.rir !== undefined && lastTop.rir !== '' ? parseInt(String(lastTop.rir), 10) : NaN;
+      const overshotFailure = !isNaN(prevRirRaw) && prevRirRaw === 0 && targetRirNum >= 1;
 
       if (isTimeBased) {
-        if (readiness === 'high') {
+        if (readiness === 'high' || readiness === 'mild') {
+          const holdRir = readiness === 'high' ? '2' : targetRir;
           return {
             weight: prevW,
             reps: prevR,
-            rir: '2',
+            rir: holdRir,
             mode: 'maintain',
-            label: (prevW > 0 ? (prevW + ' kg × ') : '') + prevR + ' s (udržet)'
+            label: (prevW > 0 ? ('+' + prevW + ' kg × ') : '') + prevR + ' s (udržet)'
+          };
+        }
+        if (prevR >= maxReps && maxReps > minReps) {
+          const nextW = round2(prevW + 2.5);
+          return {
+            weight: nextW,
+            reps: minReps,
+            rir: targetRir,
+            mode: 'weight',
+            label: '+' + nextW + ' kg × ' + minReps + ' s (+2,5 kg)'
           };
         }
         const nextSec = prevR + 5;
@@ -1011,7 +1054,7 @@
           reps: nextSec,
           rir: targetRir,
           mode: 'time',
-          label: (prevW > 0 ? (prevW + ' kg × ') : '') + nextSec + ' s (+5 s)'
+          label: (prevW > 0 ? ('+' + prevW + ' kg × ') : '') + nextSec + ' s (+5 s)'
         };
       }
 
@@ -1027,7 +1070,26 @@
         };
       }
 
+      if (readiness === 'mild' || overshotFailure) {
+        return {
+          weight: prevW,
+          reps: prevR,
+          rir: targetRir,
+          mode: 'maintain',
+          label: (prevW > 0 ? (prevW + ' kg × ') : 'BW × ') + prevR + ' (upevnit RIR ' + targetRir + ')'
+        };
+      }
+
       if (prevW <= 0) {
+        if (prevR >= maxReps && isWeightedBodyweightName(ex && ex.name, ex && ex.resistanceType)) {
+          return {
+            weight: 2.5,
+            reps: minReps,
+            rir: targetRir,
+            mode: 'weight',
+            label: '+2,5 kg × ' + minReps + ' op. (přidat zátěž)'
+          };
+        }
         const nextR = prevR + 1;
         return {
           weight: 0,
@@ -1323,14 +1385,15 @@
       if (gId) {
         for (let i = logs.length - 1; i >= 0; i--) {
           const l = logs[i];
-          if (l.slotId === slot.slotId && l.gymId === gId && getActiveCat(l.exerciseId)) {
+          const cat1 = getActiveCat(l.exerciseId);
+          if (l.slotId === slot.slotId && l.gymId === gId && cat1 && this.isExerciseAvailableInGym(cat1, gId)) {
             return l.exerciseId;
           }
         }
         // 2. Zpětná kompatibilita: starší historie bez slotId ve stejném gymId patřící do variant slotu
         for (let i = logs.length - 1; i >= 0; i--) {
           const l = logs[i];
-          if (l.gymId === gId && l.exerciseId && variantIds.has(l.exerciseId) && getActiveCat(l.exerciseId)) {
+          if (!l.slotId && l.gymId === gId && l.exerciseId && variantIds.has(l.exerciseId) && getActiveCat(l.exerciseId)) {
             return l.exerciseId;
           }
         }
@@ -1518,26 +1581,25 @@
     getEnrichedLogs: function () {
       if (this._enrichedCache) return this._enrichedCache;
 
-      const bw = Math.max(0, toNum(this.state.settings.bodyWeightKg || this.state.settings.bodyweight));
+      const bwFallback = Math.max(0, toNum(this.state.settings.bodyWeightKg || this.state.settings.bodyweight));
+      // Historická váha z wellnessLogs podle data pro přesný výpočet 1RM u dipů/shybů v čase
+      const weightTimeline = (this.state.data.wellnessLogs || [])
+        .filter(function (w) { return w && w.date && toNum(w.weight) >= 35; })
+        .map(function (w) { return { date: w.date, weight: round1(toNum(w.weight)) }; })
+        .sort(function (a, b) { return String(a.date).localeCompare(String(b.date)); });
+      function bwForDate(iso) {
+        if (!weightTimeline.length || !iso) return bwFallback;
+        let best = bwFallback;
+        for (let i = 0; i < weightTimeline.length; i++) {
+          if (weightTimeline[i].date <= iso) best = weightTimeline[i].weight;
+          else break;
+        }
+        return best;
+      }
+
       const logs = this.state.data.strengthLogs.slice().sort(function (a, b) {
         if (a.date !== b.date) return String(a.date).localeCompare(String(b.date));
         return (a.rowNumber || 0) - (b.rowNumber || 0);
-      });
-
-      // Detekce cviků, kde se kombinuje vlastní váha (0 kg) a přídavná zátěž (> 0 kg), nebo jde o dipy/shyby
-      const keyStats = {};
-      logs.forEach(function (l) {
-        const key = l.machineKey || l.exerciseName;
-        if (!keyStats[key]) keyStats[key] = { hasZero: false, hasPos: false, isBwNamed: isWeightedBodyweightName(l.exerciseName) };
-        if (toNum(l.weight) <= 0) keyStats[key].hasZero = true;
-        else keyStats[key].hasPos = true;
-      });
-
-      const usesCombinedBW = {};
-      Object.keys(keyStats).forEach(function (k) {
-        const st = keyStats[k];
-        // Pokud má cvik jak 0 kg tak +kg, nebo je pojmenován jako dipy/shyby a má +kg, započteme BW
-        usesCombinedBW[k] = bw > 0 && ((st.hasZero && st.hasPos) || (st.isBwNamed && st.hasPos));
       });
 
       const catById = {};
@@ -1545,6 +1607,25 @@
       (this.state.data.catalog || []).forEach(function (c) {
         if (c && c.id) catById[c.id] = c;
         if (c && c.name) catByName[String(c.name).trim().toLowerCase()] = c;
+      });
+
+      // Detekce systémových cviků (dipy/shyby na volné váze s přídavnou zátěží) — NIKDY pro stroje ani náhodnou 0 kg
+      const keyStats = {};
+      logs.forEach(function (l) {
+        const key = l.machineKey || l.exerciseName;
+        const cat = (l.exerciseId && catById[l.exerciseId]) ||
+          (l.exerciseName ? catByName[String(l.exerciseName).trim().toLowerCase()] : null);
+        const resType = (cat && cat.resistanceType) || l.resistanceType || '';
+        if (!keyStats[key]) {
+          keyStats[key] = { hasPos: false, isBwNamed: isWeightedBodyweightName(l.exerciseName, resType) };
+        }
+        if (toNum(l.weight) > 0) keyStats[key].hasPos = true;
+      });
+
+      const usesCombinedBW = {};
+      Object.keys(keyStats).forEach(function (k) {
+        const st = keyStats[k];
+        usesCombinedBW[k] = bwFallback > 0 && st.isBwNamed && st.hasPos;
       });
 
       const runningMaxByMachine = {};
@@ -1571,11 +1652,12 @@
 
         const isPureBW = !isTime && !usesCombinedBW[key] && w <= 0;
         const usesBW = !isTime && !!usesCombinedBW[key];
+        const dayBw = usesBW ? bwForDate(l.date) : bwFallback;
 
-        const effWeight = isTime ? w : (usesBW ? round1(bw + w) : w);
+        const effWeight = isTime ? w : (usesBW ? round1(dayBw + w) : w);
         const e1rm = (isTime || isPureBW) ? 0 : calcE1RM(effWeight, r);
         const tonnageVal = isTime ? 0 : (l.tonnage || calcTonnage(w, r));
-        const score = isTime ? (r + (w > 0 ? w * 0.0001 : 0)) : (isPureBW ? r : e1rm);
+        const score = isTime ? (r * (1 + w * 0.02)) : (isPureBW ? r : e1rm);
 
         // Uzavřít předchozí den při přechodu na nové datum
         if (currentDayDate[pairKey] && currentDayDate[pairKey] !== l.date) {
@@ -1824,7 +1906,8 @@
     /* ==================== MUTACE (OPTIMISTIC UI + OFFLINE FRONTA) ==================== */
 
     enqueue: function (actionObj) {
-      this.state.outbox.push(actionObj);
+      const tagged = Object.assign({ _opId: uid('op') }, actionObj);
+      this.state.outbox.push(tagged);
       this.state.ui.syncStatus = 'pending';
       this.save();
       if (navigator.onLine && this.state.settings.apiUrl) {
@@ -2374,19 +2457,26 @@
       let lastJson = null;
 
       try {
-        // Smyčka zaručí, že se odešlou i položky přidané během probíhajícího požadavku
+        // Smyčka zaručí, že se odešlou i položky přidané během probíhajícího požadavku (bezpečné mazání přes _opId)
         while (this.state.outbox.length > 0) {
           const batch = this.state.outbox.slice();
+          batch.forEach(function (it) { if (it && !it._opId) it._opId = uid('op'); });
+          const sentIds = new Set(batch.map(function (it) { return it._opId; }));
+          const wireItems = batch.map(function (it) {
+            const copy = Object.assign({}, it);
+            delete copy._opId;
+            return copy;
+          });
           const res = await fetch(url, {
             method: 'POST',
             headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-            body: JSON.stringify({ token: token, items: batch })
+            body: JSON.stringify({ token: token, items: wireItems })
           });
           if (!res.ok) throw new Error('HTTP ' + res.status);
           const json = await res.json();
           if (json.status !== 'ok') throw new Error(json.message || 'Chyba zápisu API');
 
-          this.state.outbox = this.state.outbox.slice(batch.length);
+          this.state.outbox = this.state.outbox.filter(function (it) { return !it || !sentIds.has(it._opId); });
           // Přemapování dočasných EX_ / GYM_ ID, pokud server přiřadil nové ID
           if (json.createdIds && typeof json.createdIds === 'object') {
             this._remapCreatedIds(json.createdIds);
@@ -2473,6 +2563,10 @@
         }
         if (Array.isArray(json.big3Dates)) this.state.data.big3Dates = json.big3Dates;
 
+        if (this.state.ui.activeGymId && Array.isArray(this.state.data.gyms) &&
+            !this.state.data.gyms.some((g) => g.id === this.state.ui.activeGymId)) {
+          this.state.ui.activeGymId = '';
+        }
         if (!this.state.ui.activeGymId && json.lastGymId) {
           this.state.ui.activeGymId = json.lastGymId;
         }
@@ -2497,7 +2591,9 @@
       if (this.state.outbox.length > 0) {
         const pushRes = await this.pushOutbox(true);
         if (!pushRes.ok) {
-          if (!silent) toast('Nepodařilo se odeslat frontu: ' + (pushRes.error || 'offline'), 3500);
+          if (!silent) {
+            toast(pushRes.busy ? 'Synchronizace už probíhá...' : ('Nepodařilo se odeslat frontu: ' + (pushRes.error || 'offline')), 3500);
+          }
           return pushRes;
         }
       }
@@ -2553,7 +2649,20 @@
         toast('Jsi offline — nelze stáhnout data z Intervals.icu.');
         return { ok: false, offline: true };
       }
+      if (this._syncingIntervals || this._syncing) {
+        toast('Synchronizace už probíhá...');
+        return { ok: false, busy: true };
+      }
+      this._syncingIntervals = true;
       try {
+        // Nejprve odeslat čekající lokální změny, aby je import z Intervals.icu nepřepsal
+        if (this.state.outbox.length > 0) {
+          const prePush = await this.pushOutbox(true);
+          if (!prePush.ok) {
+            toast('Nejdřív se musí odeslat čekající fronta.', 3200);
+            return prePush;
+          }
+        }
         toast('Stahuji wellness data z Intervals.icu...');
         const res = await fetch(url, {
           method: 'POST',
@@ -2567,16 +2676,18 @@
         const json = await res.json();
         if (json.status !== 'ok') throw new Error(json.message || 'Chyba synchronizace Intervals.icu');
 
-        const pullRes = await this.syncAll(true);
+        const pullRes = await this.pullFromServer(true);
         if (pullRes && pullRes.ok) {
           toast('Intervals.icu aktualizováno (' + (this.state.data.wellnessLogs || []).length + ' dnů wellness)');
-        } else {
-          toast('Intervals.icu staženo na server, ale nepodařilo se obnovit data.');
+          return { ok: true, response: json };
         }
-        return { ok: true, response: json };
+        toast('Intervals.icu staženo na server, ale nepodařilo se obnovit data.');
+        return { ok: false, response: json };
       } catch (err) {
         toast('Chyba Intervals.icu: ' + err.message, 3800);
         return { ok: false, error: err.message };
+      } finally {
+        this._syncingIntervals = false;
       }
     },
 

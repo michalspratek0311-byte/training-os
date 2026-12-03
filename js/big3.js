@@ -66,11 +66,11 @@
     return streak;
   }
 
-  function toggleBig3Date(iso, curPhaseCode) {
+  function toggleBig3Date(iso) {
     const doneSet = new Set(TOS.state.data.big3Dates || []);
     if (doneSet.has(iso)) {
       if (confirm('Zrušit záznam McGill Big 3 pro ' + TOS.formatDateCZ(iso) + '?')) {
-        TOS.deleteActivity('', iso, 'big3');
+        TOS.deleteActivity('big3_' + iso, iso, 'big3');
         TOS.toast('Big 3 zrušeno (' + TOS.formatDateShortCZ(iso) + ')');
       }
     } else {
@@ -78,7 +78,7 @@
         id: 'big3_' + iso,
         date: iso,
         type: 'big3',
-        phase: curPhaseCode,
+        phase: 'Big3',
         detail: 'McGill Big 3 (ruční zápis)',
         value: 'hotovo'
       });
@@ -86,7 +86,7 @@
     }
   }
 
-  function buildBig3DetailHtml() {
+  function buildBig3DetailHtml(keepHistOpen) {
     const weeks = getLast4Weeks();
     const thisWeek = weeks[0];
     const streak = calcBig3Streak();
@@ -113,7 +113,7 @@
           '</button>';
         }).join('') +
       '</div>' +
-      '<div class="small muted" style="margin-bottom:10px">Kliknutím na libovolný den výše můžeš Big 3 dopsat zpětně nebo zrušit.</div>' +
+      '<div class="small muted" style="margin-bottom:10px">Kliknutím na libovolný den můžeš Big 3 dopsat zpětně nebo zrušit.</div>' +
       '<div class="grid-2">' +
         '<a href="' + TOS.esc(EXTERNAL_BIG3_URL) + '" target="_blank" rel="noopener noreferrer" class="btn btn-primary" style="text-decoration:none">Otevřít Big 3 app</a>' +
         (todayDone
@@ -123,16 +123,17 @@
       (!yesterdayDone
         ? '<button type="button" id="b3-log-yesterday" class="btn btn-sm btn-ghost btn-block" style="margin-top:8px">+ Dopsat včerejšek (' + TOS.formatDateShortCZ(yesterday) + ')</button>'
         : '') +
-      '<details style="margin-top:12px"><summary>Historie posledních 4 týdnů</summary>' +
+      '<details id="b3-hist-det" style="margin-top:12px"' + (keepHistOpen ? ' open' : '') + '><summary>Historie posledních 4 týdnů (klikni pro dopsání)</summary>' +
         '<div style="margin-top:8px">' +
           weeks.slice(1).map(function (wk) {
             return '<div class="row-between" style="padding:6px 0;border-bottom:1px solid var(--border)">' +
               '<span class="small muted">' + wk.title + ' (' + wk.count + '/7)</span>' +
               '<div class="row" style="gap:4px">' +
                 wk.days.map(function (d) {
-                  return '<span style="width:18px;height:18px;border-radius:5px;display:inline-flex;align-items:center;justify-content:center;font-size:10px;font-weight:700;background:' +
-                    (d.done ? 'var(--green-soft);color:var(--green);border:1px solid rgba(16,185,129,0.5)' : 'var(--surface-2);color:var(--text-dim)') + '">' +
-                    (d.done ? '✓' : d.label[0]) + '</span>';
+                  return '<button type="button" data-b3-toggle="' + d.iso + '" title="' + TOS.formatDateCZ(d.iso) + '" style="width:22px;height:22px;border-radius:5px;border:1px solid ' +
+                    (d.done ? 'rgba(16,185,129,0.5);background:var(--green-soft);color:var(--green)' : 'var(--border);background:var(--surface-2);color:var(--text-dim)') +
+                    ';display:inline-flex;align-items:center;justify-content:center;font-size:10px;font-weight:700;cursor:pointer;padding:0">' +
+                    (d.done ? '✓' : d.label[0]) + '</button>';
                 }).join('') +
               '</div>' +
             '</div>';
@@ -145,11 +146,10 @@
   function bindBig3Actions(rootEl, onRefresh) {
     const today = TOS.todayISO();
     const yesterday = TOS.shiftDateISO(today, -1);
-    const curPhaseCode = TOS.phaseIdxToCode(TOS.state.ui.currentPhaseIdx);
 
     rootEl.querySelectorAll('[data-b3-toggle]').forEach(function (btn) {
       btn.addEventListener('click', function () {
-        toggleBig3Date(btn.dataset.b3Toggle, curPhaseCode);
+        toggleBig3Date(btn.dataset.b3Toggle);
         if (onRefresh) onRefresh();
       });
     });
@@ -157,7 +157,7 @@
     const manBtn = rootEl.querySelector('#b3-manual-log');
     if (manBtn) {
       manBtn.addEventListener('click', function () {
-        toggleBig3Date(today, curPhaseCode);
+        toggleBig3Date(today);
         if (onRefresh) onRefresh();
       });
     }
@@ -165,7 +165,7 @@
     const undoBtn = rootEl.querySelector('#b3-undo-today');
     if (undoBtn) {
       undoBtn.addEventListener('click', function () {
-        toggleBig3Date(today, curPhaseCode);
+        toggleBig3Date(today);
         if (onRefresh) onRefresh();
       });
     }
@@ -173,16 +173,18 @@
     const yestBtn = rootEl.querySelector('#b3-log-yesterday');
     if (yestBtn) {
       yestBtn.addEventListener('click', function () {
-        toggleBig3Date(yesterday, curPhaseCode);
+        toggleBig3Date(yesterday);
         if (onRefresh) onRefresh();
       });
     }
   }
 
   function openBig3Modal() {
-    TOS.openModal('McGill Big 3 — denní rutina', buildBig3DetailHtml(), function (bodyEl) {
+    TOS.openModal('McGill Big 3 — denní rutina', buildBig3DetailHtml(false), function (bodyEl) {
       function refreshModal() {
-        bodyEl.innerHTML = buildBig3DetailHtml();
+        const det = bodyEl.querySelector('#b3-hist-det');
+        const wasOpen = !!(det && det.open);
+        bodyEl.innerHTML = buildBig3DetailHtml(wasOpen);
         bindBig3Actions(bodyEl, refreshModal);
       }
       bindBig3Actions(bodyEl, refreshModal);
@@ -211,7 +213,7 @@
           '</button>' +
           '<div class="row" style="gap:6px;flex:0 0 auto">' +
             (!todayDone ? '<button type="button" id="btn-quick-big3-done" class="btn btn-sm btn-green">✓ Hotovo</button>' : '') +
-            '<button type="button" id="btn-open-big3-detail" class="btn btn-sm btn-ghost">Přehled</button>' +
+            '<span class="small muted" style="pointer-events:none">›</span>' +
           '</div>' +
         '</div>' +
       '</div>'
@@ -221,6 +223,6 @@
   TOS.openBig3Modal = openBig3Modal;
   TOS.renderBig3QuickWidgetHtml = renderBig3QuickWidgetHtml;
   TOS.toggleBig3Today = function () {
-    toggleBig3Date(TOS.todayISO(), TOS.phaseIdxToCode(TOS.state.ui.currentPhaseIdx));
+    toggleBig3Date(TOS.todayISO());
   };
 })();

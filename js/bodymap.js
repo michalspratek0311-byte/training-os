@@ -184,7 +184,8 @@
         const coeffs = resolveEnduranceCoeffs(a);
         if (!coeffs) return;
 
-        const scale = Math.min(2.0, dur / 45);
+        const intensityMul = ph === 'F4' ? 1.4 : (ph === 'F5' ? 1.15 : (ph === 'F2' ? 0.85 : 1.0));
+        const scale = Math.min(3.0, (dur / 45) * intensityMul);
         const actLabel = String(a.detail || a.type || 'Vytrvalost').trim();
 
         Object.keys(coeffs).forEach(function (zid) {
@@ -260,7 +261,7 @@
       const title = (z ? z.label : zid) + ': ' + fmtCZ(z ? z.score : 0) + ' ef. sér. (' + HEAT_LABELS[lvl] + ')';
       const paths = data.zones[zid];
       svg += '<g class="bm-zone' + (isSel ? ' bm-active' : '') + '" data-bm-zone="' + zid + '" fill="' + fill + '" stroke="#0e1118" stroke-width="0.8" stroke-linejoin="round">';
-      svg += '<title>' + title + '</title>';
+      svg += '<title>' + (window.TOS && TOS.esc ? TOS.esc(title) : title) + '</title>';
       paths.forEach(function (d) {
         svg += '<path d="' + d + '" vector-effect="non-scaling-stroke"/>';
       });
@@ -355,9 +356,11 @@
     if (!rootEl) return;
     rootEl.querySelectorAll('[data-bm-zone]').forEach(function (el) {
       el.addEventListener('click', function () {
-        const zid = el.getAttribute('data-bm-zone');
+        const clickedId = el.getAttribute('data-bm-zone');
+        const wasActive = el.classList.contains('bm-active');
+        const zid = wasActive ? '' : clickedId;
         rootEl.querySelectorAll('[data-bm-zone]').forEach(function (zEl) {
-          if (zEl.getAttribute('data-bm-zone') === zid) zEl.classList.add('bm-active');
+          if (zid && zEl.getAttribute('data-bm-zone') === zid) zEl.classList.add('bm-active');
           else zEl.classList.remove('bm-active');
         });
         const detEl = rootEl.querySelector('#' + detailId);

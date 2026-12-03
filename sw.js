@@ -1,4 +1,4 @@
-const CACHE_NAME = 'training-os-v2.1.17';
+const CACHE_NAME = 'training-os-v2.1.18';
 const ASSETS = [
   './',
   './index.html',
@@ -45,21 +45,28 @@ self.addEventListener('fetch', function (event) {
   // API volání (script.google.com apod.) nikdy necachovat v SW
   if (url.origin !== self.location.origin) return;
 
-  // Network-First pro kód (HTML/JS/CSS): vždy aktuální konzistentní verze online, bleskový fallback na cache offline
+  // Network-First s 2.5s timeoutem pro kód (HTML/JS/CSS): vždy aktuální verze online, rychlý fallback na cache na slabé Wi-Fi
   const isCodeAsset = req.mode === 'navigate' || /\.(html|js|css|json)$/i.test(url.pathname);
   if (isCodeAsset) {
     event.respondWith(
-      fetch(req)
-        .then(function (res) {
+      new Promise(function (resolve, reject) {
+        const timer = setTimeout(function () { reject(new Error('timeout')); }, 2500);
+        fetch(req).then(function (res) {
+          clearTimeout(timer);
           if (res && res.status === 200 && res.type === 'basic') {
             const copy = res.clone();
-            caches.open(CACHE_NAME).then(function (cache) { cache.put(req, copy); });
+            event.waitUntil(caches.open(CACHE_NAME).then(function (cache) { return cache.put(req, copy); }));
           }
-          return res;
-        })
-        .catch(function () {
-          return caches.match(req);
-        })
+          resolve(res);
+        }, function (err) {
+          clearTimeout(timer);
+          reject(err);
+        });
+      }).catch(function () {
+        return caches.match(req, { ignoreSearch: true }).then(function (cached) {
+          return cached || (req.mode === 'navigate' ? caches.match('./index.html') : undefined);
+        });
+      })
     );
     return;
   }
@@ -70,7 +77,7 @@ self.addEventListener('fetch', function (event) {
       return cached || fetch(req).then(function (res) {
         if (res && res.status === 200 && res.type === 'basic') {
           const copy = res.clone();
-          caches.open(CACHE_NAME).then(function (cache) { cache.put(req, copy); });
+          event.waitUntil(caches.open(CACHE_NAME).then(function (cache) { return cache.put(req, copy); }));
         }
         return res;
       });

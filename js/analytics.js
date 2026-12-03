@@ -11,6 +11,7 @@
     selectedChartIdx: -1,
     strengthWindowDays: 0,    // 0 = Vše, 90, 30
     showAllStrengthHist: false,
+    showAllEndHist: false,
     selectedEfIdx: -1,
     efPhaseFilter: 'z2',      // 'z2' (výchozí) | 'vo2' | 'all'
     efPowerMode: 'avg',       // 'avg' (výchozí) | 'np'
@@ -325,9 +326,10 @@
     const series = local.strengthWindowDays > 0
       ? allSeries.filter(function (p) {
           const d = TOS.daysBetween(p.date, today);
-          return d !== null && d <= local.strengthWindowDays;
+          return d !== null && d >= 0 && d < local.strengthWindowDays;
         })
       : allSeries;
+    const windowWasEmpty = local.strengthWindowDays > 0 && series.length === 0 && allSeries.length > 0;
     const displaySeries = series.length ? series : allSeries;
     const isTime = displaySeries.length > 0 && displaySeries.every(function (p) { return p.isTime; });
     const isPureBW = !isTime && displaySeries.length > 0 && displaySeries.every(function (p) { return p.isBW; });
@@ -371,13 +373,14 @@
         '<div class="grid-3" style="margin-bottom:10px">' +
           '<div class="stat-box"><div class="stat-val">' + (isTime ? (latest.reps + ' s') : (isPureBW ? (latest.reps + ' op.') : (latest.e1rm + ' kg'))) + '</div><div class="stat-lbl">Poslední ' + (isTime ? 'výdrž' : (isPureBW ? 'výkon' : '1RM')) + '</div></div>' +
           '<div class="stat-box"><div class="stat-val" style="color:var(--gold)">' + (isTime ? (best.reps + ' s') : (isPureBW ? (best.reps + ' op.') : (best.e1rm + ' kg'))) + '</div><div class="stat-lbl">Absolutní PR</div></div>' +
-          '<div class="stat-box"><div class="stat-val" style="color:' + (delta >= 0 ? 'var(--green)' : 'var(--red)') + '">' + (delta >= 0 ? '+' : '') + delta + (isTime ? ' s' : (isPureBW ? '' : ' kg')) + '</div><div class="stat-lbl">' + (monthlyTrend !== null ? ('Trend ' + (monthlyTrend >= 0 ? '+' : '') + monthlyTrend + (isTime ? ' s/m' : '/m')) : 'Změna v okně') + '</div></div>' +
+          '<div class="stat-box"><div class="stat-val" style="color:' + (delta >= 0 ? 'var(--green)' : 'var(--red)') + '">' + (delta >= 0 ? '+' : '') + delta + (isTime ? ' s' : (isPureBW ? ' op.' : ' kg')) + '</div><div class="stat-lbl">' + (monthlyTrend !== null ? ('Trend ' + (monthlyTrend >= 0 ? '+' : '') + monthlyTrend + (isTime ? ' s/m' : (isPureBW ? ' op./m' : ' kg/m'))) : 'Změna v okně') + '</div></div>' +
         '</div>' +
         '<div class="row-wrap" style="margin-bottom:6px">' +
           [{ d: 30, l: '30 dní' }, { d: 90, l: '90 dní' }, { d: 0, l: 'Vše' }].map(function (o) {
             return '<button type="button" class="chip ' + (local.strengthWindowDays === o.d ? 'active' : '') + '" style="padding:4px 10px;font-size:12px" data-strwin="' + o.d + '">' + o.l + '</button>';
           }).join('') +
         '</div>' +
+        (windowWasEmpty ? '<div class="small muted" style="margin-bottom:6px;color:var(--gold)">Za posledních ' + local.strengthWindowDays + ' dní bez Top Setu — zobrazuji celou historii.</div>' : '') +
         buildStrengthSVG(displaySeries, isPureBW, usesBW, local.selectedChartIdx, isTime) +
       '</div>';
 
@@ -447,23 +450,23 @@
     });
 
     const volActs = acts.filter(function (a) {
-      if (a.sport === 'Kompenzace' || String(a.phase || '').toUpperCase() === 'F7') return false;
+      if (a.sportCode === 'kompenzace' || String(a.phase || '').toUpperCase() === 'F7') return false;
       if (local.endVolMode === 'plan' && TOS.isExtraActivity(a)) return false;
       return true;
     });
 
     const last7 = volActs.filter(function (a) {
       const d = TOS.daysBetween(a.date, today);
-      return d !== null && d >= 0 && d <= 7;
+      return d !== null && d >= 0 && d < 7;
     });
     const last30 = volActs.filter(function (a) {
       const d = TOS.daysBetween(a.date, today);
-      return d !== null && d >= 0 && d <= 30;
+      return d !== null && d >= 0 && d < 30;
     });
 
     const min7 = last7.reduce(function (acc, a) { return acc + (a.durationMin || 0); }, 0);
     const min30 = last30.reduce(function (acc, a) { return acc + (a.durationMin || 0); }, 0);
-    const vo2_30 = last30.filter(function (a) { return String(a.type || '').toLowerCase().indexOf('vo2') !== -1 || a.phase === 'F4'; }).length;
+    const vo2_30 = last30.filter(function (a) { return String(a.phase || '').toUpperCase() === 'F4' || a.bucket === 'vo2'; }).length;
 
     // ===== Dedikovaný modul Aerobní efektivita (EF) =====
     const eligibleEf = acts.filter(function (a) {
@@ -471,7 +474,7 @@
     });
 
     const filteredEf = eligibleEf.filter(function (a) {
-      if (local.efMin30 && a.durationMin > 0 && a.durationMin < 30) return false;
+      if (local.efMin30 && a.durationMin < 30) return false;
       if (local.efPhaseFilter === 'z2' && a.bucket !== 'z2') return false;
       if (local.efPhaseFilter === 'vo2' && a.bucket !== 'vo2') return false;
       return true;
@@ -481,14 +484,14 @@
 
     const latestEf = filteredEf.length ? filteredEf[filteredEf.length - 1].efVal : 0;
 
-    // Průměr za posledních 30 dní vs. předchozích 30 dní (31–60 dní)
+    // Průměr za posledních 30 dní vs. předchozích 30 dní (30–59 dní)
     const efCurr30 = filteredEf.filter(function (p) {
       const d = TOS.daysBetween(p.date, today);
-      return d !== null && d >= 0 && d <= 30;
+      return d !== null && d >= 0 && d < 30;
     });
     const efPrev30 = filteredEf.filter(function (p) {
       const d = TOS.daysBetween(p.date, today);
-      return d !== null && d > 30 && d <= 60;
+      return d !== null && d >= 30 && d < 60;
     });
     const avg30 = efCurr30.length
       ? TOS.round2(efCurr30.reduce(function (s, p) { return s + p.efVal; }, 0) / efCurr30.length)
@@ -500,10 +503,12 @@
       ? Math.round(((avg30 - avgPrev30) / avgPrev30) * 1000) / 10
       : null;
 
-    // Průměrný srdeční drift (Pa:Hr %) pro Z2 aktivity
+    // Průměrný srdeční drift (Pa:Hr %) pro Z2 aktivity za posledních 30 dní
     const z2DriftActs = acts.filter(function (a) {
       if (a.bucket !== 'z2' || a.decouplingPct === null) return false;
-      if (local.efMin30 && a.durationMin > 0 && a.durationMin < 30) return false;
+      const d = TOS.daysBetween(a.date, today);
+      if (d === null || d < 0 || d >= 30) return false;
+      if (local.efMin30 && a.durationMin < 30) return false;
       return true;
     });
     const avgZ2Drift = z2DriftActs.length
@@ -636,7 +641,9 @@
     if (!histActs.length) {
       html += '<div class="small muted">Pro zvolený filtr zatím bez záznamů.</div>';
     } else {
-      histActs.slice().reverse().slice(0, 25).forEach(function (a) {
+      const revHist = histActs.slice().reverse();
+      const visHist = local.showAllEndHist ? revHist : revHist.slice(0, 25);
+      visHist.forEach(function (a) {
         const isEx = TOS.isExtraActivity(a);
         html +=
           '<div class="set-row" style="cursor:pointer;border-left:3px solid ' + (isEx ? 'var(--border)' : 'var(--gold)') + ';flex-direction:column;align-items:stretch;gap:5px" data-end-edit="' + TOS.esc(a.id) + '">' +
@@ -648,6 +655,11 @@
             (a.note ? '<div class="small muted">' + TOS.esc(a.note) + '</div>' : '') +
           '</div>';
       });
+      if (revHist.length > 25) {
+        html += '<button type="button" id="btn-toggle-all-end-hist" class="btn btn-sm btn-ghost btn-block" style="margin-top:8px">' +
+          (local.showAllEndHist ? 'Zobrazit jen posledních 25' : ('Zobrazit celou historii (' + revHist.length + ')')) +
+        '</button>';
+      }
     }
     html += '</div>';
 
@@ -683,11 +695,20 @@
 
     const activeIdx = (selectedIdx >= 0 && selectedIdx < points.length) ? selectedIdx : (points.length - 1);
     const vals = points.map(valOf);
-    // 7denní klouzavý průměr pro tělesnou váhu
-    const ma7 = isWeight ? vals.map(function (v, idx) {
-      const start = Math.max(0, idx - 6);
-      const slice = vals.slice(start, idx + 1);
-      return slice.reduce(function (a, b) { return a + b; }, 0) / slice.length;
+    // Skutečný 7denní kalendářní klouzavý průměr pro tělesnou váhu
+    const ma7 = isWeight ? points.map(function (pt, idx) {
+      let sum = 0;
+      let cnt = 0;
+      for (let j = idx; j >= 0; j--) {
+        const gap = TOS.daysBetween(points[j].date, pt.date);
+        if (gap !== null && gap >= 0 && gap <= 6) {
+          sum += vals[j];
+          cnt++;
+        } else if (gap !== null && gap > 6) {
+          break;
+        }
+      }
+      return cnt > 0 ? (sum / cnt) : vals[idx];
     }) : [];
 
     let minV = Math.min.apply(null, vals);
@@ -1009,77 +1030,8 @@
         renderBalanceRow('Triceps vs. Biceps', 'Triceps', triSets, 'Biceps', biSets) +
       '</div>';
 
-    // 3b. Karta B — 6osý SVG Radar rozložení partií
-    const RADAR_AXES = [
-      { label: 'Hrudník', muscles: ['Prsa'] },
-      { label: 'Záda', muscles: ['Záda', 'Spodní záda'] },
-      { label: 'Nohy', muscles: ['Kvadricepsy', 'Hamstringy', 'Hýždě', 'Adduktory', 'Lýtka'] },
-      { label: 'Ramena', muscles: ['Ramena'] },
-      { label: 'Střed těla', muscles: ['Břicho'] },
-      { label: 'Paže', muscles: ['Biceps', 'Triceps'] }
-    ];
-    const radarVals = RADAR_AXES.map(function (ax) {
-      return scopedLogs.filter(function (l) { return ax.muscles.indexOf(l.muscle) !== -1; }).length;
-    });
-    const radarMax = Math.max(1, Math.max.apply(null, radarVals));
-    const hasRadarData = radarVals.some(function (v) { return v > 0; });
-
-    function buildRadarSVG() {
-      const cx = 170, cy = 128, R = 78;
-      function pt(i, frac) {
-        const ang = (-Math.PI / 2) + (i * 2 * Math.PI / 6);
-        return {
-          x: cx + Math.cos(ang) * R * frac,
-          y: cy + Math.sin(ang) * R * frac
-        };
-      }
-      let svg = '<svg viewBox="0 0 340 256" xmlns="http://www.w3.org/2000/svg">';
-      // 3 soustředné vodící šestiúhelníky
-      [0.33, 0.66, 1].forEach(function (lvl) {
-        const poly = RADAR_AXES.map(function (_, i) {
-          const p = pt(i, lvl);
-          return p.x.toFixed(1) + ',' + p.y.toFixed(1);
-        }).join(' ');
-        svg += '<polygon points="' + poly + '" fill="none" stroke="#27344a" stroke-width="1" stroke-dasharray="' + (lvl < 1 ? '3,3' : 'none') + '"/>';
-      });
-      // Paprsky os
-      RADAR_AXES.forEach(function (_, i) {
-        const p = pt(i, 1);
-        svg += '<line x1="' + cx + '" y1="' + cy + '" x2="' + p.x.toFixed(1) + '" y2="' + p.y.toFixed(1) + '" stroke="#27344a" stroke-width="1"/>';
-      });
-      // Datový polygon + body vrcholů
-      if (hasRadarData) {
-        const dataPoly = radarVals.map(function (v, i) {
-          const p = pt(i, Math.max(0.06, v / radarMax));
-          return p.x.toFixed(1) + ',' + p.y.toFixed(1);
-        }).join(' ');
-        svg += '<polygon points="' + dataPoly + '" fill="rgba(245,158,11,0.22)" stroke="#f59e0b" stroke-width="2.2" stroke-linejoin="round"/>';
-        radarVals.forEach(function (v, i) {
-          const p = pt(i, Math.max(0.06, v / radarMax));
-          svg += '<circle cx="' + p.x.toFixed(1) + '" cy="' + p.y.toFixed(1) + '" r="4" fill="#f59e0b" stroke="#0b0f17" stroke-width="1.5"/>';
-        });
-      }
-      // Popisky vrcholů s počtem sérií
-      RADAR_AXES.forEach(function (ax, i) {
-        const p = pt(i, 1.24);
-        const anchor = (i === 0 || i === 3) ? 'middle' : (i === 1 || i === 2 ? 'start' : 'end');
-        const dx = (i === 1 || i === 2) ? -6 : (i === 4 || i === 5 ? 6 : 0);
-        const dy = i === 0 ? -4 : (i === 3 ? 6 : 0);
-        svg += '<text x="' + (p.x + dx).toFixed(1) + '" y="' + (p.y + dy).toFixed(1) + '" fill="#e2e8f0" font-size="11.5" font-weight="700" text-anchor="' + anchor + '">' + TOS.esc(ax.label) + '</text>';
-        svg += '<text x="' + (p.x + dx).toFixed(1) + '" y="' + (p.y + dy + 13).toFixed(1) + '" fill="#94a3b8" font-size="10.5" text-anchor="' + anchor + '">' + radarVals[i] + ' sér.</text>';
-      });
-      svg += '</svg>';
-      return svg;
-    }
-
-    html +=
-      '<div class="card">' +
-        '<h3 class="card-title" style="margin-bottom:4px">Radar rozložení partií</h3>' +
-        '<div class="radar-wrap">' + buildRadarSVG() + '</div>' +
-      '</div>';
-
-    // 3c. Karta C — HIT audit intenzity (RIR: Víceklouby vs. Izolace)
-    function buildRirAuditBlock(title, refText, subset) {
+    // 3b. Karta — HIT audit intenzity (RIR: Víceklouby RIR 1–2 vs. Izolace RIR 0–1)
+    function buildRirAuditBlock(title, refText, subset, isCompound) {
       const counts = { r0: 0, r1: 0, r2: 0, r3: 0 };
       subset.forEach(function (l) {
         if (l.rir === undefined || l.rir === null || String(l.rir).trim() === '') return;
@@ -1097,7 +1049,11 @@
           '<div class="small muted">' + TOS.esc(refText) + '</div>' +
         '</div>';
       }
-      const hardPct = Math.round(((counts.r0 + counts.r1) / tot) * 100);
+      const inTargetCnt = isCompound ? (counts.r1 + counts.r2) : (counts.r0 + counts.r1);
+      const targetPct = Math.round((inTargetCnt / tot) * 100);
+      const r0Pct = Math.round((counts.r0 / tot) * 100);
+      const targetLbl = isCompound ? 'v cíli (RIR 1–2)' : 'v cíli (RIR 0–1)';
+      const badgeCls = targetPct >= 70 ? 'badge-green' : (targetPct >= 45 ? 'badge-gold' : 'badge-blue');
       const segs = [
         { cnt: counts.r0, col: 'var(--red)', lbl: 'RIR 0' },
         { cnt: counts.r1, col: 'var(--gold)', lbl: 'RIR 1' },
@@ -1105,9 +1061,12 @@
         { cnt: counts.r3, col: 'var(--green)', lbl: 'RIR 3+' }
       ];
       return '<div style="margin-bottom:14px">' +
-        '<div class="row-between" style="gap:6px">' +
+        '<div class="row-between" style="gap:6px;flex-wrap:wrap">' +
           '<strong class="small">' + TOS.esc(title) + ' (' + tot + ' sér.)</strong>' +
-          '<span class="badge ' + (hardPct >= 70 ? 'badge-gold' : 'badge-blue') + ' tabular">' + hardPct + ' % v RIR 0–1</span>' +
+          '<div class="row-wrap" style="gap:5px">' +
+            '<span class="badge ' + badgeCls + ' tabular">' + targetPct + ' % ' + targetLbl + '</span>' +
+            (isCompound && r0Pct > 25 ? '<span class="badge badge-red tabular">' + r0Pct + ' % RIR 0!</span>' : '') +
+          '</div>' +
         '</div>' +
         '<div class="small muted" style="margin-top:2px">' + TOS.esc(refText) + '</div>' +
         '<div class="rir-seg-bar">' +
@@ -1130,40 +1089,36 @@
     html +=
       '<div class="card">' +
         '<h3 class="card-title" style="margin-bottom:10px">HIT audit intenzity (RIR)</h3>' +
-        buildRirAuditBlock('Vícekloubové cviky', 'Cíl HIT: RIR 1–2 (ochrana CNS)', compoundLogs) +
-        buildRirAuditBlock('Izolace & kompenzace', 'Cíl HIT: RIR 0–1', isoLogs) +
+        buildRirAuditBlock('Vícekloubové cviky', 'Cíl HIT: RIR 1–2 (ochrana CNS)', compoundLogs, true) +
+        buildRirAuditBlock('Izolace & kompenzace', 'Cíl HIT: RIR 0–1', isoLogs, false) +
       '</div>';
 
-    // 4. Objem podle svalových partií (v 7denním okně barevně zvýrazní cílové pásmo 6–14 sérií)
-    const muscleCounts = {};
-    scopedLogs.forEach(function (l) {
-      const m = l.muscle || 'Nezařazeno';
-      muscleCounts[m] = (muscleCounts[m] || 0) + 1;
-    });
-    const muscleArr = Object.keys(muscleCounts).map(function (m) {
-      return { muscle: m, count: muscleCounts[m] };
-    }).sort(function (a, b) { return b.count - a.count; });
-    const totalSetsScoped = scopedLogs.length || 1;
-    const maxM = muscleArr.length ? muscleArr[0].count : 1;
-
-    html += '<div class="card"><div class="row-between" style="margin-bottom:10px"><h3 class="card-title">Objem podle partií (' + scopedLogs.length + ' sér.)</h3>' +
-      (local.statsWindowDays === 7 ? '<span class="small muted">Cíl: 6–14 sér./týden</span>' : '') + '</div>';
-    muscleArr.forEach(function (item) {
-      const wPct = Math.max(5, Math.round((item.count / maxM) * 100));
-      const sharePct = Math.round((item.count / totalSetsScoped) * 100);
-      let barColor = 'var(--accent)';
-      if (local.statsWindowDays === 7) {
-        if (item.count >= 6 && item.count <= 14) barColor = 'var(--green)';
-        else if (item.count > 14) barColor = 'var(--gold)';
-      }
-      html +=
-        '<div class="hbar-row">' +
-          '<div class="hbar-head"><span>' + TOS.esc(item.muscle) + '</span><span class="tabular"><strong>' + item.count + '</strong> sér. (' + sharePct + ' %)</span></div>' +
-          '<div class="hbar-track"><div class="hbar-fill" style="width:' + wPct + '%;background:' + barColor + '"></div></div>' +
-        '</div>';
-    });
-    if (!muscleArr.length) html += '<div class="small muted">Žádné série v tomto období.</div>';
-    html += '</div>';
+    // 4. Sjednocený rozpad efektivního objemu podle svalových zón (ze stejného frakčního modelu jako Mapa těla)
+    if (local.lastStatsHeatMap) {
+      const zoneArr = Object.values(local.lastStatsHeatMap)
+        .filter(function (z) { return z.score > 0; })
+        .sort(function (a, b) { return b.score - a.score; });
+      const maxZone = zoneArr.length ? zoneArr[0].score : 1;
+      html += '<div class="card"><details' + (zoneArr.length <= 8 ? ' open' : '') + '>' +
+        '<summary style="font-weight:700;font-size:14.5px;cursor:pointer">Efektivní objem podle partií (' + zoneArr.length + ' zón)' +
+          (local.statsWindowDays === 7 ? ' <span class="small muted" style="font-weight:400">• Cíl: 6–14 ef. sér.</span>' : '') +
+        '</summary><div style="margin-top:10px">';
+      zoneArr.forEach(function (z) {
+        const wPct = Math.max(5, Math.round((z.score / maxZone) * 100));
+        let barColor = 'var(--accent)';
+        if (local.statsWindowDays === 7) {
+          if (z.score >= 6 && z.score <= 14) barColor = 'var(--green)';
+          else if (z.score > 14) barColor = 'var(--gold)';
+        }
+        html +=
+          '<div class="hbar-row">' +
+            '<div class="hbar-head"><span>' + TOS.esc(z.label) + '</span><span class="tabular"><strong>' + String(z.score).replace('.', ',') + '</strong> ef. sér. <span class="muted">(' + z.directSets + ' přím.)</span></span></div>' +
+            '<div class="hbar-track"><div class="hbar-fill" style="width:' + wPct + '%;background:' + barColor + '"></div></div>' +
+          '</div>';
+      });
+      if (!zoneArr.length) html += '<div class="small muted">Žádné série v tomto období.</div>';
+      html += '</div></details></div>';
+    }
 
     // 5. Poměr splitů
     const splitCounts = {};
@@ -1233,7 +1188,7 @@
       html += '<div class="card" style="padding:8px 12px">';
       grouped[m].sort(function (a, b) { return (a.machineKey || '').localeCompare(b.machineKey || '', 'cs'); }).forEach(function (pr) {
         html +=
-          '<div class="set-row top-set">' +
+          '<div class="set-row top-set" style="cursor:pointer" data-pr-jump="' + TOS.esc(pr.machineKey) + '" title="Zobrazit vývoj síly v grafu">' +
             '<div>' +
               '<div style="font-weight:700">' + TOS.esc(pr.machineKey) + '</div>' +
               '<div class="small muted tabular">' + TOS.esc(pr.perfText) + ' • ' + TOS.formatDateCZ(pr.date) + '</div>' +
@@ -1587,6 +1542,23 @@
         renderAnalytics(container);
       });
     }
+
+    const toggleAllEndHist = container.querySelector('#btn-toggle-all-end-hist');
+    if (toggleAllEndHist) {
+      toggleAllEndHist.addEventListener('click', function () {
+        local.showAllEndHist = !local.showAllEndHist;
+        renderAnalytics(container);
+      });
+    }
+
+    container.querySelectorAll('[data-pr-jump]').forEach(function (el) {
+      el.addEventListener('click', function () {
+        local.selectedMachineKey = el.dataset.prJump;
+        local.selectedChartIdx = -1;
+        local.analyticsSub = 'strength';
+        renderAnalytics(container);
+      });
+    });
 
     container.querySelectorAll('[data-hist-edit]').forEach(function (el) {
       el.addEventListener('click', function () { openEditStrengthById(el.dataset.histEdit); });
@@ -1985,7 +1957,7 @@
     html +=
       '<div class="card">' +
         '<details' + (!s.apiToken ? ' open' : '') + '>' +
-          '<summary style="font-weight:700;font-size:15px">Google Apps Script API v2.7.2' + (s.apiToken ? ' <span class="badge badge-green" style="margin-left:6px">Připojeno</span>' : '') + '</summary>' +
+          '<summary style="font-weight:700;font-size:15px">Google Apps Script API v2.7.3' + (s.apiToken ? ' <span class="badge badge-green" style="margin-left:6px">Připojeno</span>' : '') + '</summary>' +
           '<div style="margin-top:10px">' +
             '<div class="field"><label>Web App URL (/exec)</label><input id="set-url" class="input" value="' + TOS.esc(s.apiUrl) + '"></div>' +
             '<div class="field"><label>API Token (uloží se jen lokálně)</label><input id="set-token" class="input" type="password" placeholder="Zadej svůj tajný API token" value="' + TOS.esc(s.apiToken) + '"></div>' +
@@ -2060,7 +2032,7 @@
                 }
                 return '<div class="set-row" style="padding:6px 8px">' +
                   '<div class="small"><span class="badge">' + TOS.esc(it.action || 'item') + '</span> ' + TOS.esc(desc) + '</div>' +
-                  '<button type="button" class="btn btn-sm btn-ghost" data-drop-outbox="' + idx + '" aria-label="Odstranit položku z fronty">×</button>' +
+                  '<button type="button" class="btn btn-sm btn-ghost" data-drop-outbox="' + idx + '" data-drop-opid="' + TOS.esc(it._opId || '') + '" aria-label="Odstranit položku z fronty">×</button>' +
                 '</div>';
               }).join('') +
             '</div></details>' +
@@ -2124,14 +2096,16 @@
     });
 
     container.querySelector('#set-export').addEventListener('click', function () {
-      const blob = new Blob([JSON.stringify(TOS.state, null, 2)], { type: 'application/json' });
+      const exportObj = JSON.parse(JSON.stringify(TOS.state));
+      if (exportObj.settings) exportObj.settings.apiToken = '';
+      const blob = new Blob([JSON.stringify(exportObj, null, 2)], { type: 'application/json' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
       a.download = 'training-os-backup-' + TOS.todayISO() + '.json';
       a.click();
       URL.revokeObjectURL(url);
-      TOS.toast('Záloha stažena');
+      TOS.toast('Záloha stažena (bez API tokenu)');
     });
 
     container.querySelector('#set-import').addEventListener('change', function (e) {
@@ -2143,13 +2117,17 @@
           const parsed = JSON.parse(String(reader.result));
           if (!parsed || !parsed.data || !parsed.settings) throw new Error('Neplatný formát zálohy');
           const prevTab = TOS.state.ui.activeTab;
+          const prevToken = TOS.state.settings.apiToken;
           TOS.state = TOS.normalizeState(parsed);
+          if (!TOS.state.settings.apiToken && prevToken) TOS.state.settings.apiToken = prevToken;
           TOS.state.ui.activeTab = prevTab || 'settings';
           TOS.save();
           TOS.renderAll();
           TOS.toast('Záloha bezpečně obnovena');
         } catch (err) {
           TOS.toast('Chyba importu: ' + err.message, 3500);
+        } finally {
+          e.target.value = '';
         }
       };
       reader.readAsText(file);
@@ -2157,9 +2135,18 @@
 
     container.querySelectorAll('[data-drop-outbox]').forEach(function (btn) {
       btn.addEventListener('click', function () {
+        const opId = btn.dataset.dropOpid || '';
         const i = parseInt(btn.dataset.dropOutbox, 10);
-        if (!isNaN(i) && i >= 0 && i < TOS.state.outbox.length) {
+        let removed = false;
+        if (opId) {
+          const before = TOS.state.outbox.length;
+          TOS.state.outbox = TOS.state.outbox.filter(function (it) { return !it || it._opId !== opId; });
+          removed = TOS.state.outbox.length < before;
+        } else if (!isNaN(i) && i >= 0 && i < TOS.state.outbox.length) {
           TOS.state.outbox.splice(i, 1);
+          removed = true;
+        }
+        if (removed) {
           TOS.state.ui.syncStatus = TOS.state.outbox.length ? 'pending' : 'online';
           TOS.save();
           renderSettings(container);
@@ -2171,7 +2158,8 @@
     const clearOutBtn = container.querySelector('#set-clear-outbox');
     if (clearOutBtn) {
       clearOutBtn.addEventListener('click', function () {
-        if (confirm('Opravdu zahodit neodeslanou frontu (' + outbox.length + ' položek)?')) {
+        const curLen = TOS.state.outbox.length;
+        if (confirm('Opravdu zahodit neodeslanou frontu (' + curLen + ' položek)?')) {
           TOS.state.outbox = [];
           TOS.state.ui.syncStatus = 'online';
           TOS.save();
