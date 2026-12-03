@@ -133,6 +133,56 @@
     'Přední strana holeně': { muscle: 'Lýtka', metricType: 'reps', targetRir: 'RIR 0' }
   };
 
+  const SPORTS = [
+    { id: 'ride', label: 'Kolo', showWatts: true, bodyMapCoeffs: { quads: 1.0, glutes: 0.45, calves: 0.35 } },
+    { id: 'run', label: 'Běh', showWatts: 'optional', bodyMapCoeffs: { calves: 0.9, quads: 0.65, hamstrings: 0.6, glutes: 0.5, tibialis: 0.5 } },
+    { id: 'airbike', label: 'Airbike / Trenažér', showWatts: true, bodyMapCoeffs: { quads: 0.9, glutes: 0.4, front_delts: 0.35, lats: 0.35 } },
+    { id: 'hike', label: 'Turistika', showWatts: false, bodyMapCoeffs: { quads: 0.85, glutes: 0.65, calves: 0.6, hamstrings: 0.45 } },
+    { id: 'ski', label: 'Lyže / Skialp', showWatts: false, bodyMapCoeffs: { quads: 0.9, glutes: 0.65, calves: 0.5, hamstrings: 0.45, abs: 0.25 } },
+    { id: 'swim', label: 'Plavání', showWatts: false, bodyMapCoeffs: { lats: 0.75, front_delts: 0.65, triceps: 0.4 } },
+    { id: 'racket', label: 'Rakety', showWatts: false, bodyMapCoeffs: { calves: 0.6, quads: 0.55, glutes: 0.4, forearms: 0.45, front_delts: 0.35 } },
+    { id: 'other', label: 'Ostatní / HIIT', showWatts: 'optional', bodyMapCoeffs: { quads: 0.5, calves: 0.4, abs: 0.3 } },
+    { id: 'kompenzace', label: 'Kompenzace', showWatts: false, bodyMapCoeffs: null }
+  ];
+
+  const SPORTS_BY_ID = {};
+  SPORTS.forEach(function (sp) { SPORTS_BY_ID[sp.id] = sp; });
+
+  const CANONICAL_SPORT_SET = new Set(Object.keys(SPORTS_BY_ID).concat(['big3']));
+
+  function resolveActivitySport(act) {
+    if (!act) return 'other';
+    const rawType = String(act.type || '').trim().toLowerCase();
+    if (CANONICAL_SPORT_SET.has(rawType)) return rawType;
+
+    const ph = String(act.phase || '').trim().toUpperCase();
+    const hay = (rawType + ' ' + String(act.detail || '')).toLowerCase();
+
+    if (rawType.indexOf('big3') !== -1 || /mcgill|big\s*3/.test(hay)) return 'big3';
+    if (ph === 'F7' || /kompenz|dekompres|streč|strec|mobil/.test(hay)) return 'kompenzace';
+    if (/airbike|assault|elipti|veslo|\brow\b|rowing/.test(hay)) return 'airbike';
+    if (/tenis|tennis|badminton|squash|padel|stoln|ping\s*pong|raket/.test(hay)) return 'racket';
+    if (/běh|beh|\brun\b|running|trail/.test(hay)) return 'run';
+    if (/skialp|lyž|lyz|běžk|bezk|\bski\b|snowboard/.test(hay)) return 'ski';
+    if (/plav|swim/.test(hay)) return 'swim';
+    if (/turist|výšlap|vyslap|chůz|chuz|hike|hiking|walk|trek/.test(hay)) return 'hike';
+    if (/kolo|cyklist|zwift|mtb|gravel|silnič|silnic|trenaž|trenaz|\bz2\b|flush|ride|cycl/.test(hay)) return 'ride';
+    return 'other';
+  }
+
+  function getSportMeta(sportCode) {
+    const key = String(sportCode || '').trim().toLowerCase();
+    return SPORTS_BY_ID[key] || SPORTS_BY_ID.other;
+  }
+
+  function renderActivitySportBadge(act) {
+    if (!act) return '';
+    const code = resolveActivitySport(act);
+    if (code === 'big3' || code === 'kompenzace') return '';
+    const meta = getSportMeta(code);
+    return '<span class="badge">' + esc(meta.label) + '</span>';
+  }
+
   function isTimeExercise(ex, slot) {
     if (ex && String(ex.metricType || '').toLowerCase() === 'time') return true;
     if (ex && String(ex.metricType || '').toLowerCase() === 'reps') return false;
@@ -469,10 +519,9 @@
     const rawDec = toOptNum(a.decouplingPct);
     const decouplingPct = rawDec !== null ? round1(rawDec) : null;
 
-    let sport = 'Kolo';
-    if (/běh|beh|run/i.test(combined)) sport = 'Běh';
-    else if (/airbike|assault/i.test(combined)) sport = 'Airbike';
-    else if (/kompenz|dekompres|f7/i.test(combined + ' ' + (a.type || ''))) sport = 'Kompenzace';
+    const sportCode = resolveActivitySport(a);
+    const sportMeta = getSportMeta(sportCode);
+    const sport = sportCode === 'big3' ? 'Big 3' : sportMeta.label;
 
     const rawEf = toOptNum(a.ef);
     const ef = rawEf !== null && rawEf > 0
@@ -485,6 +534,7 @@
       npWatts: npWatts,
       avgHr: avgHr,
       decouplingPct: decouplingPct,
+      sportCode: sportCode,
       sport: sport,
       ef: ef
     };
@@ -814,7 +864,11 @@
     PATTERNS: PATTERNS,
     PATTERN_DEFAULTS: PATTERN_DEFAULTS,
     SYNCED_SETTING_KEYS: SYNCED_SETTING_KEYS,
+    SPORTS: SPORTS,
     isTimeExercise: isTimeExercise,
+    resolveActivitySport: resolveActivitySport,
+    getSportMeta: getSportMeta,
+    renderActivitySportBadge: renderActivitySportBadge,
 
     // Utility
     esc: esc,

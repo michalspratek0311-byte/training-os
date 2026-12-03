@@ -103,6 +103,12 @@
   }
 
   function resolveEnduranceCoeffs(act) {
+    if (window.TOS && typeof TOS.resolveActivitySport === 'function' && typeof TOS.getSportMeta === 'function') {
+      const code = TOS.resolveActivitySport(act);
+      if (code === 'big3' || code === 'kompenzace') return null;
+      const meta = TOS.getSportMeta(code);
+      return meta && meta.bodyMapCoeffs ? meta.bodyMapCoeffs : null;
+    }
     const hay = (String(act.type || '') + ' ' + String(act.sport || '') + ' ' + String(act.detail || '')).toLowerCase();
     if (/(swim|plav)/.test(hay)) return { lats: 0.75, front_delts: 0.65, triceps: 0.4 };
     if (/(run|běh|beh)/.test(hay)) return { calves: 0.9, quads: 0.65, hamstrings: 0.6, glutes: 0.5, tibialis: 0.5 };

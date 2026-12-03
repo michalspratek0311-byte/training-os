@@ -540,6 +540,23 @@
         buildEfSVG(filteredEf, local.selectedEfIdx, local.efPowerMode) +
       '</div>';
 
+    // 30denní rozpad podle disciplín (zobrazeno při ≥ 2 disciplínách nebo v režimu Vše vč. Extra)
+    const sportMap30 = {};
+    last30.forEach(function (a) {
+      const code = a.sportCode || TOS.resolveActivitySport(a);
+      if (code === 'big3' || code === 'kompenzace') return;
+      if (!sportMap30[code]) {
+        sportMap30[code] = { code: code, label: TOS.getSportMeta(code).label, mins: 0, count: 0 };
+      }
+      sportMap30[code].mins += a.durationMin || 0;
+      sportMap30[code].count += 1;
+    });
+    const sportBreakdown30 = Object.values(sportMap30).sort(function (a, b) {
+      if (b.mins !== a.mins) return b.mins - a.mins;
+      return b.count - a.count;
+    });
+    const showBreakdown30 = sportBreakdown30.length >= 2 || (local.endVolMode === 'all' && sportBreakdown30.length >= 1);
+
     // Přehled objemu vytrvalosti (Plán F2/F4/F5 vs. Vše vč. Extra)
     html +=
       '<div class="card">' +
@@ -555,6 +572,16 @@
           '<div class="stat-box"><div class="stat-val">' + Math.round(min30 / 60 * 10) / 10 + ' h</div><div class="stat-lbl">Objem 30 dní</div></div>' +
           '<div class="stat-box"><div class="stat-val">' + vo2_30 + '×</div><div class="stat-lbl">VO2max (30d)</div></div>' +
         '</div>' +
+        (showBreakdown30
+          ? '<div style="margin-top:10px;padding-top:8px;border-top:1px solid var(--border)">' +
+              '<div class="small muted" style="margin-bottom:5px">Disciplíny za 30 dní:</div>' +
+              '<div class="row-wrap" style="gap:6px">' +
+                sportBreakdown30.map(function (sp) {
+                  return '<span class="badge tabular"><strong>' + TOS.esc(sp.label) + '</strong> ' + sp.mins + ' min (' + sp.count + '×)</span>';
+                }).join('') +
+              '</div>' +
+            '</div>'
+          : '') +
       '</div>';
 
     // Týdenní vytrvalostní objem (posledních 8 týdnů)
@@ -614,7 +641,7 @@
         html +=
           '<div class="set-row" style="cursor:pointer;border-left:3px solid ' + (isEx ? 'var(--border)' : 'var(--gold)') + ';flex-direction:column;align-items:stretch;gap:5px" data-end-edit="' + TOS.esc(a.id) + '">' +
             '<div class="row-between">' +
-              '<div class="row-wrap">' + TOS.renderActivityPhaseBadge(a) + '<span class="small muted tabular">' + TOS.formatDateCZ(a.date) + '</span><strong>' + TOS.esc(a.detail || a.type) + '</strong></div>' +
+              '<div class="row-wrap">' + TOS.renderActivityPhaseBadge(a) + TOS.renderActivitySportBadge(a) + '<span class="small muted tabular">' + TOS.formatDateCZ(a.date) + '</span><strong>' + TOS.esc(a.detail || a.type) + '</strong></div>' +
               '<span class="small muted">✎</span>' +
             '</div>' +
             '<div class="row-wrap">' + TOS.renderActivityMetricPills(a) + '</div>' +
@@ -1310,7 +1337,7 @@
         const isEx = TOS.isExtraActivity(a);
         html +=
           '<div class="set-row" style="cursor:pointer;border-left:3px solid ' + (isEx ? 'var(--border)' : 'var(--gold)') + ';flex-direction:column;align-items:stretch;gap:5px" data-cal-edit-act="' + TOS.esc(a.id) + '">' +
-            '<div class="row-between"><div class="row-wrap">' + TOS.renderActivityPhaseBadge(a) + '<strong>' + TOS.esc(a.detail || a.type) + '</strong></div><span class="small muted">✎</span></div>' +
+            '<div class="row-between"><div class="row-wrap">' + TOS.renderActivityPhaseBadge(a) + TOS.renderActivitySportBadge(a) + '<strong>' + TOS.esc(a.detail || a.type) + '</strong></div><span class="small muted">✎</span></div>' +
             '<div class="row-wrap">' + TOS.renderActivityMetricPills(a) + '</div>' +
             (a.note ? '<div class="small muted">' + TOS.esc(a.note) + '</div>' : '') +
           '</div>';
@@ -1948,7 +1975,7 @@
     html +=
       '<div class="card">' +
         '<details' + (!s.apiToken ? ' open' : '') + '>' +
-          '<summary style="font-weight:700;font-size:15px">Google Apps Script API v2.7.1' + (s.apiToken ? ' <span class="badge badge-green" style="margin-left:6px">Připojeno</span>' : '') + '</summary>' +
+          '<summary style="font-weight:700;font-size:15px">Google Apps Script API v2.7.2' + (s.apiToken ? ' <span class="badge badge-green" style="margin-left:6px">Připojeno</span>' : '') + '</summary>' +
           '<div style="margin-top:10px">' +
             '<div class="field"><label>Web App URL (/exec)</label><input id="set-url" class="input" value="' + TOS.esc(s.apiUrl) + '"></div>' +
             '<div class="field"><label>API Token (uloží se jen lokálně)</label><input id="set-token" class="input" type="password" placeholder="Zadej svůj tajný API token" value="' + TOS.esc(s.apiToken) + '"></div>' +

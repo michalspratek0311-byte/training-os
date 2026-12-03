@@ -368,50 +368,56 @@
     const editAct = o.editActivity || null;
     const parsed = editAct ? TOS.parseEnduranceMetrics(editAct) : null;
 
-    const rawPhase = editAct ? (TOS.isExtraActivity(editAct) ? 'EXTRA' : String(editAct.phase || '').toUpperCase()) : (o.phase || TOS.phaseIdxToCode(TOS.state.ui.currentPhaseIdx));
-    const phaseInit = ['F2', 'F4', 'F5', 'F7', 'EXTRA'].indexOf(rawPhase) !== -1 ? rawPhase : (editAct ? 'EXTRA' : rawPhase);
-    const typeInit = editAct ? (editAct.type || 'Extra') : (o.type || 'Z2');
+    const rawPhase = editAct
+      ? (TOS.isExtraActivity(editAct) ? 'EXTRA' : String(editAct.phase || '').toUpperCase())
+      : (o.phase || TOS.phaseIdxToCode(TOS.state.ui.currentPhaseIdx));
+    const phaseInit = ['F2', 'F4', 'F5', 'F7', 'EXTRA'].indexOf(rawPhase) !== -1 ? rawPhase : (editAct ? 'EXTRA' : 'F2');
+    const resolvedInit = editAct
+      ? TOS.resolveActivitySport(editAct)
+      : (o.sportCode || (phaseInit === 'F7' ? 'kompenzace' : 'ride'));
+    const sportInit = (resolvedInit && resolvedInit !== 'kompenzace' && resolvedInit !== 'big3') ? resolvedInit : 'ride';
+
     const dateVal = editAct ? editAct.date : (o.date || TOS.todayISO());
-    const sportInit = parsed ? parsed.sport : (o.sport || (typeInit === 'Kompenzace' ? 'Kompenzace' : 'Kolo'));
     const durInit = parsed && parsed.durationMin ? parsed.durationMin : (o.durationMin || 60);
     const wattsInit = parsed && parsed.avgWatts ? parsed.avgWatts : (o.avgWatts || '');
     const hrInit = parsed && parsed.avgHr ? parsed.avgHr : (o.avgHr || '');
     const noteInit = editAct ? (editAct.note || '') : (o.note || '');
-    const detailBase = editAct ? editAct.detail : (o.detail || (phaseInit + ' ' + typeInit));
-    const isKomp = typeInit === 'Kompenzace' || phaseInit === 'F7';
+    const detailBase = editAct ? (editAct.detail || '') : (o.detail || (phaseInit === 'F7' ? 'F7 15min dekomprese' : (phaseInit + ' ' + TOS.getSportMeta(sportInit).label)));
+    const isKomp = phaseInit === 'F7';
+    const wantsWattsInit = !isKomp && TOS.getSportMeta(sportInit).showWatts !== false;
+
     const phaseChoices = [
-      { id: 'F2', lbl: 'F2 (Z2)', type: 'Z2' },
-      { id: 'F4', lbl: 'F4 (VO2)', type: 'VO2max' },
-      { id: 'F5', lbl: 'F5 (Flush)', type: 'Flush' },
-      { id: 'F7', lbl: 'F7 (Komp)', type: 'Kompenzace' },
-      { id: 'EXTRA', lbl: 'Extra (mimo plán)', type: 'Extra' }
+      { id: 'F2', lbl: 'F2 (Z2)' },
+      { id: 'F4', lbl: 'F4 (VO2)' },
+      { id: 'F5', lbl: 'F5 (Flush)' },
+      { id: 'F7', lbl: 'F7 (Komp)' },
+      { id: 'EXTRA', lbl: 'Extra (mimo plán)' }
     ];
+    const sportChoices = (TOS.SPORTS || []).filter(function (sp) { return sp.id !== 'kompenzace'; });
 
     let html =
       '<div class="field"><label>Tréninková fáze</label>' +
         '<div class="row-wrap">' +
           phaseChoices.map(function (pc) {
-            return '<button type="button" class="chip ' + (phaseInit === pc.id ? 'active' : '') + '" style="padding:5px 10px;font-size:12px" data-end-phase="' + pc.id + '" data-end-ptype="' + pc.type + '">' + pc.lbl + '</button>';
+            return '<button type="button" class="chip ' + (phaseInit === pc.id ? 'active' : '') + '" style="padding:5px 10px;font-size:12px" data-end-phase="' + pc.id + '">' + pc.lbl + '</button>';
+          }).join('') +
+        '</div>' +
+      '</div>' +
+      '<div id="end-sport-wrap" class="field" style="' + (isKomp ? 'display:none' : '') + '"><label>Disciplína</label>' +
+        '<div class="row-wrap">' +
+          sportChoices.map(function (sp) {
+            return '<button type="button" class="chip ' + (sportInit === sp.id ? 'active-gold' : '') + '" style="padding:5px 10px;font-size:12px" data-end-sport="' + TOS.esc(sp.id) + '">' + TOS.esc(sp.label) + '</button>';
           }).join('') +
         '</div>' +
       '</div>' +
       '<div class="field"><label>Datum</label><input id="end-date" class="input tabular" type="date" value="' + TOS.esc(dateVal) + '"></div>' +
-      '<div class="field"><label>Popis aktivity</label><input id="end-detail" class="input" value="' + TOS.esc(detailBase) + '"></div>';
-
-    html +=
-      '<div id="end-sport-wrap" class="field" style="' + (isKomp ? 'display:none' : '') + '"><label>Disciplína</label>' +
-        '<div class="grid-3">' +
-          ['Kolo', 'Běh', 'Airbike'].map(function (sp) {
-            return '<button type="button" class="btn btn-sm ' + (sportInit === sp ? 'btn-primary' : '') + '" data-end-sport="' + sp + '">' + sp + '</button>';
-          }).join('') +
-        '</div>' +
-      '</div>' +
-      '<div id="end-metrics-grid" class="' + (isKomp ? 'field' : 'grid-3') + '">' +
+      '<div class="field"><label>Popis aktivity</label><input id="end-detail" class="input" value="' + TOS.esc(detailBase) + '"></div>' +
+      '<div id="end-metrics-grid" class="' + (isKomp ? 'field' : (wantsWattsInit ? 'grid-3' : 'grid-2')) + '">' +
         '<div class="field"><label>Délka (min)</label><input id="end-dur" class="input tabular" type="number" min="1" value="' + TOS.esc(durInit) + '"></div>' +
-        '<div id="end-w-wrap" class="field" style="' + (isKomp ? 'display:none' : '') + '"><label>Prům. výkon (W)</label><input id="end-w" class="input tabular" type="number" min="0" placeholder="např. 165" value="' + TOS.esc(wattsInit) + '"></div>' +
+        '<div id="end-w-wrap" class="field" style="' + (!wantsWattsInit ? 'display:none' : '') + '"><label>Prům. výkon (W)</label><input id="end-w" class="input tabular" type="number" min="0" placeholder="např. 165" value="' + TOS.esc(wattsInit) + '"></div>' +
         '<div id="end-hr-wrap" class="field" style="' + (isKomp ? 'display:none' : '') + '"><label>Prům. tep (t/m)</label><input id="end-hr" class="input tabular" type="number" min="0" placeholder="např. 128" value="' + TOS.esc(hrInit) + '"></div>' +
       '</div>' +
-      '<div id="end-ef-preview" class="small muted tabular" style="margin-bottom:10px;' + (isKomp ? 'display:none' : '') + '"></div>' +
+      '<div id="end-ef-preview" class="small muted tabular" style="margin-bottom:10px;' + (!wantsWattsInit ? 'display:none' : '') + '"></div>' +
       '<div class="field"><label>Poznámka (pocit, drift tepu, terén...)</label><input id="end-note" class="input" value="' + TOS.esc(noteInit) + '" placeholder="Volitelná poznámka..."></div>' +
       '<div class="row" style="gap:8px">' +
         '<button type="button" id="end-save" class="btn btn-green btn-block">' + (editAct ? 'Uložit úpravu' : 'Zapsat do Log_Aktivity') + '</button>' +
@@ -421,7 +427,6 @@
     TOS.openModal(editAct ? 'Upravit aktivitu' : ('Zapsat ' + phaseInit), html, function (bodyEl) {
       let curSport = sportInit;
       let curPhase = phaseInit;
-      let curType = typeInit;
       const durIn = bodyEl.querySelector('#end-dur');
       const wIn = bodyEl.querySelector('#end-w');
       const hrIn = bodyEl.querySelector('#end-hr');
@@ -431,22 +436,26 @@
       const wWrap = bodyEl.querySelector('#end-w-wrap');
       const hrWrap = bodyEl.querySelector('#end-hr-wrap');
 
-      function syncKompFields() {
-        const kompNow = curPhase === 'F7' || curType === 'Kompenzace';
+      function syncMetricFields() {
+        const kompNow = curPhase === 'F7';
+        const wantsWatts = !kompNow && TOS.getSportMeta(curSport).showWatts !== false;
         if (sportWrap) sportWrap.style.display = kompNow ? 'none' : '';
-        if (wWrap) wWrap.style.display = kompNow ? 'none' : '';
+        if (wWrap) wWrap.style.display = wantsWatts ? '' : 'none';
         if (hrWrap) hrWrap.style.display = kompNow ? 'none' : '';
-        if (efEl) efEl.style.display = kompNow ? 'none' : '';
-        if (metricsGrid) metricsGrid.className = kompNow ? 'field' : 'grid-3';
+        if (efEl) efEl.style.display = wantsWatts ? '' : 'none';
+        if (metricsGrid) metricsGrid.className = kompNow ? 'field' : (wantsWatts ? 'grid-3' : 'grid-2');
       }
 
       function updateEf() {
         if (!efEl || !wIn || !hrIn) return;
+        const kompNow = curPhase === 'F7';
+        const wantsWatts = !kompNow && TOS.getSportMeta(curSport).showWatts !== false;
+        if (!wantsWatts) return;
         const w = TOS.toNum(wIn.value);
         const hr = TOS.toNum(hrIn.value);
         if (w > 0 && hr > 0) {
           const ef = TOS.round2(w / hr);
-          const vt1Warn = hr > TOS.state.settings.vt1 && (curType === 'Z2' || curType === 'Flush')
+          const vt1Warn = hr > TOS.state.settings.vt1 && (curPhase === 'F2' || curPhase === 'F5')
             ? ' • <span style="color:var(--gold)">Tep nad VT1 (' + TOS.state.settings.vt1 + ')</span>'
             : '';
           efEl.innerHTML = 'Aerobní efektivita (EF): <strong>' + ef + ' W/t/m</strong>' + vt1Warn;
@@ -454,7 +463,7 @@
           efEl.textContent = 'Vyplň průměrné watty a tep pro sledování aerobní efektivity (EF) v Progresu.';
         }
       }
-      syncKompFields();
+      syncMetricFields();
       updateEf();
       if (wIn) wIn.addEventListener('input', updateEf);
       if (hrIn) hrIn.addEventListener('input', updateEf);
@@ -462,11 +471,10 @@
       bodyEl.querySelectorAll('[data-end-phase]').forEach(function (btn) {
         btn.addEventListener('click', function () {
           curPhase = btn.dataset.endPhase;
-          curType = btn.dataset.endPtype || curType;
           bodyEl.querySelectorAll('[data-end-phase]').forEach(function (b) {
             b.className = 'chip ' + (b.dataset.endPhase === curPhase ? 'active' : '');
           });
-          syncKompFields();
+          syncMetricFields();
           updateEf();
         });
       });
@@ -475,61 +483,55 @@
         btn.addEventListener('click', function () {
           curSport = btn.dataset.endSport;
           bodyEl.querySelectorAll('[data-end-sport]').forEach(function (b) {
-            b.className = 'btn btn-sm ' + (b.dataset.endSport === curSport ? 'btn-primary' : '');
+            b.className = 'chip ' + (b.dataset.endSport === curSport ? 'active-gold' : '');
           });
+          syncMetricFields();
+          updateEf();
         });
       });
 
       bodyEl.querySelector('#end-save').addEventListener('click', function () {
-        const kompNow = curPhase === 'F7' || curType === 'Kompenzace';
+        const kompNow = curPhase === 'F7';
+        const wantsWatts = !kompNow && TOS.getSportMeta(curSport).showWatts !== false;
+        const saveType = kompNow ? 'kompenzace' : curSport;
         const dur = Math.max(1, Math.round(TOS.toNum(durIn.value) || 15));
-        const w = (!kompNow && wIn) ? Math.max(0, Math.round(TOS.toNum(wIn.value))) : 0;
+        const w = (wantsWatts && wIn) ? Math.max(0, Math.round(TOS.toNum(wIn.value))) : 0;
         const hr = (!kompNow && hrIn) ? Math.max(0, Math.round(TOS.toNum(hrIn.value))) : 0;
         const note = bodyEl.querySelector('#end-note').value.trim();
-        let detail = bodyEl.querySelector('#end-detail').value.trim() || (curPhase + ' ' + curType);
-        if (kompNow) {
-          detail = detail.replace(/\s*•\s*(Kolo|Běh|Airbike)\s*$/i, '').trim();
-        } else if (curSport) {
-          detail = detail.replace(/\s*•\s*(Kolo|Běh|Airbike)\s*$/i, '').trim();
-          if (detail.toLowerCase().indexOf(curSport.toLowerCase()) === -1) {
-            detail = detail + ' • ' + curSport;
-          }
-        }
+        const fallbackDetail = kompNow
+          ? 'F7 Kompenzace'
+          : (curPhase === 'EXTRA' ? TOS.getSportMeta(curSport).label : (curPhase + ' ' + TOS.getSportMeta(curSport).label));
+        const detail = bodyEl.querySelector('#end-detail').value.trim() || fallbackDetail;
+
         const parts = [dur + ' min'];
-        if (!kompNow && w > 0) parts.push(w + ' W');
+        if (wantsWatts && w > 0) parts.push(w + ' W');
         if (!kompNow && hr > 0) parts.push(hr + ' bpm');
         const valueStr = parts.join(' | ');
-        const efVal = (!kompNow && w > 0 && hr > 0) ? TOS.round2(w / hr) : null;
+        const efVal = (wantsWatts && w > 0 && hr > 0) ? TOS.round2(w / hr) : null;
         const chosenDate = bodyEl.querySelector('#end-date').value || TOS.todayISO();
 
+        const payload = {
+          date: chosenDate,
+          phase: curPhase,
+          type: saveType,
+          detail: detail,
+          value: valueStr,
+          note: note,
+          durationMin: dur,
+          avgHr: (!kompNow && hr > 0) ? hr : null,
+          avgWatts: (wantsWatts && w > 0) ? w : null,
+          ef: efVal
+        };
+        if (!wantsWatts) {
+          payload.npWatts = null;
+        }
+
         if (editAct) {
-          TOS.updateActivity(editAct.id, {
-            date: chosenDate,
-            phase: curPhase,
-            type: curType,
-            detail: detail,
-            value: valueStr,
-            note: note,
-            durationMin: dur,
-            avgHr: !kompNow && hr > 0 ? hr : null,
-            avgWatts: !kompNow && w > 0 ? w : null,
-            ef: efVal
-          });
+          TOS.updateActivity(editAct.id, payload);
           TOS.closeModal();
           TOS.toast('Aktivita upravena (' + (curPhase === 'EXTRA' ? 'Extra' : curPhase) + ')');
         } else {
-          TOS.logActivity({
-            date: chosenDate,
-            type: curType,
-            phase: curPhase,
-            detail: detail,
-            value: valueStr,
-            note: note,
-            durationMin: dur,
-            avgHr: !kompNow && hr > 0 ? hr : null,
-            avgWatts: !kompNow && w > 0 ? w : null,
-            ef: efVal
-          });
+          TOS.logActivity(payload);
           TOS.closeModal();
           TOS.toast('Zapsáno: ' + detail + ' (' + valueStr + ')');
         }
@@ -2859,8 +2861,7 @@
         if (p) {
           startIntervalTimer(p.buildSteps(), 'F4 ' + p.code + ' ' + p.title, 'F4', {
             phase: 'F4',
-            type: 'VO2max',
-            sport: 'Kolo',
+            sportCode: 'ride',
             detail: 'F4 ' + p.code + ' ' + p.title,
             durationMin: p.defaultDuration,
             avgWatts: p.defaultWatts
@@ -2877,8 +2878,7 @@
         });
         startIntervalTimer(steps, 'F7 15min dekomprese', 'F7', {
           phase: 'F7',
-          type: 'Kompenzace',
-          sport: 'Kompenzace',
+          sportCode: 'kompenzace',
           detail: 'F7 15min dekomprese',
           durationMin: 15
         });
@@ -2895,8 +2895,7 @@
           const adj = rd === 'high' ? -10 : (rd === 'mild' ? -5 : 0);
           openEnduranceLogModal({
             phase: 'F2',
-            type: 'Z2',
-            sport: 'Kolo',
+            sportCode: 'ride',
             detail: 'F2 Zóna 2',
             durationMin: local.f2Dur,
             avgWatts: Math.round(ftp * 0.61) + adj
@@ -2910,8 +2909,7 @@
           const p = protos[local.f4Variant] || protos['4A'];
           openEnduranceLogModal({
             phase: 'F4',
-            type: 'VO2max',
-            sport: 'Kolo',
+            sportCode: 'ride',
             detail: 'F4 ' + p.code + ' ' + p.title,
             durationMin: p.defaultDuration,
             avgWatts: p.defaultWatts
@@ -2920,8 +2918,7 @@
           const adj = rd === 'high' ? -10 : 0;
           openEnduranceLogModal({
             phase: 'F5',
-            type: 'Flush',
-            sport: 'Kolo',
+            sportCode: 'ride',
             detail: 'F5 Active Flush',
             durationMin: local.f5Dur,
             avgWatts: Math.round(ftp * 0.58) + adj
@@ -2929,8 +2926,7 @@
         } else {
           openEnduranceLogModal({
             phase: 'F7',
-            type: 'Kompenzace',
-            sport: 'Kompenzace',
+            sportCode: 'kompenzace',
             detail: 'F7 15min dekomprese',
             durationMin: 15
           });
@@ -2949,8 +2945,9 @@
       btn.addEventListener('click', function () {
         const id = btn.dataset.assignExtra;
         const ph = btn.dataset.assignPhase;
-        const tp = btn.dataset.assignType;
-        if (TOS.updateActivity(id, { phase: ph, type: tp })) {
+        const act = (TOS.state.data.activityLogs || []).find(function (a) { return a.id === id; });
+        const keepType = ph === 'F7' ? 'kompenzace' : TOS.resolveActivitySport(act);
+        if (TOS.updateActivity(id, { phase: ph, type: keepType })) {
           TOS.toast('Aktivita přiřazena k ' + ph + ' ✓');
         }
       });
