@@ -1346,7 +1346,14 @@
         const dayTon = sel.strength.reduce(function (acc, l) { return acc + (l.tonnage || 0); }, 0);
         const gymName = sel.strength[0].gymName || '';
         const splitName = sel.strength[0].split || '';
-        html += '<div class="row-between" style="margin:10px 0 4px"><strong>Silový trénink (' + TOS.esc(splitName) + (gymName ? (' • ' + TOS.esc(gymName)) : '') + ')</strong><span class="small muted tabular">' + Math.round(dayTon).toLocaleString('cs-CZ') + ' kg</span></div>';
+        html +=
+          '<div class="row-between" style="margin:10px 0 6px;gap:8px">' +
+            '<div style="min-width:0">' +
+              '<strong>Silový trénink (' + TOS.esc(splitName) + (gymName ? (' • ' + TOS.esc(gymName)) : '') + ')</strong>' +
+              '<div class="small muted tabular">' + sel.strength.length + ' sér. • ' + Math.round(dayTon).toLocaleString('cs-CZ') + ' kg</div>' +
+            '</div>' +
+            '<button type="button" class="btn btn-sm btn-primary" data-open-summary="' + TOS.esc(local.calSelectedDate) + '">Souhrn</button>' +
+          '</div>';
         sel.strength.forEach(function (s) {
           const isTop = s.setType === 'Top Set';
           html +=
@@ -1378,7 +1385,10 @@
         html +=
           '<div class="set-row" style="cursor:pointer" data-jump-date="' + iso + '">' +
             '<div><strong>' + TOS.formatDateCZ(iso) + '</strong><div class="small muted">' + TOS.esc(sp) + (g ? (' • ' + TOS.esc(g)) : '') + '</div></div>' +
-            '<div class="small muted tabular" style="text-align:right">' + sets.length + ' sér.<br><strong>' + Math.round(ton).toLocaleString('cs-CZ') + ' kg</strong></div>' +
+            '<div class="row" style="gap:8px">' +
+              '<div class="small muted tabular" style="text-align:right">' + sets.length + ' sér.<br><strong>' + Math.round(ton).toLocaleString('cs-CZ') + ' kg</strong></div>' +
+              '<button type="button" class="btn btn-sm btn-ghost" data-open-summary="' + iso + '">Souhrn</button>' +
+            '</div>' +
           '</div>';
       });
       html += '</div>';
@@ -2258,6 +2268,15 @@
       el.addEventListener('click', function () {
         const act = (TOS.state.data.activityLogs || []).find(function (a) { return a.id === el.dataset.calEditAct; });
         if (act && typeof TOS.openEnduranceLogModal === 'function') TOS.openEnduranceLogModal({ editActivity: act });
+      });
+    });
+
+    container.querySelectorAll('[data-open-summary]').forEach(function (btn) {
+      btn.addEventListener('click', function (e) {
+        e.stopPropagation();
+        if (typeof TOS.openWorkoutSummaryModal === 'function') {
+          TOS.openWorkoutSummaryModal({ date: btn.dataset.openSummary, mode: 'history' });
+        }
       });
     });
 

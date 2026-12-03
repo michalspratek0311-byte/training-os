@@ -2149,34 +2149,50 @@
     );
   }
 
-  function openFinishWorkoutModal(phaseCode, splitKey, idx) {
-    const today = TOS.todayISO();
+  function openWorkoutSummaryModal(opts) {
+    const o = opts || {};
+    const mode = o.mode === 'history' ? 'history' : 'finish';
+    const targetDate = o.date || TOS.todayISO();
     const enriched = TOS.getEnrichedLogs();
-    const todayLogs = enriched.filter(function (l) {
-      return l.date === today && (!l.split || l.split === splitKey);
+    const sessionLogs = enriched.filter(function (l) {
+      if (l.date !== targetDate) return false;
+      if (mode === 'finish' && o.splitKey) {
+        return !l.split || l.split === o.splitKey;
+      }
+      return true;
     });
-    const todayTon = todayLogs.reduce(function (a, b) { return a + (b.tonnage || 0); }, 0);
-    const todayExCount = new Set(todayLogs.map(function (l) { return l.exerciseId || l.machineKey; })).size;
-    const todayPRs = new Set(todayLogs.filter(function (l) { return l.isPR; }).map(function (l) { return l.machineKey; })).size;
+
+    const firstSplit = o.splitKey || (sessionLogs.find(function (l) { return !!l.split; }) || {}).split || '';
+    const firstGym = (sessionLogs.find(function (l) { return !!l.gymName; }) || {}).gymName || '';
+    const firstReadiness = (sessionLogs.find(function (l) { return !!l.readiness; }) || {}).readiness || '';
+    const rdMap = {
+      full: { lbl: 'Připravenost: Plná', cls: 'badge-green' },
+      mild: { lbl: 'Připravenost: Mírná únava', cls: 'badge-gold' },
+      high: { lbl: 'Připravenost: Únava', cls: 'badge-red' }
+    };
+    const rdMeta = rdMap[String(firstReadiness).toLowerCase()] || null;
+
+    const sessionTon = sessionLogs.reduce(function (a, b) { return a + (b.tonnage || 0); }, 0);
+    const sessionExCount = new Set(sessionLogs.map(function (l) { return l.exerciseId || l.machineKey; })).size;
+    const sessionPRs = new Set(sessionLogs.filter(function (l) { return l.isPR; }).map(function (l) { return l.machineKey; })).size;
 
     // Porovnání tonáže oproti minulému tréninku stejného splitu
-    const prevDates = Array.from(new Set(enriched.filter(function (l) {
-      return l.date < today && l.split === splitKey;
-    }).map(function (l) { return l.date; }))).sort();
-    const prevDate = prevDates.length ? prevDates[prevDates.length - 1] : '';
+    const prevSplitDates = firstSplit
+      ? Array.from(new Set(enriched.filter(function (l) {
+          return l.date < targetDate && l.split === firstSplit;
+        }).map(function (l) { return l.date; }))).sort()
+      : [];
+    const prevSplitDate = prevSplitDates.length ? prevSplitDates[prevSplitDates.length - 1] : '';
     let prevTon = 0;
-    if (prevDate) {
-      prevTon = enriched.filter(function (l) { return l.date === prevDate && l.split === splitKey; })
+    if (prevSplitDate) {
+      prevTon = enriched.filter(function (l) { return l.date === prevSplitDate && l.split === firstSplit; })
         .reduce(function (a, b) { return a + (b.tonnage || 0); }, 0);
     }
-    const diffPct = prevTon > 0 ? Math.round(((todayTon - prevTon) / prevTon) * 1000) / 10 : null;
-    const schedule = TOS.state.data.schedule || [];
-    const nextIdx = (idx + 1) % (schedule.length || 7);
-    const nextPhase = schedule[nextIdx];
+    const diffPct = prevTon > 0 ? Math.round(((sessionTon - prevTon) / prevTon) * 1000) / 10 : null;
 
     // Posuny v tomto tréninku (unikátní cviky s weightUp nebo repsUp)
     const shiftsByEx = {};
-    todayLogs.forEach(function (l) {
+    sessionLogs.forEach(function (l) {
       if (!l.weightUp && !l.repsUp) return;
       const k = l.machineKey || l.exerciseName;
       const cur = shiftsByEx[k];
@@ -2206,51 +2222,179 @@
             '</div>';
           }).join('') +
         '</div>')
-      : '<div class="setup-box" style="margin-top:0;margin-bottom:14px"><span class="small muted">Dnes udržena výkonnost na úrovni minulého tréninku bez váhového či opakovacího posunu.</span></div>';
+      : '<div class="setup-box" style="margin-top:0;margin-bottom:14px"><span class="small muted">' +
+          (mode === 'history'
+            ? 'V tomto tréninku udržena výkonnost na úrovni předchozího záznamu bez váhového či opakovacího posunu.'
+            : 'Dnes udržena výkonnost na úrovni minulého tréninku bez váhového či opakovacího posunu.') +
+        '</span></div>';
 
-    const finishHeat = window.TOSBodyMap ? window.TOSBodyMap.computeMuscleHeat(todayLogs, { includeEndurance: false }) : null;
-    const finishBodyMapHtml = (finishHeat && todayLogs.length > 0)
+    // Přehled odcvičených cviků a sérií (s jednotkami kg×op. vs. s, mikro-šipkami a PR dne vs. All-time PR)
+    const exGroups = [];
+    const exGroupMap = {};
+    sessionLogs.forEach(function (l) {
+      const gk = l.exerciseId || l.machineKey || l.exerciseName;
+      if (!exGroupMap[gk]) {
+        exGroupMap[gk] = { name: l.exerciseName || gk, muscle: l.muscle || '', sets: [] };
+        exGroups.push(exGroupMap[gk]);
+      }
+      exGroupMap[gk].sets.push(l);
+    });
+
+    const exercisesListHtml = exGroups.length
+      ? ('<div style="margin-bottom:14px">' +
+          '<div class="small muted" style="font-weight:700;margin-bottom:6px">Odcvičené cviky (' + exGroups.length + ')</div>' +
+          exGroups.map(function (grp) {
+            return '<div class="set-row" style="flex-direction:column;align-items:stretch;gap:4px">' +
+              '<div class="row-between">' +
+                '<strong>' + TOS.esc(grp.name) + '</strong>' +
+                (grp.muscle ? '<span class="small muted">' + TOS.esc(grp.muscle) + '</span>' : '') +
+              '</div>' +
+              grp.sets.map(function (s) {
+                const isTop = s.setType === 'Top Set';
+                const unit = s.isTime ? ' s' : ' op.';
+                const wArr = s.weightUp ? ('<span class="prog-arrow prog-weight">↑ +' + String(s.deltaWeight).replace('.', ',') + ' kg</span>') : '';
+                const rArr = s.repsUp ? ('<span class="prog-arrow prog-reps">↑ +' + s.deltaReps + unit + '</span>') : '';
+                let prBadge = '';
+                if (mode === 'history') {
+                  if (s.isPR && s.isAllTimeBest) prBadge = '<span class="badge badge-gold" title="PR dne & absolutní rekord">★ PR dne</span>';
+                  else if (s.isPR) prBadge = '<span class="badge badge-gold" title="Chronologické PR dosažené v tento den">PR dne</span>';
+                  else if (s.isAllTimeBest) prBadge = '<span class="badge" style="border-color:var(--gold);color:var(--gold)" title="Dosavadní absolutní rekord">★ Rekord</span>';
+                } else if (s.isPR) {
+                  prBadge = '<span class="badge badge-gold">PR</span>';
+                }
+                return '<div class="row-between small tabular" style="padding:2px 0;gap:6px">' +
+                  '<div class="row-wrap" style="gap:5px">' +
+                    '<span class="badge ' + (isTop ? 'badge-gold' : 'badge-blue') + '" style="font-size:10px;padding:1px 5px">' + (isTop ? 'Top' : 'Back-off') + '</span>' +
+                    '<span>' + TOS.esc(s.perfText) + '</span>' +
+                    wArr + rArr + prBadge +
+                  '</div>' +
+                  (!s.isTime && s.e1rm > 0 ? '<span class="muted">1RM ' + s.e1rm + '</span>' : '') +
+                '</div>';
+              }).join('') +
+            '</div>';
+          }).join('') +
+        '</div>')
+      : '<div class="setup-box" style="margin-top:0;margin-bottom:14px"><span class="small muted">Pro tento den nejsou zapsány žádné silové série.</span></div>';
+
+    // Anatomická mapa zatížení svalů pro tento trénink
+    const summaryHeat = (window.TOSBodyMap && sessionLogs.length > 0)
+      ? window.TOSBodyMap.computeMuscleHeat(sessionLogs, { includeEndurance: false })
+      : null;
+    const summaryBodyMapHtml = summaryHeat
       ? ('<div style="margin-bottom:14px">' +
           '<div class="small muted" style="font-weight:700;margin-bottom:4px">Zatížené svaly v tomto tréninku</div>' +
-          window.TOSBodyMap.renderBodyMapHtml(finishHeat, {
+          window.TOSBodyMap.renderBodyMapHtml(summaryHeat, {
             scaleMode: 'session',
-            detailId: 'bm-finish-detail',
+            detailId: 'bm-summary-detail',
             compact: true
           }) +
         '</div>')
       : '';
 
+    // Meta štítky v režimu history
+    const metaBadgesHtml = mode === 'history'
+      ? ('<div class="row-wrap" style="margin-bottom:10px">' +
+          (firstSplit ? '<span class="badge badge-blue">' + TOS.esc(firstSplit) + '</span>' : '') +
+          (firstGym ? '<span class="badge">' + TOS.esc(firstGym) + '</span>' : '') +
+          (rdMeta ? '<span class="badge ' + rdMeta.cls + '">' + TOS.esc(rdMeta.lbl) + '</span>' : '') +
+        '</div>')
+      : '';
+
+    // Spodní akce podle režimu
+    let actionsHtml = '';
+    let nextIdx = 0;
+    let nextPhase = null;
+    let prevHistDate = '';
+    let nextHistDate = '';
+
+    if (mode === 'finish') {
+      const schedule = TOS.state.data.schedule || [];
+      const curPhaseIdx = typeof o.phaseIdx === 'number' ? o.phaseIdx : (TOS.state.ui.currentPhaseIdx || 0);
+      nextIdx = (curPhaseIdx + 1) % (schedule.length || 7);
+      nextPhase = schedule[nextIdx];
+      actionsHtml = '<button type="button" id="btn-finish-next" class="btn btn-green btn-block">Přepnout na ' + TOS.esc(nextPhase ? nextPhase.phase : ('F' + (nextIdx + 1))) + ' & synchronizovat</button>';
+    } else {
+      const allDates = Array.from(new Set(enriched.map(function (l) { return l.date; }).filter(Boolean))).sort();
+      const pos = allDates.indexOf(targetDate);
+      prevHistDate = pos > 0 ? allDates[pos - 1] : '';
+      nextHistDate = (pos >= 0 && pos < allDates.length - 1) ? allDates[pos + 1] : '';
+      actionsHtml =
+        '<div class="grid-2" style="margin-bottom:8px">' +
+          '<button type="button" id="btn-sum-prev" class="btn btn-sm"' + (!prevHistDate ? ' disabled' : '') + '>← Předchozí' + (prevHistDate ? (' (' + TOS.formatDateShortCZ(prevHistDate) + ')') : '') + '</button>' +
+          '<button type="button" id="btn-sum-next" class="btn btn-sm"' + (!nextHistDate ? ' disabled' : '') + '>Další' + (nextHistDate ? (' (' + TOS.formatDateShortCZ(nextHistDate) + ')') : '') + ' →</button>' +
+        '</div>' +
+        '<button type="button" id="btn-sum-close" class="btn btn-ghost btn-block">Zavřít</button>';
+    }
+
     const html =
+      metaBadgesHtml +
       '<div class="grid-3" style="margin-bottom:12px">' +
-        '<div class="stat-box"><div class="stat-val">' + todayLogs.length + '</div><div class="stat-lbl">Sérií</div></div>' +
-        '<div class="stat-box"><div class="stat-val">' + todayExCount + '</div><div class="stat-lbl">Cviků</div></div>' +
-        '<div class="stat-box"><div class="stat-val" style="color:var(--gold)">' + todayPRs + '</div><div class="stat-lbl">Nových PR</div></div>' +
+        '<div class="stat-box"><div class="stat-val">' + sessionLogs.length + '</div><div class="stat-lbl">Sérií</div></div>' +
+        '<div class="stat-box"><div class="stat-val">' + sessionExCount + '</div><div class="stat-lbl">Cviků</div></div>' +
+        '<div class="stat-box"><div class="stat-val" style="color:var(--gold)">' + sessionPRs + '</div><div class="stat-lbl">' + (mode === 'history' ? 'PR dne' : 'Nových PR') + '</div></div>' +
       '</div>' +
       '<div class="setup-box" style="margin-top:0;margin-bottom:12px">' +
-        '<div><strong>Celková tonáž:</strong> <span class="tabular">' + Math.round(todayTon).toLocaleString('cs-CZ') + ' kg</span></div>' +
+        '<div><strong>Celková tonáž:</strong> <span class="tabular">' + Math.round(sessionTon).toLocaleString('cs-CZ') + ' kg</span></div>' +
         (diffPct !== null
-          ? '<div style="margin-top:3px">Oproti minulému ' + TOS.esc(splitKey) + ' (' + TOS.formatDateShortCZ(prevDate) + '): ' +
+          ? '<div style="margin-top:3px">Oproti minulému ' + TOS.esc(firstSplit) + ' (' + TOS.formatDateShortCZ(prevSplitDate) + '): ' +
             '<strong style="color:' + (diffPct >= 0 ? 'var(--green)' : 'var(--gold)') + '">' + (diffPct >= 0 ? '+' : '') + diffPct + ' %</strong></div>'
           : '<div class="small muted" style="margin-top:3px">První kompletní záznam tohoto splitu pro budoucí srovnání.</div>') +
       '</div>' +
       shiftsHtml +
-      finishBodyMapHtml +
-      '<button type="button" id="btn-finish-next" class="btn btn-green btn-block">Přepnout na ' + TOS.esc(nextPhase ? nextPhase.phase : ('F' + (nextIdx + 1))) + ' & synchronizovat</button>';
+      exercisesListHtml +
+      summaryBodyMapHtml +
+      actionsHtml;
 
-    TOS.openModal('Souhrn tréninku — ' + phaseCode, html, function (bodyEl) {
-      if (finishHeat && window.TOSBodyMap) {
-        window.TOSBodyMap.bindBodyMapInteractions(bodyEl, finishHeat, 'bm-finish-detail');
+    const modalTitle = mode === 'history'
+      ? ('Souhrn tréninku — ' + TOS.formatDateCZ(targetDate))
+      : ('Souhrn tréninku — ' + (o.phaseCode || firstSplit || TOS.formatDateCZ(targetDate)));
+
+    TOS.openModal(modalTitle, html, function (bodyEl) {
+      if (summaryHeat && window.TOSBodyMap) {
+        window.TOSBodyMap.bindBodyMapInteractions(bodyEl, summaryHeat, 'bm-summary-detail');
       }
-      bodyEl.querySelector('#btn-finish-next').addEventListener('click', function () {
-        TOS.state.ui.currentPhaseIdx = nextIdx;
-        TOS.save();
-        TOS.closeModal();
-        TOS.renderActiveTab();
-        if (navigator.onLine && TOS.state.settings.apiUrl && TOS.state.settings.apiToken) {
-          TOS.syncAll(true);
+      if (mode === 'finish') {
+        const finBtn = bodyEl.querySelector('#btn-finish-next');
+        if (finBtn) {
+          finBtn.addEventListener('click', function () {
+            TOS.state.ui.currentPhaseIdx = nextIdx;
+            TOS.save();
+            TOS.closeModal();
+            TOS.renderActiveTab();
+            if (navigator.onLine && TOS.state.settings.apiUrl && TOS.state.settings.apiToken) {
+              TOS.syncAll(true);
+            }
+            TOS.toast('Skvělá práce! Přepnuto na ' + (nextPhase ? nextPhase.phase : ('F' + (nextIdx + 1))));
+          });
         }
-        TOS.toast('Skvělá práce! Přepnuto na ' + (nextPhase ? nextPhase.phase : ('F' + (nextIdx + 1))));
-      });
+      } else {
+        const prevBtn = bodyEl.querySelector('#btn-sum-prev');
+        const nextBtn = bodyEl.querySelector('#btn-sum-next');
+        const closeBtn = bodyEl.querySelector('#btn-sum-close');
+        if (prevBtn && prevHistDate) {
+          prevBtn.addEventListener('click', function () {
+            openWorkoutSummaryModal({ date: prevHistDate, mode: 'history' });
+          });
+        }
+        if (nextBtn && nextHistDate) {
+          nextBtn.addEventListener('click', function () {
+            openWorkoutSummaryModal({ date: nextHistDate, mode: 'history' });
+          });
+        }
+        if (closeBtn) {
+          closeBtn.addEventListener('click', function () { TOS.closeModal(); });
+        }
+      }
+    });
+  }
+
+  function openFinishWorkoutModal(phaseCode, splitKey, idx) {
+    openWorkoutSummaryModal({
+      date: TOS.todayISO(),
+      mode: 'finish',
+      phaseCode: phaseCode,
+      splitKey: splitKey,
+      phaseIdx: idx
     });
   }
 
@@ -2958,4 +3102,5 @@
   TOS.openCreateExerciseModal = openCreateExerciseModal;
   TOS.openLogSetModal = openLogSetModal;
   TOS.openEnduranceLogModal = openEnduranceLogModal;
+  TOS.openWorkoutSummaryModal = openWorkoutSummaryModal;
 })();
