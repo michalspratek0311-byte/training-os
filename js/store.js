@@ -967,6 +967,7 @@
     _pendingUndoDeletes: 0,
     _flushPendingDeletes: [],
     _pauseAutoPullUntil: 0,
+    _workoutUI: { nextUpSlotId: '', drafts: {}, expandedInlineExIds: {} },
 
     // Konstanty (jediný zdroj pravdy)
     MUSCLES: MUSCLES,

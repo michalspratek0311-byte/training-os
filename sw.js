@@ -1,4 +1,4 @@
-const CACHE_NAME = 'training-os-v2.1.25';
+const CACHE_NAME = 'training-os-v2.1.26';
 const ASSETS = [
   './',
   './index.html',
@@ -9,6 +9,8 @@ const ASSETS = [
   './js/store.js',
   './js/bodymap.js',
   './js/warmup.js',
+  './js/timers.js',
+  './js/modals.js',
   './js/workout.js',
   './js/big3.js',
   './js/analytics.js'
