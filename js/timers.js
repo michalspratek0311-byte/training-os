@@ -63,7 +63,6 @@
         title: '30/15 (Rønnestad)',
         summary: blocks4A + '×10×(30s @ ' + w(map, 100) + ' W / 15s @ ' + w(ftp, 40) + ' W), pauza 3 min',
         targetText: 'Práce: 100 % MAP (' + w(map, 100) + ' W) | Odpočinek: 40 % FTP (' + w(ftp, 40) + ' W)',
-        defaultWatts: w(map, 88),
         defaultDuration: Math.round(((blocks4A * 435) + ((blocks4A - 1) * 180)) / 60) + (useWarmup ? 10 : 0) + (useCooldown ? 5 : 0),
         buildSteps: function () {
           const core = [];
@@ -86,7 +85,6 @@
         title: '4×4 min (Klasika VO2)',
         summary: reps4B + '×(4 min @ ' + w(ftp, 108) + '–' + w(ftp, 114) + ' W / 3 min @ ' + w(ftp, 50) + ' W)',
         targetText: 'Práce: 108–114 % FTP (' + w(ftp, 108) + '–' + w(ftp, 114) + ' W) | Pauza: 50 % FTP (' + w(ftp, 50) + ' W)',
-        defaultWatts: w(ftp, 110),
         defaultDuration: (reps4B * 7 - 3) + (useWarmup ? 10 : 0) + (useCooldown ? 5 : 0),
         buildSteps: function () {
           const core = [];
@@ -102,7 +100,6 @@
         title: '4×4 Hard-Start',
         summary: reps4B + '×(45s @ ' + w(map, 100) + ' W + 3m15s @ ' + w(ftp, 105) + ' W / 3 min)',
         targetText: 'Hard-start 45s: ' + w(map, 100) + ' W → držení 3m15s: ' + w(ftp, 105) + ' W | Pauza: ' + w(ftp, 50) + ' W',
-        defaultWatts: w(ftp, 108),
         defaultDuration: (reps4B * 7 - 3) + (useWarmup ? 10 : 0) + (useCooldown ? 5 : 0),
         buildSteps: function () {
           const core = [];
@@ -119,7 +116,6 @@
         title: '30/30 (Billat / Airbike)',
         summary: blocks4D + '×10×(30s @ ' + w(map, 100) + ' W / 30s @ ' + w(ftp, 45) + ' W), pauza 3 min',
         targetText: 'Práce: 98–102 % MAP (' + w(map, 98) + '–' + w(map, 102) + ' W) | Odpočinek: ' + w(ftp, 45) + ' W',
-        defaultWatts: w(map, 80),
         defaultDuration: Math.round(((blocks4D * 570) + ((blocks4D - 1) * 180)) / 60) + (useWarmup ? 10 : 0) + (useCooldown ? 5 : 0),
         buildSteps: function () {
           const core = [];

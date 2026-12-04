@@ -934,6 +934,8 @@
   let modalOpenFlag = false;
   let modalPushedHistory = false;
   let modalCleanupFn = null;
+  let modalSeq = 0;
+  let activeModalSeq = 0;
 
   function runModalCleanup() {
     if (typeof modalCleanupFn === 'function') {
@@ -952,12 +954,19 @@
     titleEl.textContent = title;
     bodyEl.innerHTML = htmlContent;
     overlay.classList.remove('hidden');
+    activeModalSeq = ++modalSeq;
     if (!modalOpenFlag) {
       modalOpenFlag = true;
       try {
         if (window.history && window.history.pushState && location.protocol.startsWith('http')) {
-          window.history.pushState({ tosModal: true }, '');
+          window.history.pushState({ tosModal: true, tosModalId: activeModalSeq }, '');
           modalPushedHistory = true;
+        }
+      } catch (e) {}
+    } else {
+      try {
+        if (window.history && window.history.replaceState && location.protocol.startsWith('http')) {
+          window.history.replaceState({ tosModal: true, tosModalId: activeModalSeq }, '');
         }
       } catch (e) {}
     }
@@ -974,6 +983,7 @@
     const wasPushed = modalPushedHistory;
     modalOpenFlag = false;
     modalPushedHistory = false;
+    activeModalSeq = 0;
     if (!fromPopState && wasPushed) {
       try {
         if (window.history && window.history.state && window.history.state.tosModal) {
@@ -997,6 +1007,7 @@
     _mutationSeq: 0,
     _pendingUndoDeletes: 0,
     _flushPendingDeletes: [],
+    _cancelPendingDeletes: [],
     _pauseAutoPullUntil: 0,
     _workoutUI: { nextUpSlotId: '', drafts: {}, expandedInlineExIds: {}, expandedDoneCards: {} },
 
@@ -2010,7 +2021,7 @@
       }
       const key = phaseCode + ':' + slotIdA + '+' + slotIdB;
       this.state.ui.supersetOverrides[key] = !currentlyPaired;
-      this.save();
+      this.save({ uiOnly: true });
     },
 
     getSessionDurationMin: function (isoDate, isLive) {
@@ -2371,15 +2382,27 @@
       if (o.allowUndo) {
         let undone = false;
         this._pendingUndoDeletes++;
+        const cleanupCallbacks = () => {
+          this._flushPendingDeletes = this._flushPendingDeletes.filter((fn) => fn !== flushDelete);
+          this._cancelPendingDeletes = this._cancelPendingDeletes.filter((fn) => fn !== cancelDelete);
+        };
         const flushDelete = () => {
           if (undone) return;
           undone = true;
           clearTimeout(commitTimer);
           this._pendingUndoDeletes = Math.max(0, this._pendingUndoDeletes - 1);
-          this._flushPendingDeletes = this._flushPendingDeletes.filter((fn) => fn !== flushDelete);
+          cleanupCallbacks();
           this.enqueue({ action: 'delete_set', id: id });
         };
+        const cancelDelete = () => {
+          if (undone) return;
+          undone = true;
+          clearTimeout(commitTimer);
+          this._pendingUndoDeletes = Math.max(0, this._pendingUndoDeletes - 1);
+          cleanupCallbacks();
+        };
         this._flushPendingDeletes.push(flushDelete);
+        this._cancelPendingDeletes.push(cancelDelete);
         const commitTimer = setTimeout(flushDelete, 5000);
 
         toast('Série smazána', 5000, {
@@ -2389,7 +2412,7 @@
             undone = true;
             clearTimeout(commitTimer);
             this._pendingUndoDeletes = Math.max(0, this._pendingUndoDeletes - 1);
-            this._flushPendingDeletes = this._flushPendingDeletes.filter((fn) => fn !== flushDelete);
+            cleanupCallbacks();
             this.state.data.strengthLogs.splice(Math.min(idx, this.state.data.strengthLogs.length), 0, removed);
             if (prevSessionTime && removed && removed.date) {
               if (!this.state.ui.sessionTimes || typeof this.state.ui.sessionTimes !== 'object') {
@@ -2816,7 +2839,17 @@
       });
     },
 
-    pushOutbox: async function (silent) {
+    cancelPendingUndoDeletes: function () {
+      if (this._cancelPendingDeletes && this._cancelPendingDeletes.length) {
+        this._cancelPendingDeletes.slice().forEach(function (fn) { try { fn(); } catch (e) {} });
+      }
+      this._flushPendingDeletes = [];
+      this._cancelPendingDeletes = [];
+      this._pendingUndoDeletes = 0;
+    },
+
+    pushOutbox: async function (silent, opts) {
+      const allowDuringIntervals = !!(opts && opts.allowDuringIntervals);
       const url = (this.state.settings.apiUrl || '').trim();
       const token = (this.state.settings.apiToken || '').trim();
       if (!url || this.state.outbox.length === 0) return { ok: true, sent: 0 };
@@ -2824,7 +2857,7 @@
         if (!silent) toast('Offline — záznamy zůstávají ve frontě.');
         return { ok: false, offline: true };
       }
-      if (this._syncing || this._pulling) return { ok: false, busy: true };
+      if (this._syncing || this._pulling || (this._syncingIntervals && !allowDuringIntervals)) return { ok: false, busy: true };
 
       this._syncing = true;
       let totalSent = 0;
@@ -2873,7 +2906,8 @@
       }
     },
 
-    pullFromServer: async function (silent) {
+    pullFromServer: async function (silent, opts) {
+      const allowDuringIntervals = !!(opts && opts.allowDuringIntervals);
       const baseUrl = (this.state.settings.apiUrl || '').trim();
       const token = (this.state.settings.apiToken || '').trim();
       if (!baseUrl || !token) {
@@ -2884,7 +2918,7 @@
         if (!silent) toast('Jsi offline — zobrazuji lokální data.');
         return { ok: false, offline: true };
       }
-      if (this._pulling || this._syncing || this._pendingUndoDeletes > 0) {
+      if (this._pulling || this._syncing || this._pendingUndoDeletes > 0 || (this._syncingIntervals && !allowDuringIntervals)) {
         return { ok: false, busy: true };
       }
       // Nikdy nepřepisovat lokální data, pokud čekají neodeslané položky ve frontě
@@ -2960,10 +2994,17 @@
         return { ok: false, error: err.message };
       } finally {
         this._pulling = false;
+        if (this.state.outbox.length > 0 && navigator.onLine && !this._syncing && !this._syncingIntervals) {
+          setTimeout(() => { this.pushOutbox(true); }, 0);
+        }
       }
     },
 
     syncAll: async function (silent) {
+      if (this._syncingIntervals) {
+        if (!silent) toast('Synchronizace už probíhá...');
+        return { ok: false, busy: true };
+      }
       if (this.state.outbox.length > 0) {
         const pushRes = await this.pushOutbox(true);
         if (!pushRes.ok) {
@@ -3037,7 +3078,7 @@
       try {
         // Nejprve odeslat čekající lokální změny, aby je import z Intervals.icu nepřepsal
         if (this.state.outbox.length > 0) {
-          const prePush = await this.pushOutbox(true);
+          const prePush = await this.pushOutbox(true, { allowDuringIntervals: true });
           if (!prePush.ok) {
             toast('Nejdřív se musí odeslat čekající fronta.', 3200);
             return prePush;
@@ -3056,7 +3097,7 @@
         const json = await res.json();
         if (json.status !== 'ok') throw new Error(json.message || 'Chyba synchronizace Intervals.icu');
 
-        const pullRes = await this.pullFromServer(true);
+        const pullRes = await this.pullFromServer(true, { allowDuringIntervals: true });
         if (pullRes && pullRes.ok) {
           if (pullRes.deferredOverwrite) {
             toast('Intervals.icu staženo na server (lokální změny čekají na odeslání)');
@@ -3197,8 +3238,8 @@
           closeModal(false);
         }
       });
-      window.addEventListener('popstate', function () {
-        if (modalOpenFlag) {
+      window.addEventListener('popstate', function (e) {
+        if (modalOpenFlag && (!e.state || e.state.tosModalId !== activeModalSeq)) {
           closeModal(true);
         }
       });

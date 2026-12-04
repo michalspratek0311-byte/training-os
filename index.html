@@ -141,7 +141,16 @@
                 if (window.TOS) {
                   window.TOS.toast('Nová verze aplikace je připravena.', 8000, {
                     label: 'Obnovit',
-                    onClick: function () { location.reload(); }
+                    onClick: function () {
+                      let reloaded = false;
+                      navigator.serviceWorker.addEventListener('controllerchange', function () {
+                        if (!reloaded) { reloaded = true; location.reload(); }
+                      });
+                      newWorker.postMessage({ type: 'SKIP_WAITING' });
+                      setTimeout(function () {
+                        if (!reloaded) { reloaded = true; location.reload(); }
+                      }, 1000);
+                    }
                   });
                 }
               }

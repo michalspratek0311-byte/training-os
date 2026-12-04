@@ -1367,7 +1367,7 @@
           return b.z.score - a.z.score;
         });
       const maxZone = zoneItems.reduce(function (mx, it) { return Math.max(mx, it.z.score || 0); }, 1);
-      html += '<div class="card"><details' + (zoneItems.length <= 8 ? ' open' : '') + '>' +
+      html += '<div class="card"><details>' +
         '<summary style="font-weight:700;font-size:14.5px;cursor:pointer">Efektivní objem podle partií (' + zoneItems.length + ' zón)' +
           (local.statsWindowDays === 7 ? ' <span class="small muted" style="font-weight:400">• Cíl: 6–14 ef. sér.</span>' : '') +
         '</summary><div style="margin-top:10px">';
@@ -1662,22 +1662,22 @@
     const vt1 = Math.max(90, Math.round(TOS.toNum(s.vt1 || 132)));
     const z4TopW = Math.round(ftp * 1.05);
     const liveZones = [
-      { z: 'Z1 Regenerace', w: '< ' + Math.round(ftp * 0.55) + ' W', hr: '< ' + Math.round(vt1 * 0.85) + ' bpm', note: 'Flush & aktivní obnova (F5)' },
-      { z: 'Z2 Základní', w: Math.round(ftp * 0.55) + '–' + Math.round(ftp * 0.75) + ' W', hr: Math.round(vt1 * 0.85) + '–' + vt1 + ' bpm', note: 'FatMax / stabilní tep pod VT1 (F2)' },
-      { z: 'Z3 Tempo', w: (Math.round(ftp * 0.75) + 1) + '–' + Math.round(ftp * 0.90) + ' W', hr: (vt1 + 1) + '–' + Math.round(vt1 * 1.1) + ' bpm', note: 'Aerobic tempo' },
-      { z: 'Z4 Práh', w: (Math.round(ftp * 0.90) + 1) + '–' + z4TopW + ' W', hr: (Math.round(vt1 * 1.1) + 1) + '–' + Math.round(vt1 * 1.21) + ' bpm', note: 'Laktátový práh' },
-      { z: 'Z5 VO2max', w: (z4TopW + 1) + '–' + Math.round(map * 0.95) + ' W (intervaly ' + Math.round(map * 0.85) + '–' + Math.round(map * 0.95) + ' W)', hr: '> ' + Math.round(vt1 * 1.21) + ' bpm', note: 'Intervaly 4×4 / 30-15 (F4, MAP ' + map + ' W)' }
+      { z: 'Z1 Regenerace', w: '< ' + Math.round(ftp * 0.55) + '\u00A0W', hr: '< ' + Math.round(vt1 * 0.85) + '\u00A0bpm', note: 'Flush & aktivní obnova (F5)' },
+      { z: 'Z2 Základní', w: Math.round(ftp * 0.55) + '–' + Math.round(ftp * 0.75) + '\u00A0W', hr: Math.round(vt1 * 0.85) + '–' + vt1 + '\u00A0bpm', note: 'FatMax / stabilní tep pod VT1 (F2)' },
+      { z: 'Z3 Tempo', w: (Math.round(ftp * 0.75) + 1) + '–' + Math.round(ftp * 0.90) + '\u00A0W', hr: (vt1 + 1) + '–' + Math.round(vt1 * 1.1) + '\u00A0bpm', note: 'Aerobic tempo' },
+      { z: 'Z4 Práh', w: (Math.round(ftp * 0.90) + 1) + '–' + z4TopW + '\u00A0W', hr: (Math.round(vt1 * 1.1) + 1) + '–' + Math.round(vt1 * 1.21) + '\u00A0bpm', note: 'Laktátový práh' },
+      { z: 'Z5 VO2max', w: (z4TopW + 1) + '–' + Math.round(map * 0.95) + '\u00A0W (intervaly ' + Math.round(map * 0.85) + '–' + Math.round(map * 0.95) + '\u00A0W)', hr: '> ' + Math.round(vt1 * 1.21) + '\u00A0bpm', note: 'Intervaly 4×4 / 30-15 (F4, MAP ' + map + '\u00A0W)' }
     ];
 
     let html =
       '<div class="card">' +
         '<div class="row-between" style="margin-bottom:8px;flex-wrap:wrap;gap:6px">' +
           '<h3 class="card-title">Aktuální Wattové & Tepové zóny</h3>' +
-          '<span class="badge badge-blue tabular">FTP ' + ftp + ' W • MAP ' + map + ' W • VT1 ' + vt1 + '</span>' +
+          '<span class="badge badge-blue tabular">FTP ' + ftp + '\u00A0W • MAP ' + map + '\u00A0W • VT1 ' + vt1 + '</span>' +
         '</div>' +
         liveZones.map(function (lz) {
           return '<div style="padding:7px 0;border-bottom:1px solid var(--border)">' +
-            '<div class="row-between" style="gap:8px"><strong class="small">' + TOS.esc(lz.z) + '</strong><span class="small tabular"><strong>' + TOS.esc(lz.w) + '</strong> • ' + TOS.esc(lz.hr) + '</span></div>' +
+            '<div class="row-between" style="gap:8px;flex-wrap:wrap"><strong class="small">' + TOS.esc(lz.z) + '</strong><span class="small tabular"><strong>' + TOS.esc(lz.w) + '</strong> • <span style="white-space:nowrap">' + TOS.esc(lz.hr) + '</span></span></div>' +
             '<div class="small muted">' + TOS.esc(lz.note) + '</div>' +
           '</div>';
         }).join('') +
@@ -1736,9 +1736,10 @@
       name: log.exerciseName,
       resistanceType: log.resistanceType,
       gymId: log.gymId,
-      muscle: log.muscle
+      muscle: log.muscle,
+      metricType: log.metricType
     };
-    TOS.openLogSetModal(ex, { editLog: log });
+    TOS.openLogSetModal(ex, { editLog: log, slotId: log.slotId || '' });
   }
 
   function renderAnalytics(container) {
@@ -1750,7 +1751,6 @@
       { id: 'pr', lbl: 'Síň slávy (PR)' },
       { id: 'zones', lbl: 'Zóny & Podněty' }
     ];
-    if (local.analyticsSub === 'calendar') local.analyticsSub = 'strength';
 
     let html = '<div class="scroll-strip">' +
       tabs.map(function (t) {
@@ -1765,6 +1765,11 @@
     else html += renderSubZones();
 
     container.innerHTML = html;
+
+    const activeSubChip = container.querySelector('.scroll-strip .chip.active-gold[data-asub]');
+    if (activeSubChip && activeSubChip.scrollIntoView) {
+      try { activeSubChip.scrollIntoView({ behavior: 'instant', inline: 'center', block: 'nearest' }); } catch (e) {}
+    }
 
     // Event listenery
     container.querySelectorAll('[data-asub]').forEach(function (btn) {
@@ -2097,14 +2102,11 @@
         const newGymName = newRes === 'Volna_Vaha' ? '' : (newGymObj ? newGymObj.name : '');
         const newMKey = TOS.computeMachineKey(newRes, newGymName, newName || ex.name);
 
-        if ((newMKey && newMKey !== mKey) || newRes !== ex.resistanceType || newGymId !== (ex.gymId || '')) {
+        if (newName && newName !== ex.name && newRes === ex.resistanceType && newGymId === (ex.gymId || '')) {
           (TOS.state.data.strengthLogs || []).forEach(function (l) {
             if (l.exerciseId === ex.id || l.machineKey === mKey) {
-              if (newName) l.exerciseName = newName;
-              l.machineKey = newMKey;
-              l.resistanceType = newRes;
-              l.gymId = newGymId;
-              l.gymName = newGymName;
+              l.exerciseName = newName;
+              if (newMKey) l.machineKey = newMKey;
             }
           });
         }
@@ -2233,7 +2235,7 @@
                 '</div>' +
                 '<div style="font-weight:700">' + TOS.esc(ex.name) + '</div>' +
               '</div>' +
-              '<span class="small muted">Upravit →</span>' +
+              '<span class="small muted" style="white-space:nowrap;flex-shrink:0">Upravit →</span>' +
             '</div>' +
             (ex.machineSetup ? '<div class="setup-box"><strong>Nastavení:</strong> ' + TOS.esc(ex.machineSetup) + '</div>' : '') +
             '<div class="ghost-line">' +
@@ -2269,7 +2271,7 @@
       '</div>' +
       renderGymFilterChips(local.catGymFilter, 'data-cgym') +
       '<div class="grid-2" style="margin-bottom:8px">' +
-        '<input id="cat-search" class="input" placeholder="Hledat cvik / nastavení..." value="' + TOS.esc(local.catSearch) + '">' +
+        '<input id="cat-search" class="input" placeholder="Hledat cvik..." value="' + TOS.esc(local.catSearch) + '">' +
         '<select id="cat-muscle" class="select">' +
           '<option value="">Všechny partie</option>' +
           muscles.map(function (m) {
@@ -2300,9 +2302,14 @@
         renderCatalog(container);
       });
     });
+    let catSearchTimer = null;
     container.querySelector('#cat-search').addEventListener('input', function (e) {
       local.catSearch = e.target.value;
-      renderCatalogList(container);
+      if (catSearchTimer) clearTimeout(catSearchTimer);
+      catSearchTimer = setTimeout(function () {
+        catSearchTimer = null;
+        renderCatalogList(container);
+      }, 150);
     });
     container.querySelector('#cat-muscle').addEventListener('change', function (e) {
       local.catMuscle = e.target.value;
@@ -2343,10 +2350,12 @@
           '<div class="stat-box"><div class="stat-val">' + TOS.state.data.catalog.length + '</div><div class="stat-lbl">Cviky</div></div>' +
           '<div class="stat-box"><div class="stat-val">' + TOS.state.data.strengthLogs.length + '</div><div class="stat-lbl">Série v logu</div></div>' +
         '</div>' +
-        '<div class="grid-2">' +
-          '<button type="button" id="set-sync-now" class="btn btn-primary">Synchronizovat vše</button>' +
-          '<button type="button" id="set-push-only" class="btn">Odeslat frontu (' + outbox.length + ')</button>' +
-        '</div>' +
+        (outbox.length > 0
+          ? '<div class="grid-2">' +
+              '<button type="button" id="set-sync-now" class="btn btn-primary">Synchronizovat vše</button>' +
+              '<button type="button" id="set-push-only" class="btn">Odeslat frontu (' + outbox.length + ')</button>' +
+            '</div>'
+          : '<button type="button" id="set-sync-now" class="btn btn-primary btn-block">Synchronizovat vše</button>') +
         '<button type="button" id="set-sync-intervals" class="btn btn-gold btn-block" style="margin-top:8px">Stáhnout z Intervals.icu (14 dní)</button>' +
       '</div>';
 
@@ -2445,9 +2454,14 @@
       TOS.toast('Synchronizuji...');
       TOS.syncAll(false);
     });
-    container.querySelector('#set-push-only').addEventListener('click', function () {
-      TOS.pushOutbox(false);
-    });
+    const pushOnlyBtn = container.querySelector('#set-push-only');
+    if (pushOnlyBtn) {
+      pushOnlyBtn.addEventListener('click', function () {
+        TOS.pushOutbox(false).then(function () {
+          renderSettings(container);
+        });
+      });
+    }
     const ivSyncBtn = container.querySelector('#set-sync-intervals');
     if (ivSyncBtn) {
       ivSyncBtn.addEventListener('click', async function () {
@@ -2526,6 +2540,8 @@
           const prevTab = TOS.state.ui.activeTab;
           const prevToken = TOS.state.settings.apiToken;
           const prevUrl = TOS.state.settings.apiUrl;
+          if (typeof TOS.cancelPendingUndoDeletes === 'function') TOS.cancelPendingUndoDeletes();
+          TOS._mutationSeq++;
           TOS.state = TOS.normalizeState(parsed);
           if (!TOS.state.settings.apiToken && prevToken) TOS.state.settings.apiToken = prevToken;
           if (!TOS.state.settings.apiUrl && prevUrl) TOS.state.settings.apiUrl = prevUrl;
@@ -2669,7 +2685,7 @@
             id: 'big3_' + iso,
             date: iso,
             type: 'big3',
-            phase: TOS.phaseIdxToCode(TOS.state.ui.currentPhaseIdx),
+            phase: 'Big3',
             detail: 'McGill Big 3 (zapsáno z kalendáře)',
             value: 'hotovo'
           });

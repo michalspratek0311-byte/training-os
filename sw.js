@@ -1,4 +1,4 @@
-const CACHE_NAME = 'training-os-v2.1.27';
+const CACHE_NAME = 'training-os-v2.1.28';
 const ASSETS = [
   './',
   './index.html',
@@ -24,7 +24,12 @@ self.addEventListener('install', function (event) {
       }));
     })
   );
-  self.skipWaiting();
+});
+
+self.addEventListener('message', function (event) {
+  if (event.data && event.data.type === 'SKIP_WAITING') {
+    self.skipWaiting();
+  }
 });
 
 self.addEventListener('activate', function (event) {

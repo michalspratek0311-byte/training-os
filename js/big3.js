@@ -192,13 +192,18 @@
 
   function openBig3Modal() {
     TOS.openModal('McGill Big 3 — denní rutina', buildBig3DetailHtml(false), function (bodyEl) {
+      let mounted = true;
       function refreshModal() {
+        if (!mounted) return;
         const det = bodyEl.querySelector('#b3-hist-det');
         const wasOpen = !!(det && det.open);
         bodyEl.innerHTML = buildBig3DetailHtml(wasOpen);
         bindBig3Actions(bodyEl, refreshModal);
       }
       bindBig3Actions(bodyEl, refreshModal);
+      return function () {
+        mounted = false;
+      };
     });
   }
 
