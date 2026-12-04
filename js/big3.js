@@ -220,8 +220,24 @@
     );
   }
 
+  /**
+   * Kompaktní 1-čipová pilulka McGill Big 3 pro horní status-strip v záložce Dnes.
+   */
+  function renderBig3StatusPillHtml() {
+    const today = TOS.todayISO();
+    const todayDone = (TOS.state.data.big3Dates || []).indexOf(today) !== -1;
+    if (todayDone) {
+      return '<button type="button" id="btn-open-big3-modal" class="status-pill status-pill-ok" title="McGill Big 3 splněno — klikni pro přehled">Big 3: ✓</button>';
+    }
+    return '<div class="status-pill status-pill-wait">' +
+      '<button type="button" id="btn-open-big3-modal" class="status-pill-link" title="Otevřít přehled McGill Big 3">Big 3: Čeká</button>' +
+      '<button type="button" id="btn-quick-big3-done" class="status-pill-check" title="Splnit McGill Big 3 jedním klikem" aria-label="Splnit McGill Big 3">✓</button>' +
+    '</div>';
+  }
+
   TOS.openBig3Modal = openBig3Modal;
   TOS.renderBig3QuickWidgetHtml = renderBig3QuickWidgetHtml;
+  TOS.renderBig3StatusPillHtml = renderBig3StatusPillHtml;
   TOS.toggleBig3Today = function () {
     toggleBig3Date(TOS.todayISO());
   };

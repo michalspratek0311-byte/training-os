@@ -1,4 +1,4 @@
-const CACHE_NAME = 'training-os-v2.1.18';
+const CACHE_NAME = 'training-os-v2.1.19';
 const ASSETS = [
   './',
   './index.html',

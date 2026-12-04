@@ -22,6 +22,7 @@
     selectedTsbIdx: -1,
     selectedWeightIdx: -1,
     selectedSleepIdx: -1,
+    wellnessMetric: 'hrv',    // 'hrv' | 'tsb' | 'weight' | 'sleep'
     statsWindowDays: 7,       // 7 (výchozí týdenní objem) | 30 | 0 (vše)
     bodyMapIncludeEndurance: false,
     selectedBodyZone: '',
@@ -875,7 +876,7 @@
         (rec.lastSession ? '<div class="small muted" style="margin-top:8px">Poslední silový trénink: <strong>' + TOS.formatDateCZ(rec.lastSession.date) + '</strong> (' + TOS.esc(rec.lastSession.split || '—') + (rec.lastSession.gymName ? (' • ' + TOS.esc(rec.lastSession.gymName)) : '') + ')</div>' : '') +
       '</div>';
 
-    // 1b. 28denní SVG mini-grafy HRV (rMSSD) a TSB (Form) z Intervals.icu
+    // 1b. Sjednocená 1 karta Wellness trend — 28 dní (Intervals.icu) s přepínačem 4 metrik
     const rawWellness = (TOS.state.data.wellnessLogs || []).slice().sort(function (a, b) {
       return String(a.date || '').localeCompare(String(b.date || ''));
     });
@@ -888,24 +889,33 @@
     const weightPts = last28Wellness.filter(function (w) { return TOS.toNum(w.weight) > 0; });
     const sleepPts = last28Wellness.filter(function (w) { return TOS.toNum(w.sleepHours) > 0; });
 
+    const wellnessTabs = [
+      { id: 'hrv', lbl: 'HRV', sub: 'HRV (rMSSD, ms)', pts: hrvPts, selIdx: local.selectedHrvIdx },
+      { id: 'tsb', lbl: 'Forma (TSB)', sub: 'Forma (TSB)', pts: tsbPts, selIdx: local.selectedTsbIdx },
+      { id: 'weight', lbl: 'Váha', sub: 'Tělesná váha (kg + zlatý 7d průměr)', pts: weightPts, selIdx: local.selectedWeightIdx },
+      { id: 'sleep', lbl: 'Spánek', sub: 'Spánek (hodiny, cíl 7,5 h)', pts: sleepPts, selIdx: local.selectedSleepIdx }
+    ];
+    const availWellnessTabs = wellnessTabs.filter(function (t) { return t.pts.length > 0; });
+    let activeWellnessTab = availWellnessTabs.find(function (t) { return t.id === local.wellnessMetric; }) || availWellnessTabs[0] || wellnessTabs[0];
+    if (activeWellnessTab && activeWellnessTab.id !== local.wellnessMetric && availWellnessTabs.length > 0) {
+      local.wellnessMetric = activeWellnessTab.id;
+    }
+
     html +=
       '<div class="card">' +
-        '<div class="row-between" style="margin-bottom:6px">' +
-          '<h3 class="card-title">Wellness trend — 28 dní (Intervals.icu)</h3>' +
+        '<div class="row-between" style="margin-bottom:8px;gap:8px">' +
+          '<h3 class="card-title">Wellness trend — 28 dní</h3>' +
           '<span class="small muted tabular">' + last28Wellness.length + ' dnů</span>' +
         '</div>' +
-        '<div class="small muted" style="font-weight:700;margin-top:4px">HRV (rMSSD, ms)</div>' +
-        buildWellnessMiniSVG(hrvPts, 'hrv', local.selectedHrvIdx) +
-        '<div class="small muted" style="font-weight:700;margin-top:12px">Forma (TSB)</div>' +
-        buildWellnessMiniSVG(tsbPts, 'tsb', local.selectedTsbIdx) +
-        (weightPts.length ? (
-          '<div class="small muted" style="font-weight:700;margin-top:12px">Tělesná váha (kg + zlatý 7d průměr)</div>' +
-          buildWellnessMiniSVG(weightPts, 'weight', local.selectedWeightIdx)
-        ) : '') +
-        (sleepPts.length ? (
-          '<div class="small muted" style="font-weight:700;margin-top:12px">Spánek (hodiny, cíl 7,5 h)</div>' +
-          buildWellnessMiniSVG(sleepPts, 'sleep', local.selectedSleepIdx)
-        ) : '') +
+        (availWellnessTabs.length > 0
+          ? '<div class="row-wrap" style="margin-bottom:8px;gap:5px">' +
+              availWellnessTabs.map(function (t) {
+                return '<button type="button" class="chip ' + (activeWellnessTab.id === t.id ? 'active-gold' : '') + '" style="padding:4px 10px;font-size:12px" data-wmetric="' + t.id + '">' + t.lbl + '</button>';
+              }).join('') +
+            '</div>' +
+            '<div class="small muted" style="font-weight:700;margin-bottom:2px">' + TOS.esc(activeWellnessTab.sub) + '</div>' +
+            buildWellnessMiniSVG(activeWellnessTab.pts, activeWellnessTab.id, activeWellnessTab.selIdx)
+          : '<div class="muted small" style="padding:10px 0;text-align:center">Za posledních 28 dní zatím nejsou data z Intervals.icu.</div>') +
       '</div>';
 
     // 2. Týdenní tonáž a týdenní frekvence (posledních 8 týdnů)
@@ -1535,6 +1545,13 @@
       });
     });
 
+    container.querySelectorAll('[data-wmetric]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        local.wellnessMetric = btn.dataset.wmetric;
+        renderAnalytics(container);
+      });
+    });
+
     const toggleAllHist = container.querySelector('#btn-toggle-all-hist');
     if (toggleAllHist) {
       toggleAllHist.addEventListener('click', function () {
@@ -1957,7 +1974,7 @@
     html +=
       '<div class="card">' +
         '<details' + (!s.apiToken ? ' open' : '') + '>' +
-          '<summary style="font-weight:700;font-size:15px">Google Apps Script API v2.7.3' + (s.apiToken ? ' <span class="badge badge-green" style="margin-left:6px">Připojeno</span>' : '') + '</summary>' +
+          '<summary style="font-weight:700;font-size:15px">Google Apps Script API v2.7.2' + (s.apiToken ? ' <span class="badge badge-green" style="margin-left:6px">Připojeno</span>' : '') + '</summary>' +
           '<div style="margin-top:10px">' +
             '<div class="field"><label>Web App URL (/exec)</label><input id="set-url" class="input" value="' + TOS.esc(s.apiUrl) + '"></div>' +
             '<div class="field"><label>API Token (uloží se jen lokálně)</label><input id="set-token" class="input" type="password" placeholder="Zadej svůj tajný API token" value="' + TOS.esc(s.apiToken) + '"></div>' +
