@@ -595,8 +595,16 @@
         const parts = [dur + ' min'];
         if (wantsWatts && w > 0) parts.push(w + ' W');
         if (!kompNow && hr > 0) parts.push(hr + ' bpm');
+        if (editAct && editAct.value) {
+          const origVal = String(editAct.value);
+          const kmMatch = origVal.match(/\d+(?:[.,]\d+)?\s*km\b/i);
+          const loadMatch = origVal.match(/\bLoad\s+\d+\b/i);
+          if (kmMatch) parts.push(kmMatch[0]);
+          if (loadMatch) parts.push(loadMatch[0]);
+        }
         const valueStr = parts.join(' | ');
-        const efVal = (wantsWatts && w > 0 && hr > 0) ? TOS.round2(w / hr) : null;
+        const effW = (wantsWatts && w > 0) ? w : ((wantsWatts && editAct && editAct.npWatts > 0) ? editAct.npWatts : 0);
+        const efVal = (effW > 0 && hr > 0) ? TOS.round2(effW / hr) : null;
         const chosenDate = bodyEl.querySelector('#end-date').value || TOS.todayISO();
 
         const payload = {
@@ -3326,13 +3334,6 @@
       });
     });
 
-    container.querySelectorAll('[data-backoff-ex]').forEach(function (btn) {
-      btn.addEventListener('click', function () {
-        const ex = TOS.getCatalogById(btn.dataset.backoffEx);
-        if (ex) openLogSetModal(ex, { setType: 'Back-off Set', slotId: btn.dataset.slotId || '' });
-      });
-    });
-
     container.querySelectorAll('[data-edit-set]').forEach(function (el) {
       el.addEventListener('click', function () {
         const log = TOS.state.data.strengthLogs.find(function (l) { return l.id === el.dataset.editSet; });
@@ -3584,37 +3585,6 @@
     if (b3QuickDone && typeof TOS.toggleBig3Today === 'function') {
       b3QuickDone.addEventListener('click', function () { TOS.toggleBig3Today(); });
     }
-
-    container.querySelectorAll('[data-backoff-quick]').forEach(function (btn) {
-      btn.addEventListener('click', function () {
-        const ex = TOS.getCatalogById(btn.dataset.backoffQuick);
-        if (!ex) return;
-        const w = Math.max(0, TOS.toNum(btn.dataset.boW));
-        const r = Math.max(1, Math.round(TOS.toNum(btn.dataset.boR) || 10));
-        const activeGym = TOS.getActiveGym();
-        const gymId = ex.resistanceType === 'Volna_Vaha'
-          ? (activeGym ? activeGym.id : '')
-          : (ex.gymId || (activeGym ? activeGym.id : ''));
-        const slotId = btn.dataset.slotId || '';
-        const splitForSet = splitKey || ex.split || 'Upper';
-        const savedRec = TOS.logSet({
-          date: TOS.todayISO(),
-          gymId: gymId,
-          split: splitForSet,
-          muscle: ex.muscle,
-          slotId: slotId,
-          exerciseId: ex.id,
-          exerciseName: ex.name,
-          metricType: 'reps',
-          setType: 'Back-off Set',
-          weight: w,
-          reps: r,
-          rir: '1',
-          setupNote: ''
-        });
-        triggerRestOrSuperset(ex, slotId, phaseCode, splitForSet, '1-tap Back-off: ' + w + ' kg × ' + r + ' (RIR 1)', savedRec, true);
-      });
-    });
 
     const quickIcuBtn = container.querySelector('#btn-cns-quick-intervals');
     const cardIcuBtn = container.querySelector('#btn-cns-card-sync');

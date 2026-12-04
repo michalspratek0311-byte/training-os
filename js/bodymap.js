@@ -305,7 +305,7 @@
     }
     const summary = fmtCZ(z.score) + ' ef. sér.' + (parts.length ? (' • ' + parts.join(' + ')) : '');
 
-    const sportIcons = { bike: '🚴 ', run: '🏃 ', walk: '🚶 ', swim: '🏊 ', row: '🚣 ', ski: '⛷️ ', hike: '🥾 ', stairs: '🪜 ' };
+    const sportIcons = { ride: '🚴 ', airbike: '🚴 ', run: '🏃 ', hike: '🥾 ', ski: '⛷️ ', swim: '🏊 ', racket: '🏸 ', other: '🏅 ' };
     const listHtml = contribs.map(function (c) {
       const icon = c.isEndurance ? (sportIcons[c.sportCode] || '🏅 ') : '';
       return '<div class="row-between small" style="padding:3px 0;border-top:1px solid rgba(255,255,255,0.05)">' +

@@ -26,8 +26,8 @@
     if (typeof val === 'boolean') return val;
     if (typeof val === 'number') return val !== 0;
     const s = String(val === undefined || val === null ? '' : val).trim().toLowerCase();
-    if (s === 'true' || s === '1' || s === 'ano' || s === 'yes') return true;
-    if (s === 'false' || s === '0' || s === 'ne' || s === 'no') return false;
+    if (s === 'true' || s === '1' || s === 'ano' || s === 'yes' || s === 'pravda') return true;
+    if (s === 'false' || s === '0' || s === 'ne' || s === 'no' || s === 'nepravda') return false;
     return fallback;
   }
 
@@ -2547,15 +2547,17 @@
         ef: efVal,
         decouplingPct: decVal !== null ? round1(decVal) : null
       };
-      const outboxPayload = Object.assign({ action: 'log_activity' }, item);
+      const loadVal = toOptNum(payload.load);
       const maxHrVal = toOptNum(payload.maxHr);
       const z5Val = toOptNum(payload.z5Min);
       const hrrcVal = toOptNum(payload.hrrc);
       const cadVal = toOptNum(payload.avgCadence);
+      if (loadVal !== null && loadVal > 0) item.load = Math.round(loadVal);
       if (maxHrVal !== null && maxHrVal > 0) item.maxHr = Math.round(maxHrVal);
       if (z5Val !== null && z5Val > 0) item.z5Min = round1(z5Val);
       if (hrrcVal !== null && hrrcVal > 0) item.hrrc = Math.round(hrrcVal);
       if (cadVal !== null && cadVal > 0) item.avgCadence = Math.round(cadVal);
+      const outboxPayload = Object.assign({ action: 'log_activity' }, item);
       // Deduplikace Big 3 ve stejný den lokálně
       if (String(item.type).toLowerCase().indexOf('big3') !== -1) {
         const exists = this.state.data.activityLogs.some(function (a) {
