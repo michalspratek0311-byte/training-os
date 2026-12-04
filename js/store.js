@@ -1897,7 +1897,8 @@
       const brokeThrough = last3.some(function (d) {
         return d.score > earlierMaxScore || d.weight > earlierMaxWeight || (d.weight >= earlierMaxWeight && d.reps > earlierMaxReps);
       });
-      return brokeThrough ? { isPlateau: false, count: 0 } : { isPlateau: true, count: 3 };
+      const improvingRecent = last3[1].score > last3[0].score || last3[2].score > last3[1].score;
+      return (brokeThrough || improvingRecent) ? { isPlateau: false, count: 0 } : { isPlateau: true, count: 3 };
     },
 
     /**
@@ -2194,6 +2195,16 @@
       if (idx === -1) return;
       const removed = this.state.data.strengthLogs[idx];
       this.state.data.strengthLogs.splice(idx, 1);
+
+      let prevSessionTime = null;
+      if (removed && removed.date) {
+        const hasOtherToday = this.state.data.strengthLogs.some(function (l) { return l.date === removed.date; });
+        if (!hasOtherToday && this.state.ui && this.state.ui.sessionTimes && this.state.ui.sessionTimes[removed.date]) {
+          prevSessionTime = Object.assign({}, this.state.ui.sessionTimes[removed.date]);
+          delete this.state.ui.sessionTimes[removed.date];
+        }
+      }
+
       this.save();
       this.renderActiveTab();
 
@@ -2211,6 +2222,12 @@
             undone = true;
             clearTimeout(commitTimer);
             this.state.data.strengthLogs.splice(Math.min(idx, this.state.data.strengthLogs.length), 0, removed);
+            if (prevSessionTime && removed && removed.date) {
+              if (!this.state.ui.sessionTimes || typeof this.state.ui.sessionTimes !== 'object') {
+                this.state.ui.sessionTimes = {};
+              }
+              this.state.ui.sessionTimes[removed.date] = prevSessionTime;
+            }
             this.save();
             this.renderActiveTab();
             toast('Série obnovena');

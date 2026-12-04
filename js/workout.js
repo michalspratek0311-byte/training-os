@@ -612,7 +612,8 @@
         }).length;
 
         if (a2Sets < a1Sets) {
-          TOS.toast('Zapsáno ' + ss.label + ' → přesun na A2 (pauza až po A2)', 4500, undoAction);
+          const partnerLbl = String(ss.label || '').replace(/^SS\s*•\s*/i, '').replace(/1$/, '2') || 'A2';
+          TOS.toast('Zapsáno ' + ss.label + ' → přesun na ' + partnerLbl + ' (pauza až po ' + partnerLbl + ')', 4500, undoAction);
           return;
         }
       }
@@ -1686,7 +1687,7 @@
     if (slot && phaseCode) {
       if (supersetInfo && supersetInfo.role === 'A1') {
         ssBtnHtml = '<button type="button" class="ss-link-btn active" data-ss-toggle="1" data-ss-phase="' + TOS.esc(phaseCode) + '" data-ss-a="' + TOS.esc(slot.slotId) + '" data-ss-b="' + TOS.esc(supersetInfo.partnerSlotId) + '" data-ss-paired="1" title="Zrušit supersérii" aria-label="Zrušit supersérii">⛓</button>';
-      } else if (!supersetInfo && nextSlot) {
+      } else if (!supersetInfo && nextSlot && !o.nextSlotPaired) {
         ssBtnHtml = '<button type="button" class="ss-link-btn" data-ss-toggle="1" data-ss-phase="' + TOS.esc(phaseCode) + '" data-ss-a="' + TOS.esc(slot.slotId) + '" data-ss-b="' + TOS.esc(nextSlot.slotId) + '" data-ss-paired="0" title="Spárovat jako supersérii s dalším slotem" aria-label="Spárovat jako supersérii">⛓</button>';
       }
     }
@@ -1790,7 +1791,7 @@
 
       html +=
         '<div class="inline-logger" data-il-card="' + TOS.esc(cardKey) + '" data-il-ex="' + TOS.esc(ex.id) + '" data-il-slot="' + TOS.esc(slot ? slot.slotId : '') + '" data-il-type="' + TOS.esc(ilType) + '">' +
-          '<span class="badge ' + ilBadgeCls + ' il-type-badge">' + ilBadgeLbl + '</span>' +
+          '<button type="button" class="badge ' + ilBadgeCls + ' il-type-badge" data-il-toggle-type="1" title="Přepnout Top / Back-off">' + ilBadgeLbl + '</button>' +
           '<input type="number" step="0.5" min="0" class="il-input il-w tabular" value="' + ilW + '" aria-label="Váha (kg)" placeholder="kg">' +
           '<span class="il-x">×</span>' +
           '<input type="number" step="1" min="1" class="il-input il-r tabular" value="' + ilR + '" aria-label="Opakování" placeholder="op.">' +
@@ -1989,12 +1990,14 @@
           return false;
         });
 
+        const nextSlot = planSlots[slotIdx + 1] || null;
         html += renderExerciseCardHtml(ex, {
           slot: slot,
           variantsCount: variants.length,
           todaySets: slotTodaySets,
           supersetInfo: supersetMap[slot.slotId] || null,
-          nextSlot: planSlots[slotIdx + 1] || null,
+          nextSlot: nextSlot,
+          nextSlotPaired: !!(nextSlot && supersetMap[nextSlot.slotId]),
           phaseCode: phaseCode
         });
       });
@@ -2902,9 +2905,7 @@
         btn.addEventListener('click', function () {
           const code = btn.dataset.phaseAToggle;
           const daily = window.TOSWarmup.loadDailyState();
-          const curOpen = daily.phaseAOpen[code] !== undefined
-            ? !!daily.phaseAOpen[code]
-            : !window.TOSWarmup.isPhaseAComplete(code, daily);
+          const curOpen = daily.phaseAOpen[code] === true;
           daily.phaseAOpen[code] = !curOpen;
           window.TOSWarmup.saveDailyState(daily);
           renderWorkout(container);
@@ -2997,8 +2998,18 @@
           const panel = inp.closest('[data-wu-panel]');
           if (!panel) return;
           const daily = window.TOSWarmup.loadDailyState();
-          daily.targetWeights[ck] = inp.value === '' ? '' : Math.max(0, TOS.toNum(inp.value));
+          const newW = inp.value === '' ? '' : Math.max(0, TOS.toNum(inp.value));
+          daily.targetWeights[ck] = newW;
           window.TOSWarmup.saveDailyState(daily);
+
+          // Živá synchronizace pracovní váhy z RAMP panelu do inline loggeru (pokud je v režimu Top Set)
+          if (newW !== '' && newW > 0) {
+            const ilRow = container.querySelector('.inline-logger[data-il-card="' + ck.replace(/"/g, '\\"') + '"]');
+            if (ilRow && ilRow.dataset.ilType === 'Top Set') {
+              const ilWIn = ilRow.querySelector('.il-w');
+              if (ilWIn) ilWIn.value = newW;
+            }
+          }
 
           const rowsWrap = panel.querySelector('[data-wu-rows="' + ck + '"]');
           const ex = TOS.getCatalogById(panel.dataset.wuExid) || { name: '' };
@@ -3094,6 +3105,28 @@
         if (ck) {
           local.expandedInlineExIds[ck] = true;
           renderWorkout(container);
+        }
+      });
+    });
+
+    container.querySelectorAll('[data-il-toggle-type]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        const row = btn.closest('.inline-logger');
+        if (!row) return;
+        const isCurrentlyTop = row.dataset.ilType !== 'Back-off Set';
+        const nextType = isCurrentlyTop ? 'Back-off Set' : 'Top Set';
+        row.dataset.ilType = nextType;
+        btn.textContent = nextType === 'Back-off Set' ? 'BO' : 'Top';
+        btn.className = 'badge ' + (nextType === 'Back-off Set' ? 'badge-blue' : 'badge-gold') + ' il-type-badge';
+        if (nextType === 'Back-off Set') {
+          const wIn = row.querySelector('.il-w');
+          const curW = wIn ? Math.max(0, TOS.toNum(wIn.value)) : 0;
+          if (curW > 0 && wIn) {
+            const ex = TOS.getCatalogById(row.dataset.ilEx);
+            const bw = Math.max(0, TOS.toNum(TOS.state.settings.bodyWeightKg || TOS.state.settings.bodyweight || 96));
+            const isBwNamed = ex ? TOS.isWeightedBodyweightName(ex.name, ex.resistanceType) : false;
+            wIn.value = TOS.computeBackoffWeight(curW, isBwNamed, bw);
+          }
         }
       });
     });

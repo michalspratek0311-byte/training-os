@@ -591,7 +591,7 @@
       '</div>';
 
     // Týdenní vytrvalostní objem (posledních 8 týdnů) + 28denní polarizace 80/20 a Load
-    const vt1 = TOS.toNum(TOS.state.settings.vt1 || 135);
+    const vt1 = TOS.toNum(TOS.state.settings.vt1 || 132);
     let polLowMin = 0;
     let polHighMin = 0;
     let polLoad28 = 0;

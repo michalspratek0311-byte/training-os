@@ -1343,6 +1343,7 @@ details summary::-webkit-details-marker { display: none; }
   flex: 0 0 auto;
   font-size: 11px;
   padding: 3px 6px;
+  cursor: pointer;
 }
 .il-input {
   width: 58px;
@@ -1460,4 +1461,11 @@ details summary::-webkit-details-marker { display: none; }
 .pol-high {
   background: #f97316;
   height: 100%;
+}
+@media (max-width: 380px) {
+  .inline-logger { gap: 4px; }
+  .il-input { padding: 0 4px; font-size: 13.5px; }
+  .il-rir { padding: 0 3px; font-size: 11.5px; }
+  .il-ok { min-width: 36px; padding: 0 9px; }
+  .il-more { min-width: 32px; padding: 0 6px; }
 }
