@@ -586,6 +586,81 @@
         buildEfSVG(filteredEf, local.selectedEfIdx, local.efPowerMode) +
       '</div>';
 
+    // ===== Karta VO2max stimul (F4) — selektivní metriky z Intervals.icu (Z5_Min, Max_HR, HRRc, Avg_Cadence) =====
+    const vo2All = acts.filter(function (a) {
+      return String(a.phase || '').toUpperCase() === 'F4' || a.z5Min >= 2;
+    }).slice().reverse();
+
+    if (vo2All.length > 0) {
+      const z5BadgeClass = function (z5) {
+        if (z5 >= 10 && z5 <= 16) return 'badge-green';
+        if (z5 < 10) return 'badge-gold';
+        if (z5 > 20) return 'badge-red';
+        return 'badge-blue';
+      };
+      const z5Color = function (z5) {
+        if (z5 >= 10 && z5 <= 16) return 'var(--green)';
+        if (z5 < 10) return 'var(--gold)';
+        if (z5 > 20) return 'var(--red)';
+        return 'var(--accent)';
+      };
+      const fmt1CZ = function (v) { return v.toFixed(1).replace('.', ','); };
+
+      const latestVo2 = vo2All[0];
+      const z5Samples = vo2All.filter(function (a) { return a.z5Min > 0; }).slice(0, 5);
+      const avgZ5 = z5Samples.length
+        ? TOS.round1(z5Samples.reduce(function (s, a) { return s + a.z5Min; }, 0) / z5Samples.length)
+        : 0;
+
+      const hrrcValText = latestVo2.hrrc > 0
+        ? (latestVo2.hrrc + ' t/m')
+        : (latestVo2.maxHr > 0 ? (latestVo2.maxHr + ' bpm') : '—');
+      const hrrcLblText = (latestVo2.hrrc <= 0 && latestVo2.maxHr > 0) ? 'Poslední Max TF' : 'Poslední HRRc';
+      const hrrcValStyle = latestVo2.hrrc > 0 ? ' style="color:var(--purple)"' : '';
+
+      const vo2RowsHtml = vo2All.slice(0, 8).map(function (a) {
+        const z5Badge = a.z5Min > 0
+          ? ('<span class="badge ' + z5BadgeClass(a.z5Min) + ' tabular">Z5+ ' + fmt1CZ(a.z5Min) + ' min</span>')
+          : '<span class="badge tabular">Z5+ —</span>';
+        const metaParts = [];
+        if (a.npWatts > 0) metaParts.push('NP ' + a.npWatts + ' W');
+        else if (a.avgWatts > 0) metaParts.push('Avg ' + a.avgWatts + ' W');
+        else if (a.avgCadence > 0) metaParts.push(a.avgCadence + ' RPM');
+        if (a.maxHr > 0) metaParts.push('Max ' + a.maxHr + ' bpm');
+        if (a.hrrc > 0) metaParts.push('HRRc ' + a.hrrc);
+        if (!metaParts.length && a.durationMin > 0) metaParts.push(a.durationMin + ' min');
+
+        const barPct = a.z5Min > 0 ? Math.min(100, Math.max(4, Math.round((a.z5Min / 16) * 100))) : 0;
+        const barCol = a.z5Min > 0 ? z5Color(a.z5Min) : 'var(--border)';
+
+        return '<div class="vo2-row" data-end-edit="' + TOS.esc(a.id) + '">' +
+          '<div class="vo2-row-top">' +
+            '<div class="vo2-row-title-wrap">' +
+              '<span class="small muted tabular">' + TOS.formatDateShortCZ(a.date) + '</span>' +
+              '<strong class="vo2-row-title">' + TOS.esc(a.detail || a.sport || a.type) + '</strong>' +
+            '</div>' +
+            z5Badge +
+          '</div>' +
+          (metaParts.length ? ('<div class="vo2-row-meta small muted tabular">' + TOS.esc(metaParts.join(' • ')) + '</div>') : '') +
+          '<div class="vo2-bar-track"><div class="vo2-bar-fill" style="width:' + barPct + '%;background:' + barCol + '"></div></div>' +
+        '</div>';
+      }).join('');
+
+      html +=
+        '<div class="card">' +
+          '<div class="row-between" style="margin-bottom:8px;gap:8px">' +
+            '<h3 class="card-title">VO2max stimul (F4)</h3>' +
+            '<span class="badge">Cíl Z5+: 10–16 min</span>' +
+          '</div>' +
+          '<div class="grid-3" style="margin-bottom:8px">' +
+            '<div class="stat-box"><div class="stat-val" style="color:' + (latestVo2.z5Min > 0 ? z5Color(latestVo2.z5Min) : 'var(--text)') + '">' + (latestVo2.z5Min > 0 ? (fmt1CZ(latestVo2.z5Min) + ' min') : '—') + '</div><div class="stat-lbl">Poslední Z5+</div></div>' +
+            '<div class="stat-box"><div class="stat-val" style="color:' + (avgZ5 > 0 ? z5Color(avgZ5) : 'var(--text)') + '">' + (z5Samples.length ? (fmt1CZ(avgZ5) + ' min') : '—') + '</div><div class="stat-lbl">Ø Z5+ (posl. 5×)</div></div>' +
+            '<div class="stat-box"><div class="stat-val"' + hrrcValStyle + '>' + TOS.esc(hrrcValText) + '</div><div class="stat-lbl">' + TOS.esc(hrrcLblText) + '</div></div>' +
+          '</div>' +
+          vo2RowsHtml +
+        '</div>';
+    }
+
     // 30denní rozpad podle disciplín (zobrazeno při ≥ 2 disciplínách nebo v režimu Vše vč. Extra)
     const sportMap30 = {};
     last30.forEach(function (a) {
@@ -2164,7 +2239,7 @@
     html +=
       '<div class="card">' +
         '<details' + (!s.apiToken ? ' open' : '') + '>' +
-          '<summary style="font-weight:700;font-size:15px">Google Apps Script API v2.7.4' + (s.apiToken ? ' <span class="badge badge-green" style="margin-left:6px">Připojeno</span>' : '') + '</summary>' +
+          '<summary style="font-weight:700;font-size:15px">Google Apps Script API v2.7.5' + (s.apiToken ? ' <span class="badge badge-green" style="margin-left:6px">Připojeno</span>' : '') + '</summary>' +
           '<div style="margin-top:10px">' +
             '<div class="field"><label>Web App URL (/exec)</label><input id="set-url" class="input" value="' + TOS.esc(s.apiUrl) + '"></div>' +
             '<div class="field"><label>API Token (uloží se jen lokálně)</label><input id="set-token" class="input" type="password" placeholder="Zadej svůj tajný API token" value="' + TOS.esc(s.apiToken) + '"></div>' +

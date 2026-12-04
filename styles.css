@@ -1558,3 +1558,51 @@ details[open] > summary::before {
   .il-ok { min-width: 36px; padding: 0 9px; }
   .il-more { min-width: 32px; padding: 0 6px; }
 }
+
+/* ===== v2.1.24: Karta VO2max stimul (F4) ===== */
+.vo2-row {
+  padding: 8px 0;
+  border-top: 1px solid var(--border);
+  cursor: pointer;
+}
+.vo2-row:first-of-type {
+  border-top: none;
+  padding-top: 2px;
+}
+.vo2-row-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.vo2-row-title-wrap {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+.vo2-row-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13.5px;
+}
+.vo2-row-meta {
+  margin-top: 3px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.vo2-bar-track {
+  height: 5px;
+  border-radius: 999px;
+  background: var(--surface-3);
+  overflow: hidden;
+  margin-top: 5px;
+}
+.vo2-bar-fill {
+  height: 100%;
+  border-radius: 999px;
+}

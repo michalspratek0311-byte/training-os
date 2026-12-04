@@ -574,6 +574,15 @@
       if (loadMatch) load = Math.round(toNum(loadMatch[1]));
     }
 
+    const rawMaxHr = toOptNum(a.maxHr);
+    const maxHr = rawMaxHr !== null && rawMaxHr > 0 ? Math.round(rawMaxHr) : 0;
+    const rawZ5 = toOptNum(a.z5Min);
+    const z5Min = rawZ5 !== null && rawZ5 > 0 ? round1(rawZ5) : 0;
+    const rawHrrc = toOptNum(a.hrrc);
+    const hrrc = rawHrrc !== null && rawHrrc > 0 ? Math.round(rawHrrc) : 0;
+    const rawCad = toOptNum(a.avgCadence);
+    const avgCadence = rawCad !== null && rawCad > 0 ? Math.round(rawCad) : 0;
+
     const rawEf = toOptNum(a.ef);
     const ef = rawEf !== null && rawEf > 0
       ? round2(rawEf)
@@ -588,7 +597,11 @@
       sportCode: sportCode,
       sport: sport,
       ef: ef,
-      load: load
+      load: load,
+      maxHr: maxHr,
+      z5Min: z5Min,
+      hrrc: hrrc,
+      avgCadence: avgCadence
     };
   }
 
@@ -616,6 +629,22 @@
     if (m.decouplingPct !== null) {
       const cls = m.decouplingPct <= 5 ? 'badge-green' : (m.decouplingPct <= 8 ? 'badge-gold' : 'badge-red');
       pills.push('<span class="badge ' + cls + ' tabular">Drift ' + m.decouplingPct.toFixed(1) + ' %</span>');
+    }
+    const isIntense = String((act && act.phase) || '').toUpperCase() === 'F4' || m.z5Min >= 2;
+    if (m.z5Min > 0 && (isIntense || m.z5Min >= 1)) {
+      const z5Cls = (m.z5Min >= 10 && m.z5Min <= 16)
+        ? 'badge-green'
+        : (m.z5Min < 10 ? 'badge-gold' : (m.z5Min > 20 ? 'badge-red' : 'badge-blue'));
+      pills.push('<span class="badge ' + z5Cls + ' tabular">Z5+ ' + m.z5Min.toFixed(1).replace('.', ',') + ' min</span>');
+    }
+    if (isIntense && m.maxHr > 0) {
+      pills.push('<span class="badge tabular">Max ' + m.maxHr + ' bpm</span>');
+    }
+    if (isIntense && m.hrrc > 0) {
+      pills.push('<span class="badge badge-purple tabular">HRRc ' + m.hrrc + '</span>');
+    }
+    if (m.avgCadence > 0 && m.avgWatts <= 0 && (isIntense || m.sportCode === 'airbike')) {
+      pills.push('<span class="badge badge-blue tabular">' + m.avgCadence + ' RPM</span>');
     }
     if (!pills.length && act && act.value) {
       pills.push('<span class="badge badge-gold tabular">' + esc(act.value) + '</span>');
@@ -2518,6 +2547,15 @@
         ef: efVal,
         decouplingPct: decVal !== null ? round1(decVal) : null
       };
+      const outboxPayload = Object.assign({ action: 'log_activity' }, item);
+      const maxHrVal = toOptNum(payload.maxHr);
+      const z5Val = toOptNum(payload.z5Min);
+      const hrrcVal = toOptNum(payload.hrrc);
+      const cadVal = toOptNum(payload.avgCadence);
+      if (maxHrVal !== null && maxHrVal > 0) item.maxHr = Math.round(maxHrVal);
+      if (z5Val !== null && z5Val > 0) item.z5Min = round1(z5Val);
+      if (hrrcVal !== null && hrrcVal > 0) item.hrrc = Math.round(hrrcVal);
+      if (cadVal !== null && cadVal > 0) item.avgCadence = Math.round(cadVal);
       // Deduplikace Big 3 ve stejný den lokálně
       if (String(item.type).toLowerCase().indexOf('big3') !== -1) {
         const exists = this.state.data.activityLogs.some(function (a) {
@@ -2532,7 +2570,7 @@
           this.state.data.big3Dates.sort();
         }
       }
-      this.enqueue(Object.assign({ action: 'log_activity' }, item));
+      this.enqueue(outboxPayload);
       this.renderActiveTab();
       return item;
     },
@@ -2567,6 +2605,22 @@
       if (patch.decouplingPct !== undefined) {
         const dec = toOptNum(patch.decouplingPct);
         rec.decouplingPct = dec !== null ? round1(dec) : null;
+      }
+      if (patch.maxHr !== undefined) {
+        const mh = toOptNum(patch.maxHr);
+        rec.maxHr = mh !== null && mh > 0 ? Math.round(mh) : null;
+      }
+      if (patch.z5Min !== undefined) {
+        const z5 = toOptNum(patch.z5Min);
+        rec.z5Min = z5 !== null && z5 > 0 ? round1(z5) : null;
+      }
+      if (patch.hrrc !== undefined) {
+        const hr = toOptNum(patch.hrrc);
+        rec.hrrc = hr !== null && hr > 0 ? Math.round(hr) : null;
+      }
+      if (patch.avgCadence !== undefined) {
+        const cd = toOptNum(patch.avgCadence);
+        rec.avgCadence = cd !== null && cd > 0 ? Math.round(cd) : null;
       }
       if (patch.ef !== undefined) {
         const ef = toOptNum(patch.ef);
