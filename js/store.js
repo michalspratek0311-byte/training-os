@@ -216,7 +216,8 @@
         sound: true,
         voice: true,
         restCompound: 150,
-        restIso: 75
+        restIso: 75,
+        exerciseRestSec: {} // lokální vlastní pauza per exerciseId (mimo SYNCED_SETTING_KEYS)
       },
       ui: {
         activeTab: 'workout',
@@ -228,6 +229,8 @@
         activeGymId: '',
         activeSlotChoices: {}, // { [slotId]: exerciseId } pro rozjetý trénink
         activeSlotChoicesDate: todayISO(),
+        supersetOverrides: {}, // { 'F3:F3_03+F3_04': true | false }
+        sessionTimes: {},      // { [isoDate]: { firstAt: ms, lastAt: ms } }
         lastSyncAt: '',
         syncStatus: 'idle' // idle | syncing | online | pending | error
       },
@@ -282,6 +285,15 @@
     };
     if (!normalized.ui.activeSlotChoices || typeof normalized.ui.activeSlotChoices !== 'object') {
       normalized.ui.activeSlotChoices = {};
+    }
+    if (!normalized.settings.exerciseRestSec || typeof normalized.settings.exerciseRestSec !== 'object') {
+      normalized.settings.exerciseRestSec = {};
+    }
+    if (!normalized.ui.supersetOverrides || typeof normalized.ui.supersetOverrides !== 'object') {
+      normalized.ui.supersetOverrides = {};
+    }
+    if (!normalized.ui.sessionTimes || typeof normalized.ui.sessionTimes !== 'object') {
+      normalized.ui.sessionTimes = {};
     }
     // Sjednocení bodyWeightKg a bodyweight (výchozí 96 kg; automaticky z latestWellness.weight bez ručního override)
     const pSet = p.settings || {};
@@ -544,6 +556,13 @@
     const sportMeta = getSportMeta(sportCode);
     const sport = sportCode === 'big3' ? 'Big 3' : sportMeta.label;
 
+    const rawLoad = toOptNum(a.load);
+    let load = rawLoad !== null && rawLoad > 0 ? Math.round(rawLoad) : 0;
+    if (!load) {
+      const loadMatch = value.match(/Load\s+(\d+(?:[.,]\d+)?)/i) || note.match(/Load\s+(\d+(?:[.,]\d+)?)/i);
+      if (loadMatch) load = Math.round(toNum(loadMatch[1]));
+    }
+
     const rawEf = toOptNum(a.ef);
     const ef = rawEf !== null && rawEf > 0
       ? round2(rawEf)
@@ -557,7 +576,8 @@
       decouplingPct: decouplingPct,
       sportCode: sportCode,
       sport: sport,
-      ef: ef
+      ef: ef,
+      load: load
     };
   }
 
@@ -1778,6 +1798,108 @@
       return best;
     },
 
+    getRestForExercise: function (ex) {
+      const s = this.state.settings || {};
+      const map = s.exerciseRestSec || {};
+      if (ex && ex.id && toNum(map[ex.id]) > 0) {
+        return Math.max(15, Math.round(toNum(map[ex.id])));
+      }
+      return ((ex && ex.cnsPriority !== undefined ? ex.cnsPriority : 99) <= 7)
+        ? (s.restCompound || 150)
+        : (s.restIso || 75);
+    },
+
+    setRestForExercise: function (exId, sec) {
+      if (!exId) return;
+      if (!this.state.settings.exerciseRestSec || typeof this.state.settings.exerciseRestSec !== 'object') {
+        this.state.settings.exerciseRestSec = {};
+      }
+      const n = Math.round(toNum(sec));
+      if (n >= 15) {
+        this.state.settings.exerciseRestSec[exId] = n;
+      } else {
+        delete this.state.settings.exerciseRestSec[exId];
+      }
+      this.save();
+    },
+
+    getSupersetMapForPhase: function (phaseCode, planSlots) {
+      const map = {};
+      if (!phaseCode || !Array.isArray(planSlots) || planSlots.length < 2) return map;
+      const overrides = (this.state.ui && this.state.ui.supersetOverrides) || {};
+      const letters = 'ABCDEFGH';
+      let pairIdx = 0;
+
+      for (let i = 0; i < planSlots.length - 1; i++) {
+        const a = planSlots[i];
+        const b = planSlots[i + 1];
+        if (!a || !b || !a.slotId || !b.slotId) continue;
+        if (map[a.slotId] || map[b.slotId]) continue;
+
+        const key = phaseCode + ':' + a.slotId + '+' + b.slotId;
+        const ov = overrides[key];
+        const autoMatch = /supers[eé]r/i.test(String(a.note || '')) && /supers[eé]r/i.test(String(b.note || ''));
+        const isPaired = ov === true || (ov !== false && autoMatch);
+
+        if (isPaired) {
+          const letter = letters[pairIdx % letters.length];
+          pairIdx++;
+          map[a.slotId] = { role: 'A1', label: 'SS • ' + letter + '1', pairKey: key, partnerSlotId: b.slotId, partnerIdx: i + 1 };
+          map[b.slotId] = { role: 'A2', label: 'SS • ' + letter + '2', pairKey: key, partnerSlotId: a.slotId, partnerIdx: i };
+          i++; // přeskočit partnera, aby se neřetězil do dalšího páru
+        }
+      }
+      return map;
+    },
+
+    toggleSupersetPair: function (phaseCode, slotIdA, slotIdB, currentlyPaired) {
+      if (!phaseCode || !slotIdA || !slotIdB) return;
+      if (!this.state.ui.supersetOverrides || typeof this.state.ui.supersetOverrides !== 'object') {
+        this.state.ui.supersetOverrides = {};
+      }
+      const key = phaseCode + ':' + slotIdA + '+' + slotIdB;
+      this.state.ui.supersetOverrides[key] = !currentlyPaired;
+      this.save();
+    },
+
+    getSessionDurationMin: function (isoDate, isLive) {
+      const times = (this.state.ui && this.state.ui.sessionTimes) || {};
+      const entry = isoDate ? times[isoDate] : null;
+      if (!entry || !entry.firstAt) return 0;
+      const endMs = isLive ? Date.now() : (entry.lastAt || entry.firstAt);
+      const diffMin = Math.round((endMs - entry.firstAt) / 60000);
+      return Math.max(1, diffMin);
+    },
+
+    detectExercisePlateau: function (machineKey) {
+      if (!machineKey) return { isPlateau: false, count: 0 };
+      const logs = this.getEnrichedLogs();
+      const dailyBest = {};
+      logs.forEach(function (l) {
+        if (l.machineKey !== machineKey || l.setType !== 'Top Set') return;
+        if (String(l.readiness || '').toLowerCase() === 'high') return;
+        if (!l.date || !(l.score > 0)) return;
+        const cur = dailyBest[l.date];
+        if (!cur || l.score > cur.score) {
+          dailyBest[l.date] = { date: l.date, score: l.score, weight: l.weight, reps: l.reps };
+        }
+      });
+      const days = Object.values(dailyBest).sort(function (a, b) {
+        return String(a.date).localeCompare(String(b.date));
+      });
+      if (days.length < 4) return { isPlateau: false, count: 0 };
+      const last3 = days.slice(-3);
+      const earlier = days.slice(0, -3);
+      const earlierMaxScore = earlier.reduce(function (m, d) { return Math.max(m, d.score); }, 0);
+      const earlierMaxWeight = earlier.reduce(function (m, d) { return Math.max(m, d.weight); }, 0);
+      const earlierMaxReps = earlier.reduce(function (m, d) { return Math.max(m, d.reps); }, 0);
+
+      const brokeThrough = last3.some(function (d) {
+        return d.score > earlierMaxScore || d.weight > earlierMaxWeight || (d.weight >= earlierMaxWeight && d.reps > earlierMaxReps);
+      });
+      return brokeThrough ? { isPlateau: false, count: 0 } : { isPlateau: true, count: 3 };
+    },
+
     /**
      * Hybridní stav regenerace (48h / 72h+) pro Upper a Lower/Full Body + týdenní frekvence (bezpečné přes přelom roku!)
      * Zohledňuje jak silové tréninky, tak těžké vytrvalostní jednotky (VO2max F4 zatěžuje nohy & CNS).
@@ -1970,6 +2092,25 @@
       };
 
       this.state.data.strengthLogs.push(record);
+
+      // Automatický časovač délky dnešního tréninku (bez tlačítka Start; ořez na posledních 60 dní)
+      const todayStr = todayISO();
+      if (record.date === todayStr) {
+        if (!this.state.ui.sessionTimes || typeof this.state.ui.sessionTimes !== 'object') {
+          this.state.ui.sessionTimes = {};
+        }
+        const nowMs = Date.now();
+        const stEntry = this.state.ui.sessionTimes[todayStr];
+        if (!stEntry || !stEntry.firstAt) {
+          this.state.ui.sessionTimes[todayStr] = { firstAt: nowMs, lastAt: nowMs };
+        } else {
+          stEntry.lastAt = nowMs;
+        }
+        const cutoff = shiftDateISO(todayStr, -60);
+        Object.keys(this.state.ui.sessionTimes).forEach((dKey) => {
+          if (dKey < cutoff) delete this.state.ui.sessionTimes[dKey];
+        });
+      }
 
       // Zamknout vybraný cvik pro tento slot v dnešním tréninku (aby se nepřepnul při změně fitka)
       if (slotId && record.exerciseId) {

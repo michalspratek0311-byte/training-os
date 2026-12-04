@@ -12,6 +12,7 @@
     f4Cooldown: true,
     f4ReducedBlocks: false,
     phaseContextOpen: false,
+    expandedInlineExIds: {}, // { cardKey: true }
     extraExerciseIds: {}, // { 'F1': ['EX_12'], ... }
     iv: {
       running: false,
@@ -573,6 +574,56 @@
     });
   }
 
+  /* ==================== CHYTRÝ PAUZOVAČ PRO SUPERSÉRIE ==================== */
+
+  function triggerRestOrSuperset(ex, slotId, phaseCode, splitKey, savedMsg, undoRec, shouldStartRest) {
+    const startRestFlag = shouldStartRest !== false;
+    const undoAction = (undoRec && undoRec.id) ? {
+      label: 'Zpět',
+      onClick: function () {
+        TOS.deleteSet(undoRec.id);
+        TOS.restTimer.stop();
+        TOS.toast('Zápis série zrušen');
+      }
+    } : null;
+
+    if (slotId && phaseCode) {
+      const planSlots = TOS.getPlanSlotsForPhase(phaseCode);
+      const ssMap = TOS.getSupersetMapForPhase(phaseCode, planSlots);
+      const ss = ssMap[slotId];
+      if (ss && ss.role === 'A1' && ss.partnerSlotId) {
+        const today = TOS.todayISO();
+        const todayLogs = (TOS.state.data.strengthLogs || []).filter(function (l) {
+          return l.date === today && (!splitKey || !l.split || l.split === splitKey);
+        });
+        const a1Slot = planSlots.find(function (s) { return s.slotId === slotId; });
+        const a2Slot = planSlots.find(function (s) { return s.slotId === ss.partnerSlotId; });
+        const a1Ids = new Set(a1Slot ? TOS.getSlotVariants(a1Slot).map(function (v) { return v.id; }) : []);
+        if (ex && ex.id) a1Ids.add(ex.id);
+        const a2Ids = new Set(a2Slot ? TOS.getSlotVariants(a2Slot).map(function (v) { return v.id; }) : []);
+        const a2ActiveId = a2Slot ? TOS.getActiveExerciseIdForSlot(a2Slot) : '';
+        if (a2ActiveId) a2Ids.add(a2ActiveId);
+
+        const a1Sets = todayLogs.filter(function (l) {
+          return l.slotId ? l.slotId === slotId : (l.exerciseId && a1Ids.has(l.exerciseId));
+        }).length;
+        const a2Sets = todayLogs.filter(function (l) {
+          return l.slotId ? l.slotId === ss.partnerSlotId : (l.exerciseId && a2Ids.has(l.exerciseId));
+        }).length;
+
+        if (a2Sets < a1Sets) {
+          TOS.toast('Zapsáno ' + ss.label + ' → přesun na A2 (pauza až po A2)', 4500, undoAction);
+          return;
+        }
+      }
+    }
+
+    TOS.toast(savedMsg, undoAction ? 4500 : 2800, undoAction);
+    if (startRestFlag) {
+      TOS.restTimer.start(TOS.getRestForExercise(ex), 'PAUZA • ' + ex.name);
+    }
+  }
+
   /* ==================== MODÁLY PRO SILOVÉ LOGOVÁNÍ ==================== */
 
   function openLogSetModal(exercise, opts) {
@@ -616,7 +667,7 @@
       if (editLog) {
         return { weight: editLog.weight, reps: editLog.reps, rir: editLog.rir !== '' ? editLog.rir : '0', note: editLog.setupNote || '' };
       }
-      if (t === 'Top Set' && (o.presetWeight !== undefined || o.presetReps !== undefined)) {
+      if (t === setTypeInit && (o.presetWeight !== undefined || o.presetReps !== undefined)) {
         return {
           weight: o.presetWeight !== undefined ? Math.max(0, TOS.toNum(o.presetWeight)) : (lastTop ? lastTop.weight : 0),
           reps: o.presetReps !== undefined ? Math.max(1, Math.round(TOS.toNum(o.presetReps))) : (lastTop ? lastTop.reps : (isTime ? 45 : 8)),
@@ -639,7 +690,7 @@
     }
 
     const initVals = defaultValsForType(setTypeInit);
-    const defaultRest = (exercise.cnsPriority || 99) <= 7 ? TOS.state.settings.restCompound : TOS.state.settings.restIso;
+    const defaultRest = TOS.getRestForExercise(exercise);
 
     let html =
       '<div class="row-wrap" style="margin-bottom:10px">' +
@@ -964,7 +1015,8 @@
           TOS.toast('Série upravena');
         } else {
           const splitKey = TOS.phaseIdxToSplitKey(TOS.state.ui.currentPhaseIdx) || exercise.split || 'Upper';
-          TOS.logSet({
+          const phaseCode = TOS.phaseIdxToCode(TOS.state.ui.currentPhaseIdx);
+          const savedRec = TOS.logSet({
             date: TOS.todayISO(),
             gymId: gymId,
             split: splitKey,
@@ -981,10 +1033,8 @@
           });
           const startRest = bodyEl.querySelector('#m-start-rest');
           TOS.closeModal();
-          TOS.toast('Zapsáno: ' + (isTime ? (w > 0 ? ('+' + w + ' kg × ' + r + ' s') : ('Výdrž ' + r + ' s')) : (w > 0 ? (w + ' kg × ' + r) : ('BW × ' + r))));
-          if (startRest && startRest.checked) {
-            TOS.restTimer.start(defaultRest, 'PAUZA • ' + exercise.name);
-          }
+          const savedMsg = 'Zapsáno: ' + (isTime ? (w > 0 ? ('+' + w + ' kg × ' + r + ' s') : ('Výdrž ' + r + ' s')) : (w > 0 ? (w + ' kg × ' + r) : ('BW × ' + r)));
+          triggerRestOrSuperset(exercise, o.slotId || '', phaseCode, splitKey, savedMsg, savedRec, !!(startRest && startRest.checked));
         }
       });
 
@@ -1601,34 +1651,54 @@
     const o = opts || {};
     const slot = o.slot || null;
     const variantsCount = o.variantsCount || 0;
+    const supersetInfo = o.supersetInfo || null;
+    const nextSlot = o.nextSlot || null;
+    const phaseCode = o.phaseCode || '';
     const today = TOS.todayISO();
     const activeGym = TOS.getActiveGym();
     const gymName = ex.resistanceType === 'Volna_Vaha' ? '' : (ex.gymName || (activeGym ? activeGym.name : ''));
     const mKey = TOS.computeMachineKey(ex.resistanceType, gymName, ex.name);
     const exTodaySets = o.todaySets || [];
     const lastTop = TOS.getLastSetForMachine(mKey, 'Top Set', today);
+    const lastBack = TOS.getLastSetForMachine(mKey, 'Back-off Set', today);
     const bestPR = TOS.getBestPRForMachine(mKey);
+    const isTime = TOS.isTimeExercise(ex, slot);
+    const cardKey = (slot ? slot.slotId + '__' : '') + (ex.id || mKey);
+    const plateau = TOS.detectExercisePlateau(mKey);
 
     const targetSets = slot && TOS.toNum(slot.targetSets) > 0
       ? Math.max(1, Math.round(TOS.toNum(slot.targetSets)))
       : TOS.parseTargetSetsCount(ex.targetSetsReps);
     const doneSets = exTodaySets.length;
     const cardStateCls = doneSets >= targetSets ? 'done' : (doneSets > 0 ? 'partial' : '');
+    const ssCls = supersetInfo ? (supersetInfo.role === 'A1' ? ' superset-a1' : ' superset-a2') : '';
     const slotAttr = slot ? (' data-slot-id="' + TOS.esc(slot.slotId) + '"') : '';
 
     const dpTarget = doneSets === 0 ? TOS.computeDoubleProgressionTarget(slot, ex, lastTop, TOS.state.ui.readiness) : null;
+    const showInline = !isTime && (doneSets < targetSets || !!local.expandedInlineExIds[cardKey]);
+
     const gymBadgeHtml =
       '<span class="badge ' + (ex.resistanceType === 'Volna_Vaha' ? 'badge-purple' : 'badge-blue') + '">' +
         (ex.resistanceType === 'Volna_Vaha' ? 'Volná váha' : TOS.esc(ex.gymName || 'Stroj')) +
       '</span>';
 
-    let html = '<div class="ex-card ' + cardStateCls + '">';
+    let ssBtnHtml = '';
+    if (slot && phaseCode) {
+      if (supersetInfo && supersetInfo.role === 'A1') {
+        ssBtnHtml = '<button type="button" class="ss-link-btn active" data-ss-toggle="1" data-ss-phase="' + TOS.esc(phaseCode) + '" data-ss-a="' + TOS.esc(slot.slotId) + '" data-ss-b="' + TOS.esc(supersetInfo.partnerSlotId) + '" data-ss-paired="1" title="Zrušit supersérii" aria-label="Zrušit supersérii">⛓</button>';
+      } else if (!supersetInfo && nextSlot) {
+        ssBtnHtml = '<button type="button" class="ss-link-btn" data-ss-toggle="1" data-ss-phase="' + TOS.esc(phaseCode) + '" data-ss-a="' + TOS.esc(slot.slotId) + '" data-ss-b="' + TOS.esc(nextSlot.slotId) + '" data-ss-paired="0" title="Spárovat jako supersérii s dalším slotem" aria-label="Spárovat jako supersérii">⛓</button>';
+      }
+    }
+
+    let html = '<div class="ex-card ' + cardStateCls + ssCls + '">';
 
     if (slot) {
       const presc = (slot.targetSets ? (slot.targetSets + ' × ') : '') + (slot.targetReps || '');
       html +=
         '<div class="slot-head">' +
-          '<div class="row-wrap">' +
+          '<div class="row-wrap" style="flex:1">' +
+            (supersetInfo ? '<span class="badge badge-ss">' + TOS.esc(supersetInfo.label) + '</span>' : '') +
             '<span class="slot-title">' + TOS.esc(slot.slotName || slot.slotId) + '</span>' +
             (presc.trim() ? '<span class="badge">' + TOS.esc(presc.trim()) + '</span>' : '') +
             (slot.targetRir ? '<span class="badge">' + TOS.esc(slot.targetRir) + '</span>' : '') +
@@ -1637,6 +1707,7 @@
               ? '<span class="badge ' + (doneSets >= targetSets ? 'badge-green' : 'badge-blue') + '">' + doneSets + '/' + targetSets + (doneSets >= targetSets ? ' ✓' : '') + '</span>'
               : '') +
           '</div>' +
+          ssBtnHtml +
         '</div>';
     }
 
@@ -1656,20 +1727,82 @@
           ) : '') +
           '<div class="row-wrap" style="gap:6px">' +
             '<span style="font-weight:700;font-size:15.5px">' + TOS.esc(ex.name) + '</span>' +
+            (plateau && plateau.isPlateau ? '<span class="badge badge-plateau" title="3 tréninky bez posunu — zvaž přepnutí varianty ⇄ nebo deload">Plateau 3×</span>' : '') +
             (slot
               ? '<button type="button" class="btn-swap-variant" data-swap-slot="' + TOS.esc(slot.slotId) + '" aria-label="Přepnout variantu cviku" title="Přepnout variantu cviku">' + (variantsCount > 1 ? ('⇄ ' + variantsCount) : '⇄') + '</button>'
               : '') +
           '</div>' +
         '</div>' +
-        '<div class="row" style="flex:0 0 auto">' +
-          (dpTarget
-            ? '<button type="button" class="btn btn-sm btn-ghost" data-log-ex="' + TOS.esc(ex.id) + '"' + slotAttr + ' aria-label="Zapsat vlastní sérii" title="Zapsat vlastní sérii" style="min-width:34px;padding:4px 10px;font-size:16px;font-weight:800">+</button>'
-            : '<button type="button" class="btn btn-sm btn-primary" data-log-ex="' + TOS.esc(ex.id) + '"' + slotAttr + '>+ Série</button>') +
-        '</div>' +
+        (!showInline ? (
+          '<div class="row" style="flex:0 0 auto">' +
+            (!isTime && doneSets >= targetSets
+              ? '<button type="button" class="btn btn-sm btn-ghost" data-expand-inline="' + TOS.esc(cardKey) + '">+ Série</button>'
+              : (dpTarget
+                ? '<button type="button" class="btn btn-sm btn-ghost" data-log-ex="' + TOS.esc(ex.id) + '"' + slotAttr + ' aria-label="Zapsat vlastní sérii" title="Zapsat vlastní sérii" style="min-width:34px;padding:4px 10px;font-size:16px;font-weight:800">+</button>'
+                : '<button type="button" class="btn btn-sm btn-primary" data-log-ex="' + TOS.esc(ex.id) + '"' + slotAttr + '>+ Série</button>')) +
+          '</div>'
+        ) : '') +
       '</div>';
 
-    // Chytrý cíl pro dnešní Top Set (Double Progression) + 1-tap rychlý zápis
-    if (dpTarget) {
+    // Inline 1řádkový rychlý zápis (pro neizometrické cviky) nebo klasický Double Progression banner (pro izometrii)
+    if (showInline) {
+      const hasTopToday = exTodaySets.some(function (x) { return x.setType === 'Top Set'; });
+      const lastTopToday = exTodaySets.filter(function (x) { return x.setType === 'Top Set'; }).slice(-1)[0] || null;
+      let liveRampWeight = null;
+      if (window.TOSWarmup) {
+        const dailyWu = window.TOSWarmup.loadDailyState();
+        if (dailyWu.targetWeights && dailyWu.targetWeights[cardKey] !== undefined && dailyWu.targetWeights[cardKey] !== '') {
+          liveRampWeight = Math.max(0, TOS.toNum(dailyWu.targetWeights[cardKey]));
+        }
+      }
+      const bw = Math.max(0, TOS.toNum(TOS.state.settings.bodyWeightKg || TOS.state.settings.bodyweight || 96));
+      const isBwNamed = TOS.isWeightedBodyweightName(ex.name, ex.resistanceType);
+
+      let ilType = 'Top Set';
+      let ilBadgeLbl = 'Top';
+      let ilBadgeCls = 'badge-gold';
+      let ilW = 0;
+      let ilR = 8;
+      let ilRir = '1';
+
+      if (!hasTopToday) {
+        ilW = (liveRampWeight !== null && liveRampWeight > 0)
+          ? liveRampWeight
+          : (dpTarget ? dpTarget.weight : (lastTop ? lastTop.weight : 0));
+        ilR = dpTarget ? dpTarget.reps : (lastTop ? lastTop.reps : 8);
+        ilRir = dpTarget ? String(dpTarget.rir) : (lastTop && lastTop.rir !== '' ? String(lastTop.rir) : '1');
+      } else {
+        ilType = 'Back-off Set';
+        ilBadgeLbl = 'BO';
+        ilBadgeCls = 'badge-blue';
+        ilW = (lastTopToday && lastTopToday.weight > 0)
+          ? TOS.computeBackoffWeight(lastTopToday.weight, isBwNamed, bw)
+          : (lastBack ? lastBack.weight : 0);
+        ilR = lastTopToday
+          ? Math.max(1, Math.round(TOS.toNum(lastTopToday.reps) || 8) + 2)
+          : (lastBack ? lastBack.reps : 10);
+        ilRir = '1';
+      }
+
+      if (dpTarget) {
+        html += '<div class="il-dp-hint small tabular">🎯 Cíl: <strong>' + TOS.esc(dpTarget.label) + '</strong></div>';
+      }
+
+      html +=
+        '<div class="inline-logger" data-il-card="' + TOS.esc(cardKey) + '" data-il-ex="' + TOS.esc(ex.id) + '" data-il-slot="' + TOS.esc(slot ? slot.slotId : '') + '" data-il-type="' + TOS.esc(ilType) + '">' +
+          '<span class="badge ' + ilBadgeCls + ' il-type-badge">' + ilBadgeLbl + '</span>' +
+          '<input type="number" step="0.5" min="0" class="il-input il-w tabular" value="' + ilW + '" aria-label="Váha (kg)" placeholder="kg">' +
+          '<span class="il-x">×</span>' +
+          '<input type="number" step="1" min="1" class="il-input il-r tabular" value="' + ilR + '" aria-label="Opakování" placeholder="op.">' +
+          '<select class="il-rir tabular" aria-label="RIR">' +
+            ['0', '1', '2', '3'].map(function (v) {
+              return '<option value="' + v + '"' + (String(ilRir) === v ? ' selected' : '') + '>RIR ' + v + '</option>';
+            }).join('') +
+          '</select>' +
+          '<button type="button" class="btn btn-sm btn-green il-ok" data-il-save="1" title="Zapsat sérii" aria-label="Zapsat sérii">✓</button>' +
+          '<button type="button" class="btn btn-sm btn-ghost il-more" data-il-more="1" title="Plný modál (poznámka, kotouče)" aria-label="Plný modál">⋯</button>' +
+        '</div>';
+    } else if (dpTarget) {
       html +=
         '<div class="row" style="gap:6px;margin-top:8px">' +
           '<button type="button" class="dp-target-btn tabular" style="flex:1;margin-top:0" data-dp-ex="' + TOS.esc(ex.id) + '"' + slotAttr +
@@ -1775,7 +1908,7 @@
                 (s.setupNote && s.setupNote !== ex.machineSetup ? '<div class="small muted" style="width:100%">📝 ' + TOS.esc(s.setupNote) + '</div>' : '') +
               '</div>'
             ) : '') +
-            (isLastTop ? (
+            (isLastTop && !showInline ? (
               '<div class="sets-actions">' +
                 (showQuickBo ? '<button type="button" class="btn btn-sm btn-green tabular" data-backoff-quick="' + TOS.esc(ex.id) + '"' + slotAttr + ' data-bo-w="' + boW + '" data-bo-r="' + boR + '" title="Rychle zapsat Back-off −15 %">✓ ' + boW + '×' + boR + '</button>' : '') +
                 '<button type="button" class="btn btn-sm" data-backoff-ex="' + TOS.esc(ex.id) + '"' + slotAttr + '>+ Back-off</button>' +
@@ -1826,8 +1959,9 @@
       // ===== REŽIM TRÉNINKOVÝCH SLOTŮ (Plan_Sloty) =====
       html += '<div class="section-label">Tréninkové sloty (' + planSlots.length + ') • Řazeno podle pořadí</div>';
       const claimedLogIds = new Set();
+      const supersetMap = TOS.getSupersetMapForPhase(phaseCode, planSlots);
 
-      planSlots.forEach(function (slot) {
+      planSlots.forEach(function (slot, slotIdx) {
         const activeExId = TOS.getActiveExerciseIdForSlot(slot);
         const variants = TOS.getSlotVariants(slot);
         const ex = TOS.getCatalogById(activeExId) || variants[0] || {
@@ -1858,7 +1992,10 @@
         html += renderExerciseCardHtml(ex, {
           slot: slot,
           variantsCount: variants.length,
-          todaySets: slotTodaySets
+          todaySets: slotTodaySets,
+          supersetInfo: supersetMap[slot.slotId] || null,
+          nextSlot: planSlots[slotIdx + 1] || null,
+          phaseCode: phaseCode
         });
       });
 
@@ -2358,6 +2495,8 @@
         '<button type="button" id="btn-sum-close" class="btn btn-ghost btn-block">Zavřít</button>';
     }
 
+    const sessionDurMin = TOS.getSessionDurationMin(targetDate, mode === 'finish');
+
     const html =
       metaBadgesHtml +
       '<div class="grid-3" style="margin-bottom:12px">' +
@@ -2366,7 +2505,9 @@
         '<div class="stat-box"><div class="stat-val" style="color:var(--gold)">' + sessionPRs + '</div><div class="stat-lbl">' + (mode === 'history' ? 'PR dne' : 'Nových PR') + '</div></div>' +
       '</div>' +
       '<div class="setup-box" style="margin-top:0;margin-bottom:12px">' +
-        '<div><strong>Celková tonáž:</strong> <span class="tabular">' + Math.round(sessionTon).toLocaleString('cs-CZ') + ' kg</span></div>' +
+        '<div><strong>Celková tonáž:</strong> <span class="tabular">' + Math.round(sessionTon).toLocaleString('cs-CZ') + ' kg</span>' +
+          (sessionDurMin > 0 ? (' • <span class="tabular" style="color:var(--accent-2);font-weight:700">⏱ ' + sessionDurMin + ' min</span>') : '') +
+        '</div>' +
         (diffPct !== null
           ? '<div style="margin-top:3px">Oproti minulému ' + TOS.esc(firstSplit) + ' (' + TOS.formatDateShortCZ(prevSplitDate) + '): ' +
             '<strong style="color:' + (diffPct >= 0 ? 'var(--green)' : 'var(--gold)') + '">' + (diffPct >= 0 ? '+' : '') + diffPct + ' %</strong></div>'
@@ -2600,11 +2741,12 @@
         : (totalPlannedEx * 2);
       const doneExCount = new Set(todayLogs.map(function (l) { return l.slotId || l.exerciseId || l.machineKey; })).size;
       const progPct = totalPlannedSets > 0 ? Math.min(100, Math.round((todayLogs.length / totalPlannedSets) * 100)) : 0;
+      const liveDurMin = todayLogs.length > 0 ? TOS.getSessionDurationMin(today, true) : 0;
 
       if (totalPlannedEx > 0 || todayLogs.length > 0) {
         phaseProgHtml =
           '<div class="row-between small tabular" style="margin-top:6px;margin-bottom:4px">' +
-            '<span class="muted">' + doneExCount + '/' + Math.max(doneExCount, totalPlannedEx) + ' cviků • ' + todayLogs.length + (totalPlannedSets > 0 ? ('/' + totalPlannedSets) : '') + ' sér.</span>' +
+            '<span class="muted">' + doneExCount + '/' + Math.max(doneExCount, totalPlannedEx) + ' cviků • ' + todayLogs.length + (totalPlannedSets > 0 ? ('/' + totalPlannedSets) : '') + ' sér.' + (liveDurMin > 0 ? (' • ⏱ ' + liveDurMin + ' min') : '') + '</span>' +
             '<span style="color:var(--green);font-weight:700">' + Math.round(todayTonnage).toLocaleString('cs-CZ') + ' kg' + (todayUniquePRs > 0 ? (' • ' + todayUniquePRs + ' PR') : '') + '</span>' +
           '</div>' +
           '<div class="hbar-track" style="height:4px"><div class="hbar-fill" style="width:' + progPct + '%;background:' + (progPct >= 100 ? 'var(--green)' : 'var(--accent)') + '"></div></div>';
@@ -2938,19 +3080,99 @@
           rir: rir,
           setupNote: ''
         });
-        const defaultRest = (ex.cnsPriority || 99) <= 7 ? TOS.state.settings.restCompound : TOS.state.settings.restIso;
         const toastMsg = isTime
           ? ('1-tap zapsáno: ' + (w > 0 ? ('+' + w + ' kg × ' + r + ' s') : ('Výdrž ' + r + ' s')) + ' (RIR ' + rir + ')')
           : ('1-tap zapsáno: ' + (w > 0 ? (w + ' kg × ' + r) : ('BW × ' + r)) + ' (RIR ' + rir + ')');
-        TOS.toast(toastMsg, 4500, savedRec && savedRec.id ? {
-          label: 'Zpět',
-          onClick: function () {
-            TOS.deleteSet(savedRec.id);
-            TOS.restTimer.stop();
-            TOS.toast('1-tap zápis zrušen');
-          }
-        } : null);
-        TOS.restTimer.start(defaultRest, 'PAUZA • ' + ex.name);
+        triggerRestOrSuperset(ex, slotId, phaseCode, splitForSet, toastMsg, savedRec, true);
+      });
+    });
+
+    // Inline rychlý zápis sérií přímo na kartě cviku
+    container.querySelectorAll('[data-expand-inline]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        const ck = btn.dataset.expandInline;
+        if (ck) {
+          local.expandedInlineExIds[ck] = true;
+          renderWorkout(container);
+        }
+      });
+    });
+
+    container.querySelectorAll('[data-il-save]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        const row = btn.closest('.inline-logger');
+        if (!row) return;
+        const ex = TOS.getCatalogById(row.dataset.ilEx);
+        if (!ex) return;
+        const slotId = row.dataset.ilSlot || '';
+        const setType = row.dataset.ilType || 'Top Set';
+        const cardKey = row.dataset.ilCard || '';
+        const wIn = row.querySelector('.il-w');
+        const rIn = row.querySelector('.il-r');
+        const rirSel = row.querySelector('.il-rir');
+        const w = Math.max(0, TOS.toNum(wIn ? wIn.value : 0));
+        const r = Math.max(1, Math.round(TOS.toNum(rIn ? rIn.value : 8) || 1));
+        const rir = rirSel ? String(rirSel.value) : '1';
+        const activeGym = TOS.getActiveGym();
+        const gymId = ex.resistanceType === 'Volna_Vaha'
+          ? (activeGym ? activeGym.id : '')
+          : (ex.gymId || (activeGym ? activeGym.id : ''));
+        const splitForSet = splitKey || ex.split || 'Upper';
+
+        if (cardKey && local.expandedInlineExIds[cardKey]) {
+          delete local.expandedInlineExIds[cardKey];
+        }
+
+        const savedRec = TOS.logSet({
+          date: TOS.todayISO(),
+          gymId: gymId,
+          split: splitForSet,
+          muscle: ex.muscle,
+          slotId: slotId,
+          exerciseId: ex.id,
+          exerciseName: ex.name,
+          metricType: 'reps',
+          setType: setType,
+          weight: w,
+          reps: r,
+          rir: rir,
+          setupNote: ''
+        });
+        const labelShort = setType === 'Back-off Set' ? 'BO' : 'Top';
+        const toastMsg = labelShort + ' zapsáno: ' + (w > 0 ? (w + ' kg × ' + r) : ('BW × ' + r)) + ' (RIR ' + rir + ')';
+        triggerRestOrSuperset(ex, slotId, phaseCode, splitForSet, toastMsg, savedRec, true);
+      });
+    });
+
+    container.querySelectorAll('[data-il-more]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        const row = btn.closest('.inline-logger');
+        if (!row) return;
+        const ex = TOS.getCatalogById(row.dataset.ilEx);
+        if (!ex) return;
+        const wIn = row.querySelector('.il-w');
+        const rIn = row.querySelector('.il-r');
+        const rirSel = row.querySelector('.il-rir');
+        openLogSetModal(ex, {
+          setType: row.dataset.ilType || 'Top Set',
+          slotId: row.dataset.ilSlot || '',
+          presetWeight: wIn ? TOS.toNum(wIn.value) : undefined,
+          presetReps: rIn ? TOS.toNum(rIn.value) : undefined,
+          presetRir: rirSel ? String(rirSel.value) : '1'
+        });
+      });
+    });
+
+    // Párování / rozpárování supersérií jedním klikem
+    container.querySelectorAll('[data-ss-toggle]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        const ph = btn.dataset.ssPhase || phaseCode;
+        const aId = btn.dataset.ssA;
+        const bId = btn.dataset.ssB;
+        const isPaired = btn.dataset.ssPaired === '1';
+        TOS.toggleSupersetPair(ph, aId, bId, isPaired);
+        renderWorkout(container);
+        TOS.toast(isPaired ? 'Supersérie zrušena' : 'Spárováno jako supersérie (A1/A2)');
       });
     });
 
@@ -2973,12 +3195,14 @@
         const gymId = ex.resistanceType === 'Volna_Vaha'
           ? (activeGym ? activeGym.id : '')
           : (ex.gymId || (activeGym ? activeGym.id : ''));
+        const slotId = btn.dataset.slotId || '';
+        const splitForSet = splitKey || ex.split || 'Upper';
         const savedRec = TOS.logSet({
           date: TOS.todayISO(),
           gymId: gymId,
-          split: splitKey || ex.split || 'Upper',
+          split: splitForSet,
           muscle: ex.muscle,
-          slotId: btn.dataset.slotId || '',
+          slotId: slotId,
           exerciseId: ex.id,
           exerciseName: ex.name,
           metricType: 'reps',
@@ -2988,16 +3212,7 @@
           rir: '1',
           setupNote: ''
         });
-        const defaultRest = (ex.cnsPriority || 99) <= 7 ? TOS.state.settings.restCompound : TOS.state.settings.restIso;
-        TOS.toast('1-tap Back-off: ' + w + ' kg × ' + r + ' (RIR 1)', 4500, savedRec && savedRec.id ? {
-          label: 'Zpět',
-          onClick: function () {
-            TOS.deleteSet(savedRec.id);
-            TOS.restTimer.stop();
-            TOS.toast('1-tap Back-off zrušen');
-          }
-        } : null);
-        TOS.restTimer.start(defaultRest, 'PAUZA • ' + ex.name);
+        triggerRestOrSuperset(ex, slotId, phaseCode, splitForSet, '1-tap Back-off: ' + w + ' kg × ' + r + ' (RIR 1)', savedRec, true);
       });
     });
 

@@ -590,21 +590,52 @@
           : '') +
       '</div>';
 
-    // Týdenní vytrvalostní objem (posledních 8 týdnů)
+    // Týdenní vytrvalostní objem (posledních 8 týdnů) + 28denní polarizace 80/20 a Load
+    const vt1 = TOS.toNum(TOS.state.settings.vt1 || 135);
+    let polLowMin = 0;
+    let polHighMin = 0;
+    let polLoad28 = 0;
     const wkMap = {};
     volActs.forEach(function (a) {
       if (!a.date) return;
+      const dAgo = TOS.daysBetween(a.date, today);
+      if (dAgo !== null && dAgo >= 0 && dAgo < 28) {
+        const phUp = String(a.phase || '').toUpperCase();
+        const isHigh = phUp === 'F4' || (a.bucket === 'vo2' && phUp !== 'F5') || (a.avgHr > 0 && a.avgHr > (vt1 + 15));
+        if (isHigh) polHighMin += a.durationMin || 0;
+        else polLowMin += a.durationMin || 0;
+        if (a.load > 0) polLoad28 += a.load;
+      }
       const wk = TOS.getISOWeekInfo(a.date).key;
       if (!wk) return;
-      if (!wkMap[wk]) wkMap[wk] = { key: wk, mins: 0, count: 0, vo2: 0 };
+      if (!wkMap[wk]) wkMap[wk] = { key: wk, mins: 0, count: 0, vo2: 0, load: 0 };
       wkMap[wk].mins += a.durationMin || 0;
       wkMap[wk].count++;
+      if (a.load > 0) wkMap[wk].load += a.load;
       if (String(a.type || '').toLowerCase().indexOf('vo2') !== -1 || a.phase === 'F4') wkMap[wk].vo2++;
     });
     const weeks = Object.values(wkMap).sort(function (a, b) { return a.key.localeCompare(b.key); }).slice(-8);
     const maxMins = weeks.reduce(function (m, w) { return Math.max(m, w.mins); }, 1);
+    const polTotalMin = polLowMin + polHighMin;
+    const polLowPct = polTotalMin > 0 ? Math.round((polLowMin / polTotalMin) * 100) : 0;
+    const polHighPct = polTotalMin > 0 ? (100 - polLowPct) : 0;
 
     html += '<div class="card"><h3 class="card-title" style="margin-bottom:10px">Týdenní vytrvalostní objem</h3>';
+    if (polTotalMin > 0) {
+      html +=
+        '<div class="pol-box">' +
+          '<div class="row-between small tabular">' +
+            '<span class="muted">Polarizace 28 dní (cíl ~80/20)</span>' +
+            '<span><strong style="color:var(--green)">' + polLowPct + ' % Z1–Z2</strong> • <strong style="color:#f97316">' + polHighPct + ' % Intenzita</strong>' +
+              (polLoad28 > 0 ? (' • Load ' + Math.round(polLoad28)) : '') +
+            '</span>' +
+          '</div>' +
+          '<div class="pol-bar">' +
+            '<div class="pol-low" style="width:' + polLowPct + '%"></div>' +
+            '<div class="pol-high" style="width:' + polHighPct + '%"></div>' +
+          '</div>' +
+        '</div>';
+    }
     if (!weeks.length) {
       html += '<div class="small muted">Zatím nejsou zapsané žádné vytrvalostní aktivity (F2 / F4 / F5).</div>';
     } else {
@@ -614,7 +645,10 @@
           '<div class="hbar-row">' +
             '<div class="hbar-head">' +
               '<strong>' + TOS.esc(w.key) + '</strong>' +
-              '<span class="tabular"><strong>' + w.mins + ' min</strong> (' + w.count + '×)' + (w.vo2 ? (' • ' + w.vo2 + '× VO2') : '') + '</span>' +
+              '<span class="tabular"><strong>' + w.mins + ' min</strong> (' + w.count + '×)' +
+                (w.vo2 ? (' • ' + w.vo2 + '× VO2') : '') +
+                (w.load > 0 ? (' • Load ' + Math.round(w.load)) : '') +
+              '</span>' +
             '</div>' +
             '<div class="hbar-track"><div class="hbar-fill" style="width:' + pct + '%;background:' + (w.mins >= 120 ? 'var(--green)' : 'var(--gold)') + '"></div></div>' +
           '</div>';
@@ -1719,6 +1753,9 @@
         '<div class="field"><label id="ed-sr-lbl">' + (curMetric === 'time' ? 'Cílové série × čas' : 'Cílové série × op.') + '</label><input id="ed-sr" class="input" value="' + TOS.esc(ex.targetSetsReps || '') + '"></div>' +
         '<div class="field"><label>Cílové RIR</label><input id="ed-rir" class="input" value="' + TOS.esc(ex.targetRir || '') + '"></div>' +
       '</div>' +
+      '<div class="field"><label>Vlastní pauza (s) <span class="muted">(lokálně pro tento cvik)</span></label>' +
+        '<input id="ed-rest" class="input tabular" type="number" min="0" step="5" value="' + TOS.esc((TOS.state.settings.exerciseRestSec || {})[ex.id] || '') + '" placeholder="Výchozí (' + (((ex.cnsPriority !== undefined ? ex.cnsPriority : 99) <= 7) ? (TOS.state.settings.restCompound || 150) : (TOS.state.settings.restIso || 75)) + ' s)">' +
+      '</div>' +
       '<div class="field"><label>Biomechanická poznámka</label><textarea id="ed-bio" class="textarea">' + TOS.esc(ex.biomechanics || '') + '</textarea></div>' +
       '<div class="field"><label>Bezpečnostní protokol</label><input id="ed-safe" class="input" value="' + TOS.esc(ex.safetyProtocol || '') + '"></div>' +
       '<button type="button" id="ed-save" class="btn btn-green btn-block" style="margin-bottom:8px">Uložit změny do katalogu</button>' +
@@ -1772,6 +1809,8 @@
           biomechanics: bodyEl.querySelector('#ed-bio').value.trim(),
           safetyProtocol: bodyEl.querySelector('#ed-safe').value.trim()
         });
+        const restIn = bodyEl.querySelector('#ed-rest');
+        if (restIn) TOS.setRestForExercise(ex.id, restIn.value);
         TOS.closeModal();
         TOS.toast('Katalog aktualizován');
       });
