@@ -341,6 +341,31 @@
         }).join('') +
       '</div>';
 
+    let quickChipsHtml = '';
+    if (!compact && heatMap) {
+      const chipSeen = {};
+      const activeZids = Object.keys(heatMap)
+        .filter(function (zid) { return heatMap[zid] && heatMap[zid].score > 0; })
+        .sort(function (a, b) { return (heatMap[b].score || 0) - (heatMap[a].score || 0); });
+      const smallZids = ['tibialis', 'adductors', 'forearms', 'calves'];
+      const chipZids = [];
+      activeZids.concat(smallZids).forEach(function (zid) {
+        if (!chipSeen[zid] && heatMap[zid]) {
+          chipSeen[zid] = true;
+          chipZids.push(zid);
+        }
+      });
+      if (chipZids.length) {
+        quickChipsHtml = '<div class="bm-quick-chips">' + chipZids.map(function (zid) {
+          const z = heatMap[zid];
+          const isSel = selectedZone === zid;
+          return '<button type="button" class="bm-zone-chip' + (isSel ? ' bm-active' : '') + '" data-bm-zone="' + zid + '">' +
+            TOS.esc(z.label) + (z.score > 0 ? (' <span class="tabular">' + fmtCZ(z.score) + '</span>') : '') +
+          '</button>';
+        }).join('') + '</div>';
+      }
+    }
+
     return (
       '<div class="bm-wrap' + (compact ? ' bm-compact' : '') + '">' +
         '<div class="bm-grid">' +
@@ -354,6 +379,7 @@
           '</div>' +
         '</div>' +
         legendHtml +
+        quickChipsHtml +
         '<div id="' + TOS.esc(detailId) + '">' + renderZoneDetailHtml(heatMap, selectedZone) + '</div>' +
       '</div>'
     );
@@ -362,12 +388,14 @@
   function bindBodyMapInteractions(rootEl, heatMap, detailId, onSelect) {
     if (!rootEl) return;
     rootEl.querySelectorAll('[data-bm-zone]').forEach(function (el) {
-      el.addEventListener('keydown', function (ev) {
-        if (ev.key === 'Enter' || ev.key === ' ') {
-          ev.preventDefault();
-          el.dispatchEvent(new MouseEvent('click', { bubbles: true }));
-        }
-      });
+      if (el.tagName !== 'BUTTON') {
+        el.addEventListener('keydown', function (ev) {
+          if (ev.key === 'Enter' || ev.key === ' ') {
+            ev.preventDefault();
+            el.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+          }
+        });
+      }
       el.addEventListener('click', function () {
         const clickedId = el.getAttribute('data-bm-zone');
         const wasActive = el.classList.contains('bm-active');

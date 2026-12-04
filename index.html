@@ -57,6 +57,7 @@
       <div class="ft-actions">
         <button type="button" class="ft-btn ft-delta" data-timer-delta="-15">-15s</button>
         <button type="button" class="ft-btn ft-delta" data-timer-delta="30">+30s</button>
+        <button type="button" class="ft-btn ft-iv-pause" id="ft-iv-pause">Pauza</button>
         <button type="button" class="ft-btn ft-stop" id="ft-stop">Stop</button>
       </div>
     </div>
@@ -120,12 +121,14 @@
   <script>
     if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
       window.addEventListener('load', function () {
+        let swToastShown = false;
         navigator.serviceWorker.register('./sw.js').then(function (reg) {
           reg.addEventListener('updatefound', function () {
             const newWorker = reg.installing;
             if (!newWorker) return;
             newWorker.addEventListener('statechange', function () {
-              if (newWorker.state === 'installed' && navigator.serviceWorker.controller) {
+              if (newWorker.state === 'installed' && navigator.serviceWorker.controller && !swToastShown) {
+                swToastShown = true;
                 if (window.TOS) {
                   window.TOS.toast('Nová verze aplikace je připravena.', 8000, {
                     label: 'Obnovit',

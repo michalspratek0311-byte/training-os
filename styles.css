@@ -40,6 +40,9 @@ html, body {
   line-height: 1.45;
   overscroll-behavior-y: none;
 }
+body {
+  overflow-x: clip;
+}
 
 button, input, select, textarea {
   font: inherit;
@@ -702,6 +705,16 @@ button, input, select, textarea {
 .floating-timer.ft-interval-mode .ft-delta {
   display: none;
 }
+.ft-iv-pause {
+  display: none;
+}
+.floating-timer.ft-interval-mode .ft-iv-pause {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-color: rgba(245, 158, 11, 0.5);
+  color: #fcd34d;
+}
 .ft-label {
   display: block;
   font-size: 10.5px;
@@ -875,6 +888,7 @@ button, input, select, textarea {
   max-width: 640px;
   max-height: 88vh;
   overflow-y: auto;
+  overscroll-behavior: contain;
   background: var(--surface);
   border-top: 1px solid var(--border);
   border-radius: 18px 18px 0 0;
@@ -1190,6 +1204,35 @@ details[open] > summary::before {
   border-radius: 8px;
   background: var(--surface-2);
   border: 1px solid var(--border);
+}
+.bm-quick-chips {
+  display: flex;
+  gap: 5px;
+  overflow-x: auto;
+  padding: 2px 0 6px;
+  margin-bottom: 6px;
+  scrollbar-width: none;
+}
+.bm-quick-chips::-webkit-scrollbar { display: none; }
+.bm-zone-chip {
+  flex: 0 0 auto;
+  min-height: 30px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text-muted);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.bm-zone-chip.bm-active {
+  border-color: #ff8a73;
+  background: rgba(255, 138, 115, 0.16);
+  color: var(--text);
 }
 
 /* ===== Vestavěné stopky pro izometrické cviky ===== */

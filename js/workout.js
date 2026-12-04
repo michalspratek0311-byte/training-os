@@ -405,8 +405,12 @@
       const step = local.iv.steps[local.iv.stepIdx] || { name: '' };
       return {
         label: (local.iv.paused ? 'PAUZA • ' : '') + local.iv.ownerPhase + ' • ' + step.name,
-        timeText: formatMMSS(Math.ceil(getIvRemainingMs() / 1000))
+        timeText: formatMMSS(Math.ceil(getIvRemainingMs() / 1000)),
+        paused: !!local.iv.paused
       };
+    },
+    togglePause: function () {
+      togglePauseIntervalTimer();
     },
     focusTimer: function () {
       if (local.iv.ownerPhase === 'F4') TOS.state.ui.currentPhaseIdx = 3;

@@ -247,6 +247,7 @@
         strengthLogs: [],
         activityLogs: [],
         wellnessLogs: [],
+        weightHistory: [],
         latestWellness: null,
         big3Dates: []
       },
@@ -280,6 +281,7 @@
         strengthLogs: Array.isArray(pData.strengthLogs) ? pData.strengthLogs : [],
         activityLogs: Array.isArray(pData.activityLogs) ? pData.activityLogs : [],
         wellnessLogs: rawWellness,
+        weightHistory: Array.isArray(pData.weightHistory) ? pData.weightHistory : [],
         latestWellness: rawLatestWellness,
         big3Dates: Array.isArray(pData.big3Dates) ? pData.big3Dates : []
       },
@@ -822,15 +824,18 @@
       const el = document.getElementById('floating-timer');
       const lbl = document.getElementById('ft-label');
       const timeEl = document.getElementById('ft-time');
+      const pauseBtn = document.getElementById('ft-iv-pause');
       if (!el) return;
       if (this._externalProvider && this._externalProvider.shouldShowFloating()) {
         const info = this._externalProvider.getFloatingInfo();
         if (lbl) lbl.textContent = info.label;
         if (timeEl) timeEl.textContent = info.timeText;
+        if (pauseBtn) pauseBtn.textContent = info.paused ? 'Pokračovat' : 'Pauza';
         el.classList.add('ft-interval-mode');
         el.classList.remove('hidden');
         document.body.classList.add('has-floating-timer');
       } else {
+        if (pauseBtn) pauseBtn.textContent = 'Pauza';
         el.classList.remove('ft-interval-mode');
         el.classList.add('hidden');
         document.body.classList.remove('has-floating-timer');
@@ -932,6 +937,7 @@
     _mutationSeq: 0,
     _pendingUndoDeletes: 0,
     _flushPendingDeletes: [],
+    _pauseAutoPullUntil: 0,
 
     // Konstanty (jediný zdroj pravdy)
     MUSCLES: MUSCLES,
@@ -1640,11 +1646,21 @@
       if (this._enrichedCache) return this._enrichedCache;
 
       const bwFallback = Math.max(0, toNum(this.state.settings.bodyWeightKg || this.state.settings.bodyweight));
-      // Historická váha z wellnessLogs podle data pro přesný výpočet 1RM u dipů/shybů v čase
-      const weightTimeline = (this.state.data.wellnessLogs || [])
-        .filter(function (w) { return w && w.date && toNum(w.weight) >= 35; })
-        .map(function (w) { return { date: w.date, weight: round1(toNum(w.weight)) }; })
-        .sort(function (a, b) { return String(a.date).localeCompare(String(b.date)); });
+      // Historická váha z weightHistory + wellnessLogs podle data pro přesný výpočet 1RM u dipů/shybů v čase
+      const weightMap = {};
+      (this.state.data.weightHistory || []).forEach(function (pt) {
+        const d = Array.isArray(pt) ? String(pt[0] || '') : String((pt && pt.date) || '');
+        const w = round1(toNum(Array.isArray(pt) ? pt[1] : (pt && pt.weight)));
+        if (d && w >= 35) weightMap[d] = w;
+      });
+      (this.state.data.wellnessLogs || []).forEach(function (w) {
+        if (w && w.date && toNum(w.weight) >= 35) {
+          weightMap[w.date] = round1(toNum(w.weight));
+        }
+      });
+      const weightTimeline = Object.keys(weightMap)
+        .sort(function (a, b) { return a.localeCompare(b); })
+        .map(function (d) { return { date: d, weight: weightMap[d] }; });
       function bwForDate(iso) {
         if (!weightTimeline.length || !iso) return bwFallback;
         let best = weightTimeline[0].weight;
@@ -2797,6 +2813,7 @@
         if (json.logs && Array.isArray(json.logs.strength)) this.state.data.strengthLogs = json.logs.strength;
         if (json.logs && Array.isArray(json.logs.activities)) this.state.data.activityLogs = json.logs.activities;
         if (json.logs && Array.isArray(json.logs.wellness)) this.state.data.wellnessLogs = json.logs.wellness;
+        if (Array.isArray(json.weightHistory)) this.state.data.weightHistory = json.weightHistory;
         if (json.latestWellness !== undefined) {
           this.state.data.latestWellness = (json.latestWellness && typeof json.latestWellness === 'object') ? json.latestWellness : null;
           // Automatická aktualizace bodyWeightKg z Intervals.icu, pokud není zapnutý ruční override
@@ -3034,6 +3051,14 @@
           }
         });
       });
+      const ivPauseBtn = document.getElementById('ft-iv-pause');
+      if (ivPauseBtn) {
+        ivPauseBtn.addEventListener('click', function () {
+          if (restTimer._externalProvider && typeof restTimer._externalProvider.togglePause === 'function') {
+            restTimer._externalProvider.togglePause();
+          }
+        });
+      }
       const stopBtn = document.getElementById('ft-stop');
       if (stopBtn) stopBtn.addEventListener('click', function () {
         if (restTimer.endTime > 0) {
@@ -3083,7 +3108,8 @@
         }
         wakeLock.reacquireIfNeeded();
         TOS.ensureTodayReadiness();
-        if (lastHiddenAt && (Date.now() - lastHiddenAt) > 10000 && navigator.onLine && TOS.state.settings.apiUrl && TOS.state.settings.apiToken) {
+        const autoPullPaused = TOS._pauseAutoPullUntil && Date.now() < TOS._pauseAutoPullUntil;
+        if (!autoPullPaused && lastHiddenAt && (Date.now() - lastHiddenAt) > 10000 && navigator.onLine && TOS.state.settings.apiUrl && TOS.state.settings.apiToken) {
           TOS.syncAll(true);
         }
       });

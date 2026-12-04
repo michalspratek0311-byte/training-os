@@ -313,10 +313,10 @@
 
   function renderSubStrength(allLogs) {
     const filtered = resolveGymFilter(local.gymFilter, allLogs);
-    const topSets = filtered.filter(function (l) { return l.setType === 'Top Set'; });
+    const scoredLogs = filtered.filter(function (l) { return (l.score || 0) > 0; });
 
     const byKey = {};
-    topSets.forEach(function (l) {
+    scoredLogs.forEach(function (l) {
       const k = l.machineKey || l.exerciseName;
       if (!byKey[k]) {
         byKey[k] = { key: k, muscle: l.muscle || 'Ostatní', split: l.split || '', count: 0, logs: [] };
@@ -332,7 +332,7 @@
 
     if (!keys.length) {
       return renderGymFilterChips(local.gymFilter, 'data-agym') +
-        '<div class="card"><p class="muted small" style="margin:0">Pro zvolený filtr zatím nejsou žádné Top Sety.</p></div>';
+        '<div class="card"><p class="muted small" style="margin:0">Pro zvolený filtr zatím nejsou žádné zapsané série.</p></div>';
     }
 
     if (!local.selectedMachineKey || !byKey[local.selectedMachineKey]) {
@@ -346,7 +346,11 @@
     const dailyBestMap = {};
     activeGroup.logs.forEach(function (l) {
       const cur = dailyBestMap[l.date];
-      if (!cur || (l.score || 0) >= (cur.score || 0)) dailyBestMap[l.date] = l;
+      const lScore = l.score || 0;
+      const cScore = cur ? (cur.score || 0) : -1;
+      if (!cur || lScore > cScore || (lScore === cScore && l.setType === 'Top Set' && cur.setType !== 'Top Set')) {
+        dailyBestMap[l.date] = l;
+      }
     });
     const allSeries = Object.keys(dailyBestMap).sort().map(function (d) { return dailyBestMap[d]; });
     const today = TOS.todayISO();
@@ -407,14 +411,19 @@
             return '<button type="button" class="chip ' + (local.strengthWindowDays === o.d ? 'active' : '') + '" style="padding:4px 10px;font-size:12px" data-strwin="' + o.d + '">' + o.l + '</button>';
           }).join('') +
         '</div>' +
-        (windowWasEmpty ? '<div class="small muted" style="margin-bottom:6px;color:var(--gold)">Za posledních ' + local.strengthWindowDays + ' dní bez Top Setu — zobrazuji celou historii.</div>' : '') +
+        (windowWasEmpty ? '<div class="small muted" style="margin-bottom:6px;color:var(--gold)">Za posledních ' + local.strengthWindowDays + ' dní bez záznamu — zobrazuji celou historii.</div>' : '') +
         buildStrengthSVG(displaySeries, isPureBW, usesBW, local.selectedChartIdx, isTime) +
       '</div>';
 
-    const reversedLogs = activeGroup.logs.slice().reverse();
+    const hasTop = activeGroup.logs.some(function (l) { return l.setType === 'Top Set'; });
+    const histList = hasTop
+      ? activeGroup.logs.filter(function (l) { return l.setType === 'Top Set' || l.isAllTimeBest; })
+      : activeGroup.logs;
+    const hasNonTop = histList.some(function (l) { return l.setType !== 'Top Set'; });
+    const reversedLogs = histList.slice().reverse();
     const visibleLogs = local.showAllStrengthHist ? reversedLogs : reversedLogs.slice(0, 15);
 
-    html += '<div class="section-label">Historie Top Setů (' + reversedLogs.length + ') — klikni pro úpravu</div>';
+    html += '<div class="section-label">Historie ' + (hasNonTop ? 'nejlepších sérií' : 'Top Setů') + ' (' + reversedLogs.length + ') — klikni pro úpravu</div>';
     html += '<div class="card" style="padding:8px 12px">';
     visibleLogs.forEach(function (l) {
       const rUnit = l.isTime ? ' s' : ' op.';
@@ -424,11 +433,13 @@
       const rArrow = l.repsUp
         ? ('<span class="prog-arrow prog-reps" title="Minule ' + (l.prevReps !== null ? (l.prevReps + rUnit) : '—') + '">↑ +' + l.deltaReps + rUnit + '</span>')
         : '';
+      const isTopRow = l.setType === 'Top Set';
       html +=
-        '<div class="set-row top-set' + (l.isProgress ? ' is-progress' : '') + '" style="cursor:pointer" data-hist-edit="' + TOS.esc(l.id) + '">' +
+        '<div class="set-row ' + (isTopRow ? 'top-set' : 'backoff-set') + (l.isProgress ? ' is-progress' : '') + '" style="cursor:pointer" data-hist-edit="' + TOS.esc(l.id) + '">' +
           '<div>' +
             '<div class="row-wrap">' +
               '<span class="small muted tabular">' + TOS.formatDateCZ(l.date) + '</span>' +
+              (!isTopRow ? '<span class="badge badge-blue">BO</span>' : '') +
               '<strong class="tabular">' + TOS.esc(l.perfText) + '</strong>' +
               wArrow +
               rArrow +
@@ -2153,7 +2164,7 @@
     html +=
       '<div class="card">' +
         '<details' + (!s.apiToken ? ' open' : '') + '>' +
-          '<summary style="font-weight:700;font-size:15px">Google Apps Script API v2.7.3' + (s.apiToken ? ' <span class="badge badge-green" style="margin-left:6px">Připojeno</span>' : '') + '</summary>' +
+          '<summary style="font-weight:700;font-size:15px">Google Apps Script API v2.7.4' + (s.apiToken ? ' <span class="badge badge-green" style="margin-left:6px">Připojeno</span>' : '') + '</summary>' +
           '<div style="margin-top:10px">' +
             '<div class="field"><label>Web App URL (/exec)</label><input id="set-url" class="input" value="' + TOS.esc(s.apiUrl) + '"></div>' +
             '<div class="field"><label>API Token (uloží se jen lokálně)</label><input id="set-token" class="input" type="password" placeholder="Zadej svůj tajný API token" value="' + TOS.esc(s.apiToken) + '"></div>' +
@@ -2319,6 +2330,9 @@
         try {
           const parsed = JSON.parse(String(reader.result));
           if (!parsed || !parsed.data || !parsed.settings) throw new Error('Neplatný formát zálohy');
+          if (!confirm('Obnovení zálohy nahradí lokální data v aplikaci a vymaže nevyřízenou frontu. Pokračovat?')) {
+            return;
+          }
           const prevTab = TOS.state.ui.activeTab;
           const prevToken = TOS.state.settings.apiToken;
           const prevUrl = TOS.state.settings.apiUrl;
@@ -2328,9 +2342,10 @@
           TOS.state.outbox = [];
           TOS.state.ui.syncStatus = 'online';
           TOS.state.ui.activeTab = prevTab || 'settings';
+          TOS._pauseAutoPullUntil = Date.now() + 10 * 60 * 1000;
           TOS.save();
           TOS.renderAll();
-          TOS.toast('Záloha bezpečně obnovena');
+          TOS.toast('Záloha bezpečně obnovena (auto-sync pozastaven na 10 min)', 4500);
         } catch (err) {
           TOS.toast('Chyba importu: ' + err.message, 3500);
         } finally {
