@@ -188,7 +188,7 @@
 
         const sportCode = typeof TOS.resolveActivitySport === 'function' ? TOS.resolveActivitySport(a) : '';
         const sportMeta = sportCode && typeof TOS.getSportMeta === 'function' ? TOS.getSportMeta(sportCode) : null;
-        const intensityMul = ph === 'F4' ? 1.4 : (ph === 'F5' ? 0.65 : (ph === 'F2' ? 0.85 : 1.0));
+        const intensityMul = ph === 'F4' ? 1.4 : (ph === 'F2' ? 0.95 : (ph === 'F5' ? 0.65 : 0.75));
         const scale = Math.min(3.0, (dur / 45) * intensityMul);
         const actLabel = String(a.detail || (sportMeta && sportMeta.label) || a.type || 'Vytrvalost').trim();
 
@@ -226,9 +226,9 @@
       return 4;
     }
     if (scaleMode === 'week') {
-      if (score < 2.5) return 1;
-      if (score < 5.5) return 2;
-      if (score < 8.5) return 3;
+      if (score < 4) return 1;
+      if (score < 6) return 2;
+      if (score <= 10) return 3;
       return 4;
     }
     const mx = maxScore > 0 ? maxScore : 1;
@@ -332,6 +332,7 @@
     const selectedZone = o.selectedZone || '';
     const detailId = o.detailId || 'bm-detail';
     const compact = !!o.compact;
+    const showChips = o.showChips !== undefined ? !!o.showChips : true;
     const maxScore = Object.values(heatMap || {}).reduce(function (m, z) { return Math.max(m, z.score || 0); }, 0);
 
     const legendHtml =
@@ -342,7 +343,7 @@
       '</div>';
 
     let quickChipsHtml = '';
-    if (!compact && heatMap) {
+    if (showChips && heatMap) {
       const chipSeen = {};
       const activeZids = Object.keys(heatMap)
         .filter(function (zid) { return heatMap[zid] && heatMap[zid].score > 0; })

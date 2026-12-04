@@ -152,11 +152,7 @@
   function isSystemWeightExercise(exercise) {
     if (!exercise) return false;
     if (exercise.systemWeight === true) return true;
-    const res = String(exercise.resistanceType || '').trim();
-    if (res && res !== 'Volna_Vaha') return false;
-    const name = String(exercise.name || '').toLowerCase();
-    if (/(kladk|asist|stroj|machine|gravitron)/i.test(name)) return false;
-    return /(dip|bradl|shyb|pull[\s-]?up|chin[\s-]?up|kliky|push[\s-]?up|muscle[\s-]?up)/i.test(name);
+    return TOS.isWeightedBodyweightName(exercise.name, exercise.resistanceType);
   }
 
   /**
@@ -211,7 +207,7 @@
     // max. 1 sub-BW přípravná série + technická série s vlastní vahou + volitelná PAPE jednička při +5 kg a více.
     if (isSys) {
       const sw = bw + targetWeight;
-      const subW = Math.min(Math.max(step, bw - step), roundToStep(sw * 0.60, step));
+      const subW = Math.min(Math.max(rawStep, bw - rawStep), roundToStep(sw * 0.60, rawStep));
       const subText = isPull
         ? ('~' + subW + ' kg na horní kladce')
         : (targetWeight > 0 ? ('~' + subW + ' kg (kliky / asist. dipy)') : 'Lehké kliky / aktivace ramen');

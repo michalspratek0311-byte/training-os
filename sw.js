@@ -1,4 +1,4 @@
-const CACHE_NAME = 'training-os-v2.1.26';
+const CACHE_NAME = 'training-os-v2.1.27';
 const ASSETS = [
   './',
   './index.html',
@@ -19,7 +19,9 @@ const ASSETS = [
 self.addEventListener('install', function (event) {
   event.waitUntil(
     caches.open(CACHE_NAME).then(function (cache) {
-      return cache.addAll(ASSETS);
+      return cache.addAll(ASSETS.map(function (u) {
+        return new Request(u, { cache: 'reload' });
+      }));
     })
   );
   self.skipWaiting();
@@ -47,37 +49,37 @@ self.addEventListener('fetch', function (event) {
   // API volání (script.google.com apod.) nikdy necachovat v SW
   if (url.origin !== self.location.origin) return;
 
-  // Network-First s 2.5s timeoutem pro kód (HTML/JS/CSS) bez neplatného async event.waitUntil
+  // Cache-First pro kód (HTML/JS/CSS): bleskový <50ms start i na slabém LTE v posilovně;
+  // aktualizace zajištěny zvedáním CACHE_NAME a periodickým reg.update() v index.html
   const isCodeAsset = req.mode === 'navigate' || /\.(html|js|css|json)$/i.test(url.pathname);
   if (isCodeAsset) {
     event.respondWith(
-      (function () {
+      caches.match(req, { ignoreSearch: true }).then(function (cached) {
+        if (cached) return cached;
         const hasAbort = typeof AbortController === 'function';
         const ctrl = hasAbort ? new AbortController() : null;
         const timer = setTimeout(function () {
           if (ctrl) ctrl.abort();
-        }, 2500);
+        }, 4000);
 
         return fetch(req, ctrl ? { signal: ctrl.signal } : undefined).then(function (res) {
           clearTimeout(timer);
-          if (res && res.status === 200 && res.type === 'basic') {
+          if (!res || !res.ok) throw new Error('HTTP ' + (res && res.status));
+          if (res.status === 200 && res.type === 'basic') {
             const copy = res.clone();
-            caches.open(CACHE_NAME).then(function (cache) { return cache.put(req, copy); }).catch(function () {});
+            event.waitUntil(caches.open(CACHE_NAME).then(function (cache) { return cache.put(req, copy); }).catch(function () {}));
           }
           return res;
         }).catch(function () {
           clearTimeout(timer);
-          return caches.match(req, { ignoreSearch: true }).then(function (cached) {
-            if (cached) return cached;
-            if (req.mode === 'navigate') {
-              return caches.match('./index.html').then(function (html) {
-                return html || new Response('Offline', { status: 503, statusText: 'Offline' });
-              });
-            }
-            return new Response('Offline', { status: 503, statusText: 'Offline' });
-          });
+          if (req.mode === 'navigate') {
+            return caches.match('./index.html').then(function (html) {
+              return html || new Response('Offline', { status: 503, statusText: 'Offline' });
+            });
+          }
+          return new Response('Offline', { status: 503, statusText: 'Offline' });
         });
-      })()
+      })
     );
     return;
   }

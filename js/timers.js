@@ -120,7 +120,7 @@
         summary: blocks4D + '×10×(30s @ ' + w(map, 100) + ' W / 30s @ ' + w(ftp, 45) + ' W), pauza 3 min',
         targetText: 'Práce: 98–102 % MAP (' + w(map, 98) + '–' + w(map, 102) + ' W) | Odpočinek: ' + w(ftp, 45) + ' W',
         defaultWatts: w(map, 80),
-        defaultDuration: (blocks4D * 10 + (blocks4D > 1 ? 3 : 0)) + (useWarmup ? 10 : 0) + (useCooldown ? 5 : 0),
+        defaultDuration: Math.round(((blocks4D * 570) + ((blocks4D - 1) * 180)) / 60) + (useWarmup ? 10 : 0) + (useCooldown ? 5 : 0),
         buildSteps: function () {
           const core = [];
           for (let block = 1; block <= blocks4D; block++) {
@@ -338,9 +338,9 @@
           '<div id="iv-cue-disp" class="small" style="text-align:center;margin-bottom:10px;font-weight:600"></div>' +
           '<div class="progress-track" style="margin-bottom:10px"><div id="iv-prog-fill" class="progress-fill"></div></div>' +
           '<div id="iv-next-disp" class="small muted" style="text-align:center;margin-bottom:10px"></div>' +
-          '<div class="grid-4">' +
+          '<button type="button" class="btn btn-primary btn-block" id="iv-pause" style="margin-bottom:8px;min-height:46px;font-size:15px"></button>' +
+          '<div class="grid-3">' +
             '<button type="button" class="btn btn-sm" id="iv-prev">← Zpět</button>' +
-            '<button type="button" class="btn btn-sm" id="iv-pause"></button>' +
             '<button type="button" class="btn btn-sm" id="iv-skip">Další →</button>' +
             '<button type="button" class="btn btn-sm btn-danger" id="iv-stop">Zastavit</button>' +
           '</div>' +
@@ -369,14 +369,22 @@
     if (badgeEl) { badgeEl.className = 'badge ' + badgeCls; badgeEl.textContent = step.name || ''; }
     if (metaEl) metaEl.textContent = 'Krok ' + (iv.stepIdx + 1) + '/' + iv.steps.length + ' • Zbývá ' + formatMMSS(totalRemSec);
     if (protoTitleEl) protoTitleEl.textContent = iv.protocolLabel || '';
-    if (timeEl) timeEl.textContent = formatMMSS(remSec);
+    if (timeEl) {
+      timeEl.textContent = formatMMSS(remSec);
+      timeEl.style.color = step.kind === 'work'
+        ? 'var(--red)'
+        : ((step.kind === 'rest' || step.kind === 'blockRest') ? 'var(--green)' : 'var(--accent)');
+    }
     if (cueEl) cueEl.textContent = step.target || step.cue || '';
     if (fillEl) fillEl.style.width = pct + '%';
     if (nextEl) {
       nextEl.textContent = next ? ('Následuje: ' + next.name + ' (' + formatMMSS(next.sec) + ')') : '';
       nextEl.style.display = next ? '' : 'none';
     }
-    if (pauseEl) pauseEl.textContent = iv.paused ? 'Pokračovat' : 'Pauza';
+    if (pauseEl) {
+      pauseEl.textContent = iv.paused ? '▶ Pokračovat' : '⏸ Pauza';
+      pauseEl.className = 'btn btn-block ' + (iv.paused ? 'btn-green' : 'btn-primary');
+    }
   }
 
   // Registrace do plovoucí lišty (aby byl běžící F4/F7 časovač vidět při přepnutí fáze/záložky)
@@ -467,7 +475,10 @@
           return l.slotId ? l.slotId === ss.partnerSlotId : (l.exerciseId && partnerIds.has(l.exerciseId));
         }).length;
 
-        if (partnerSets < mySets) {
+        const partnerTargetSets = partnerSlot && TOS.toNum(partnerSlot.targetSets) > 0
+          ? Math.max(1, Math.round(TOS.toNum(partnerSlot.targetSets)))
+          : 99;
+        if (partnerSets < mySets && partnerSets < partnerTargetSets) {
           const partnerInfo = ssMap[ss.partnerSlotId];
           const partnerLbl = partnerInfo
             ? String(partnerInfo.label || '').replace(/^SS\s*•\s*/i, '')

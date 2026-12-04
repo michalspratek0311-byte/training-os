@@ -72,7 +72,7 @@
     return n + ' dní';
   }
 
-  function toggleBig3Date(iso) {
+  function toggleBig3Date(iso, onRefresh) {
     const doneSet = new Set(TOS.state.data.big3Dates || []);
     if (doneSet.has(iso)) {
       if (confirm('Zrušit záznam McGill Big 3 pro ' + TOS.formatDateCZ(iso) + '?')) {
@@ -93,6 +93,7 @@
         onClick: function () {
           TOS.deleteActivity('', iso, 'big3');
           TOS.toast('Zápis Big 3 zrušen');
+          if (typeof onRefresh === 'function') onRefresh();
         }
       });
     }
@@ -159,7 +160,7 @@
 
     rootEl.querySelectorAll('[data-b3-toggle]').forEach(function (btn) {
       btn.addEventListener('click', function () {
-        toggleBig3Date(btn.dataset.b3Toggle);
+        toggleBig3Date(btn.dataset.b3Toggle, onRefresh);
         if (onRefresh) onRefresh();
       });
     });
@@ -167,7 +168,7 @@
     const manBtn = rootEl.querySelector('#b3-manual-log');
     if (manBtn) {
       manBtn.addEventListener('click', function () {
-        toggleBig3Date(today);
+        toggleBig3Date(today, onRefresh);
         if (onRefresh) onRefresh();
       });
     }
@@ -175,7 +176,7 @@
     const undoBtn = rootEl.querySelector('#b3-undo-today');
     if (undoBtn) {
       undoBtn.addEventListener('click', function () {
-        toggleBig3Date(today);
+        toggleBig3Date(today, onRefresh);
         if (onRefresh) onRefresh();
       });
     }
@@ -183,7 +184,7 @@
     const yestBtn = rootEl.querySelector('#b3-log-yesterday');
     if (yestBtn) {
       yestBtn.addEventListener('click', function () {
-        toggleBig3Date(yesterday);
+        toggleBig3Date(yesterday, onRefresh);
         if (onRefresh) onRefresh();
       });
     }

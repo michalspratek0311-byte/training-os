@@ -124,7 +124,14 @@
     if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
       window.addEventListener('load', function () {
         let swToastShown = false;
+        let lastSwCheckAt = Date.now();
         navigator.serviceWorker.register('./sw.js').then(function (reg) {
+          document.addEventListener('visibilitychange', function () {
+            if (document.visibilityState === 'visible' && navigator.onLine !== false && (Date.now() - lastSwCheckAt) > 300000) {
+              lastSwCheckAt = Date.now();
+              reg.update().catch(function () {});
+            }
+          });
           reg.addEventListener('updatefound', function () {
             const newWorker = reg.installing;
             if (!newWorker) return;

@@ -20,7 +20,7 @@
     const sportInit = (resolvedInit && resolvedInit !== 'kompenzace' && resolvedInit !== 'big3') ? resolvedInit : 'ride';
 
     const dateVal = editAct ? editAct.date : (o.date || TOS.todayISO());
-    const durInit = parsed && parsed.durationMin ? parsed.durationMin : (o.durationMin || 60);
+    const durInit = parsed && parsed.durationMin ? parsed.durationMin : (o.durationMin || (phaseInit === 'F7' ? 15 : 60));
     const wattsInit = parsed && parsed.avgWatts ? parsed.avgWatts : (o.avgWatts || '');
     const hrInit = parsed && parsed.avgHr ? parsed.avgHr : (o.avgHr || '');
     const noteInit = editAct ? (editAct.note || '') : (o.note || '');
@@ -71,6 +71,7 @@
       let curPhase = phaseInit;
       let detailDirty = !!editAct;
       let wattsDirty = !!(editAct && wattsInit);
+      let durDirty = !!(editAct || o.durationMin);
       const durIn = bodyEl.querySelector('#end-dur');
       const detailIn = bodyEl.querySelector('#end-detail');
       const wIn = bodyEl.querySelector('#end-w');
@@ -81,6 +82,7 @@
       const wWrap = bodyEl.querySelector('#end-w-wrap');
       const hrWrap = bodyEl.querySelector('#end-hr-wrap');
 
+      if (durIn) durIn.addEventListener('input', function () { durDirty = true; });
       if (detailIn) detailIn.addEventListener('input', function () { detailDirty = true; });
       if (wIn) wIn.addEventListener('input', function () { wattsDirty = true; });
 
@@ -135,6 +137,9 @@
           });
           if (!detailDirty && detailIn) {
             detailIn.value = defaultDetailFor(curPhase, curSport);
+          }
+          if (!durDirty && durIn) {
+            durIn.value = curPhase === 'F7' ? '15' : '60';
           }
           syncMetricFields();
           updateEf();
@@ -266,7 +271,8 @@
 
     const slotObj = o.slotId ? (TOS.state.data.planSlots || []).find(function (sl) { return sl.slotId === o.slotId; }) : null;
     const isTime = (editLog && editLog.isTime) || TOS.isTimeExercise(exercise, slotObj);
-    const isoDp = isTime && !editLog ? TOS.computeDoubleProgressionTarget(slotObj, exercise, lastTop, TOS.state.ui.readiness) : null;
+    const dpTarget = !editLog ? TOS.computeDoubleProgressionTarget(slotObj, exercise, lastTop, TOS.state.ui.readiness) : null;
+    const isoDp = isTime ? dpTarget : null;
     const isoTargetSec = isTime ? (isoDp ? isoDp.reps : (lastTop ? lastTop.reps : 0)) : 0;
 
     function defaultValsForType(t) {
@@ -284,7 +290,7 @@
       const refTop = todayTop || lastTop;
       const ref = t === 'Back-off Set' ? (lastBack || refTop) : lastTop;
       let w = ref ? ref.weight : 0;
-      if (t === 'Top Set' && liveRampWeight !== null && liveRampWeight > 0) {
+      if (t === 'Top Set' && liveRampWeight !== null) {
         w = liveRampWeight;
       }
       if (!isTime && t === 'Back-off Set' && !lastBack && refTop && refTop.weight > 0) {
@@ -321,14 +327,13 @@
       html += '</div>';
     }
 
-    // Rychlé 1-tap předvolby pro posilovnu
-    if (!editLog && (todayTop || lastTop || lastBack)) {
+    // Rychlé 1-tap předvolby pro posilovnu (bez duplicity s ± steppery níže)
+    if (!editLog && (todayTop || lastTop || lastBack || dpTarget)) {
       html +=
         '<div class="row-wrap" style="margin-bottom:10px">' +
           ((lastTop || lastBack) ? '<button type="button" class="chip" id="q-same">= Minule</button>' : '') +
-          '<button type="button" class="chip" id="q-plus-w">+2,5 kg</button>' +
-          '<button type="button" class="chip" id="q-plus-r">' + (isTime ? '+5 s' : '+1 op.') + '</button>' +
-          (!isTime ? '<button type="button" class="chip" id="q-minus-15">−15 % (Back-off)</button>' : '') +
+          (dpTarget ? '<button type="button" class="chip active-gold" id="q-goal">🎯 Cíl</button>' : '') +
+          (!isTime && (todayTop || lastTop) ? '<button type="button" class="chip" id="q-minus-15">−15 % BO</button>' : '') +
         '</div>';
     }
 
@@ -537,17 +542,18 @@
           refreshLiveCalc();
         });
       }
-      const qPlusW = bodyEl.querySelector('#q-plus-w');
-      if (qPlusW) {
-        qPlusW.addEventListener('click', function () {
-          wIn.value = TOS.round1(Math.max(0, TOS.toNum(wIn.value)) + 2.5);
-          refreshLiveCalc();
-        });
-      }
-      const qPlusR = bodyEl.querySelector('#q-plus-r');
-      if (qPlusR) {
-        qPlusR.addEventListener('click', function () {
-          rIn.value = Math.max(1, Math.round(TOS.toNum(rIn.value))) + (isTime ? 5 : 1);
+      const qGoal = bodyEl.querySelector('#q-goal');
+      if (qGoal && dpTarget) {
+        qGoal.addEventListener('click', function () {
+          selectSetType('Top Set');
+          wIn.value = dpTarget.weight;
+          rIn.value = dpTarget.reps;
+          if (dpTarget.rir !== undefined && dpTarget.rir !== '') {
+            curRir = String(dpTarget.rir);
+            bodyEl.querySelectorAll('[data-rir]').forEach(function (b) {
+              b.className = 'btn btn-sm ' + (b.dataset.rir === curRir ? 'btn-primary' : '');
+            });
+          }
           refreshLiveCalc();
         });
       }
@@ -640,6 +646,9 @@
           const ck = (o.slotId ? o.slotId + '__' : '') + (exercise.id || machineKey);
           if (TOS._workoutUI.expandedInlineExIds[ck]) delete TOS._workoutUI.expandedInlineExIds[ck];
           if (TOS._workoutUI.drafts[ck]) delete TOS._workoutUI.drafts[ck];
+          document.querySelectorAll('.inline-logger[data-il-dirty="1"]').forEach(function (ilEl) {
+            if (ilEl.dataset.ilCard === ck) ilEl.removeAttribute('data-il-dirty');
+          });
           const savedRec = TOS.logSet({
             date: TOS.todayISO(),
             gymId: gymId,
@@ -665,6 +674,9 @@
       const delBtn = bodyEl.querySelector('#m-del-set');
       if (delBtn && editLog) {
         delBtn.addEventListener('click', function () {
+          if (TOS._workoutUI && editLog.slotId && TOS._workoutUI.nextUpSlotId === editLog.slotId) {
+            TOS._workoutUI.nextUpSlotId = '';
+          }
           TOS.closeModal();
           TOS.deleteSet(editLog.id, { allowUndo: true });
         });
@@ -889,6 +901,14 @@
         if (def.metricType) setMetricUI(def.metricType);
         if (def.targetRir && !rirIn.value.trim()) rirIn.value = def.targetRir;
       });
+      if (!tpl) {
+        const initDef = TOS.PATTERN_DEFAULTS[patSel.value];
+        if (initDef) {
+          if (initDef.muscle) musSel.value = initDef.muscle;
+          if (initDef.metricType) setMetricUI(initDef.metricType);
+          if (initDef.targetRir && !rirIn.value.trim()) rirIn.value = initDef.targetRir;
+        }
+      }
 
       const tplSel = bodyEl.querySelector('#nx-tpl');
       if (tplSel) {

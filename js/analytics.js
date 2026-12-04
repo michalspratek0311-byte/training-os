@@ -8,10 +8,12 @@
     analyticsSub: 'strength', // strength | endurance | stats | pr | calendar | zones
     gymFilter: 'active',      // 'active' | 'all' | 'free' | '<gymId>'
     selectedMachineKey: '',
+    machineSort: 'muscle',    // 'muscle' | 'recent'
     selectedChartIdx: -1,
     strengthWindowDays: 0,    // 0 = Vše, 90, 30
     showAllStrengthHist: false,
     showAllEndHist: false,
+    vo2Scope: 'f4',           // 'f4' | 'all'
     selectedEfIdx: -1,
     efPhaseFilter: 'z2',      // 'z2' (výchozí) | 'vo2' | 'all'
     efPowerMode: 'avg',       // 'avg' (výchozí) | 'np'
@@ -96,12 +98,13 @@
     const hasAddedWeight = !!isTime && points.some(function (p) { return p.weight > 0; });
     const hasZeroAdded = hasAddedWeight && points.some(function (p) { return p.weight === 0; });
     const showSecondary = isTime ? hasAddedWeight : !isPureBW;
+    const hasZeroNonBw = !isTime && !isPureBW && !usesBW && showSecondary && points.some(function (p) { return p.weight === 0; });
     const primaryVals = points.map(function (p) { return (isTime || isPureBW) ? p.reps : p.e1rm; });
     const secondaryVals = showSecondary
       ? points.map(function (p) { return isTime ? p.weight : (usesBW ? p.effectiveWeight : p.weight); })
       : [];
     const allVals = primaryVals.filter(function (v) { return v > 0; })
-      .concat(secondaryVals.filter(function (v) { return (isTime && hasZeroAdded) ? v >= 0 : v > 0; }));
+      .concat(secondaryVals.filter(function (v) { return ((isTime && hasZeroAdded) || hasZeroNonBw) ? v >= 0 : v > 0; }));
     let minV = Math.min.apply(null, allVals);
     let maxV = Math.max.apply(null, allVals);
     if (!isFinite(minV) || !isFinite(maxV)) { minV = 0; maxV = 10; }
@@ -348,7 +351,10 @@
       const cur = dailyBestMap[l.date];
       const lScore = l.score || 0;
       const cScore = cur ? (cur.score || 0) : -1;
-      if (!cur || lScore > cScore || (lScore === cScore && l.setType === 'Top Set' && cur.setType !== 'Top Set')) {
+      if (!cur || lScore > cScore ||
+          (lScore === cScore && ((l.isAllTimeBest && !cur.isAllTimeBest) ||
+            (!!l.isAllTimeBest === !!cur.isAllTimeBest && l.setType === 'Top Set' && cur.setType !== 'Top Set') ||
+            (!!l.isAllTimeBest === !!cur.isAllTimeBest && l.setType === cur.setType)))) {
         dailyBestMap[l.date] = l;
       }
     });
@@ -365,46 +371,74 @@
     const isTime = displaySeries.length > 0 && displaySeries.every(function (p) { return p.isTime; });
     const isPureBW = !isTime && displaySeries.length > 0 && displaySeries.every(function (p) { return p.isBW; });
     const usesBW = !isTime && displaySeries.some(function (p) { return p.usesBW; });
+    const hasTimeWeight = isTime && displaySeries.some(function (p) { return p.weight > 0; });
 
     const first = displaySeries[0];
     const latest = displaySeries[displaySeries.length - 1];
     const best = allSeries.reduce(function (m, p) {
-      return (p.score || 0) > (m.score || 0) ? p : m;
+      return (p.score || 0) >= (m.score || 0) ? p : m;
     }, allSeries[0]);
 
     const delta = displaySeries.length > 1
-      ? Math.round(((isTime || isPureBW ? (latest.reps - first.reps) : (latest.score - first.score))) * 10) / 10
+      ? Math.round((((isTime && !hasTimeWeight) || isPureBW ? (latest.reps - first.reps) : (latest.score - first.score))) * 10) / 10
       : 0;
     const spanDays = displaySeries.length > 1 ? Math.max(1, TOS.daysBetween(first.date, latest.date) || 1) : 0;
     const monthlyTrend = spanDays >= 14 ? Math.round((delta / spanDays) * 30 * 10) / 10 : null;
+    const deltaUnit = hasTimeWeight ? ' b.' : (isTime ? ' s' : (isPureBW ? ' op.' : ' kg'));
+    const trendUnit = hasTimeWeight ? ' b./m' : (isTime ? ' s/m' : (isPureBW ? ' op./m' : ' kg/m'));
 
-    const musclesOrder = {};
     keys.forEach(function (k) {
-      if (!musclesOrder[k.muscle]) musclesOrder[k.muscle] = [];
-      musclesOrder[k.muscle].push(k);
+      k.lastDate = k.logs.length ? String(k.logs[k.logs.length - 1].date || '') : '';
     });
 
     let optionsHtml = '';
-    Object.keys(musclesOrder).sort(function (a, b) { return a.localeCompare(b, 'cs'); }).forEach(function (m) {
-      optionsHtml += '<optgroup label="' + TOS.esc(m) + '">';
-      musclesOrder[m].forEach(function (k) {
+    if (local.machineSort === 'recent') {
+      keys.slice().sort(function (a, b) {
+        if (b.lastDate !== a.lastDate) return b.lastDate.localeCompare(a.lastDate);
+        return a.key.localeCompare(b.key, 'cs');
+      }).forEach(function (k) {
+        const dtStr = k.lastDate ? (' • ' + TOS.formatDateShortCZ(k.lastDate)) : '';
         optionsHtml += '<option value="' + TOS.esc(k.key) + '" ' + (k.key === local.selectedMachineKey ? 'selected' : '') + '>' +
-          TOS.esc(k.key) + ' (' + k.count + '×)</option>';
+          TOS.esc(k.key) + ' (' + k.count + '×' + dtStr + ')</option>';
       });
-      optionsHtml += '</optgroup>';
-    });
+    } else {
+      const musclesOrder = {};
+      keys.forEach(function (k) {
+        if (!musclesOrder[k.muscle]) musclesOrder[k.muscle] = [];
+        musclesOrder[k.muscle].push(k);
+      });
+      Object.keys(musclesOrder).sort(function (a, b) { return a.localeCompare(b, 'cs'); }).forEach(function (m) {
+        optionsHtml += '<optgroup label="' + TOS.esc(m) + '">';
+        musclesOrder[m].forEach(function (k) {
+          optionsHtml += '<option value="' + TOS.esc(k.key) + '" ' + (k.key === local.selectedMachineKey ? 'selected' : '') + '>' +
+            TOS.esc(k.key) + ' (' + k.count + '×)</option>';
+        });
+        optionsHtml += '</optgroup>';
+      });
+    }
+
+    const plateau = TOS.detectExercisePlateau(local.selectedMachineKey);
 
     let html = renderGymFilterChips(local.gymFilter, 'data-agym');
     html +=
       '<div class="card">' +
         '<div class="field" style="margin-bottom:10px">' +
-          '<label>Vyber stroj / cvik (izolováno podle posilovny)</label>' +
+          '<div class="row-between" style="margin-bottom:5px;gap:6px;flex-wrap:wrap">' +
+            '<div class="row" style="gap:6px">' +
+              '<label style="margin:0">Vyber stroj / cvik</label>' +
+              (plateau && plateau.isPlateau ? '<span class="badge badge-plateau">Plateau 3×</span>' : '') +
+            '</div>' +
+            '<div class="row" style="gap:4px">' +
+              '<button type="button" class="chip ' + (local.machineSort !== 'recent' ? 'active' : '') + '" style="padding:2px 8px;font-size:11px" data-msort="muscle">Podle partií</button>' +
+              '<button type="button" class="chip ' + (local.machineSort === 'recent' ? 'active' : '') + '" style="padding:2px 8px;font-size:11px" data-msort="recent">Poslední cvičené</button>' +
+            '</div>' +
+          '</div>' +
           '<select id="an-machine-sel" class="select">' + optionsHtml + '</select>' +
         '</div>' +
         '<div class="grid-3" style="margin-bottom:10px">' +
           '<div class="stat-box"><div class="stat-val">' + (isTime ? (latest.reps + ' s' + (latest.weight > 0 ? (' +' + latest.weight + 'kg') : '')) : (isPureBW ? (latest.reps + ' op.') : (latest.e1rm + ' kg'))) + '</div><div class="stat-lbl">Poslední ' + (isTime ? 'výdrž' : (isPureBW ? 'výkon' : '1RM')) + '</div></div>' +
           '<div class="stat-box"><div class="stat-val" style="color:var(--gold)">' + (isTime ? (best.reps + ' s' + (best.weight > 0 ? (' +' + best.weight + 'kg') : '')) : (isPureBW ? (best.reps + ' op.') : (best.e1rm + ' kg'))) + '</div><div class="stat-lbl">Absolutní PR</div></div>' +
-          '<div class="stat-box"><div class="stat-val" style="color:' + (delta >= 0 ? 'var(--green)' : 'var(--red)') + '">' + (delta >= 0 ? '+' : '') + delta + (isTime ? ' s' : (isPureBW ? ' op.' : ' kg')) + '</div><div class="stat-lbl">' + (monthlyTrend !== null ? ('Trend ' + (monthlyTrend >= 0 ? '+' : '') + monthlyTrend + (isTime ? ' s/m' : (isPureBW ? ' op./m' : ' kg/m'))) : 'Změna v okně') + '</div></div>' +
+          '<div class="stat-box"><div class="stat-val" style="color:' + (delta >= 0 ? 'var(--green)' : 'var(--red)') + '">' + (delta >= 0 ? '+' : '') + delta + deltaUnit + '</div><div class="stat-lbl">' + (monthlyTrend !== null ? ('Trend ' + (monthlyTrend >= 0 ? '+' : '') + monthlyTrend + trendUnit) : 'Změna v okně') + '</div></div>' +
         '</div>' +
         '<div class="row-wrap" style="margin-bottom:6px">' +
           [{ d: 30, l: '30 dní' }, { d: 90, l: '90 dní' }, { d: 0, l: 'Vše' }].map(function (o) {
@@ -416,8 +450,11 @@
       '</div>';
 
     const hasTop = activeGroup.logs.some(function (l) { return l.setType === 'Top Set'; });
+    const topDates = new Set(activeGroup.logs.filter(function (l) { return l.setType === 'Top Set'; }).map(function (l) { return l.date; }));
     const histList = hasTop
-      ? activeGroup.logs.filter(function (l) { return l.setType === 'Top Set' || l.isAllTimeBest; })
+      ? activeGroup.logs.filter(function (l) {
+          return l.setType === 'Top Set' || l.isAllTimeBest || (!topDates.has(l.date) && dailyBestMap[l.date] && dailyBestMap[l.date].id === l.id);
+        })
       : activeGroup.logs;
     const hasNonTop = histList.some(function (l) { return l.setType !== 'Top Set'; });
     const reversedLogs = histList.slice().reverse();
@@ -587,11 +624,16 @@
       '</div>';
 
     // ===== Karta VO2max stimul (F4) — selektivní metriky z Intervals.icu (Z5_Min, Max_HR, HRRc, Avg_Cadence) =====
-    const vo2All = acts.filter(function (a) {
+    const vo2AllCandidates = acts.filter(function (a) {
       return String(a.phase || '').toUpperCase() === 'F4' || a.z5Min >= 2;
     }).slice().reverse();
+    const vo2F4Only = vo2AllCandidates.filter(function (a) {
+      return String(a.phase || '').toUpperCase() === 'F4';
+    });
+    const effVo2Scope = vo2F4Only.length === 0 ? 'all' : local.vo2Scope;
+    const vo2All = effVo2Scope === 'all' ? vo2AllCandidates : vo2F4Only;
 
-    if (vo2All.length > 0) {
+    if (vo2AllCandidates.length > 0) {
       const z5BadgeClass = function (z5) {
         if (z5 >= 10 && z5 <= 16) return 'badge-green';
         if (z5 < 10) return 'badge-gold';
@@ -613,7 +655,7 @@
         : 0;
 
       const hrrcValText = latestVo2.hrrc > 0
-        ? (latestVo2.hrrc + ' t/m')
+        ? (latestVo2.hrrc + ' bpm')
         : (latestVo2.maxHr > 0 ? (latestVo2.maxHr + ' bpm') : '—');
       const hrrcLblText = (latestVo2.hrrc <= 0 && latestVo2.maxHr > 0) ? 'Poslední Max TF' : 'Poslední HRRc';
       const hrrcValStyle = latestVo2.hrrc > 0 ? ' style="color:var(--purple)"' : '';
@@ -625,33 +667,44 @@
         const metaParts = [];
         if (a.npWatts > 0) metaParts.push('NP ' + a.npWatts + ' W');
         else if (a.avgWatts > 0) metaParts.push('Avg ' + a.avgWatts + ' W');
-        else if (a.avgCadence > 0) metaParts.push(a.avgCadence + ' RPM');
+        else if (a.avgCadence > 0) metaParts.push(a.avgCadence + (a.sportCode === 'run' ? ' SPM' : ' RPM'));
         if (a.maxHr > 0) metaParts.push('Max ' + a.maxHr + ' bpm');
         if (a.hrrc > 0) metaParts.push('HRRc ' + a.hrrc);
         if (!metaParts.length && a.durationMin > 0) metaParts.push(a.durationMin + ' min');
 
-        const barPct = a.z5Min > 0 ? Math.min(100, Math.max(4, Math.round((a.z5Min / 16) * 100))) : 0;
+        const barPct = a.z5Min > 0 ? Math.min(100, Math.max(4, Math.round((a.z5Min / 20) * 100))) : 0;
         const barCol = a.z5Min > 0 ? z5Color(a.z5Min) : 'var(--border)';
 
         return '<div class="vo2-row" data-end-edit="' + TOS.esc(a.id) + '">' +
           '<div class="vo2-row-top">' +
             '<div class="vo2-row-title-wrap">' +
               '<span class="small muted tabular">' + TOS.formatDateShortCZ(a.date) + '</span>' +
+              TOS.renderActivityPhaseBadge(a) +
               '<strong class="vo2-row-title">' + TOS.esc(a.detail || a.sport || a.type) + '</strong>' +
             '</div>' +
             z5Badge +
           '</div>' +
           (metaParts.length ? ('<div class="vo2-row-meta small muted tabular">' + TOS.esc(metaParts.join(' • ')) + '</div>') : '') +
-          '<div class="vo2-bar-track"><div class="vo2-bar-fill" style="width:' + barPct + '%;background:' + barCol + '"></div></div>' +
+          '<div class="vo2-bar-track" title="Škála 0–20 min (značky 10 a 16 min)">' +
+            '<div class="vo2-bar-fill" style="width:' + barPct + '%;background:' + barCol + '"></div>' +
+            '<span class="vo2-tick" style="left:50%"></span>' +
+            '<span class="vo2-tick" style="left:80%"></span>' +
+          '</div>' +
         '</div>';
       }).join('');
 
       html +=
         '<div class="card">' +
-          '<div class="row-between" style="margin-bottom:8px;gap:8px">' +
+          '<div class="row-between" style="margin-bottom:6px;gap:8px;flex-wrap:wrap">' +
             '<h3 class="card-title">VO2max stimul (F4)</h3>' +
             '<span class="badge">Cíl Z5+: 10–16 min</span>' +
           '</div>' +
+          (vo2F4Only.length > 0 && vo2AllCandidates.length > vo2F4Only.length
+            ? '<div class="row-wrap" style="margin-bottom:8px;gap:5px">' +
+                '<button type="button" class="chip ' + (effVo2Scope === 'f4' ? 'active' : '') + '" style="padding:3px 9px;font-size:11.5px" data-vo2-scope="f4">Jen F4 (' + vo2F4Only.length + ')</button>' +
+                '<button type="button" class="chip ' + (effVo2Scope === 'all' ? 'active' : '') + '" style="padding:3px 9px;font-size:11.5px" data-vo2-scope="all">Vše Z5+ ≥ 2m (' + vo2AllCandidates.length + ')</button>' +
+              '</div>'
+            : '') +
           '<div class="grid-3" style="margin-bottom:8px">' +
             '<div class="stat-box"><div class="stat-val" style="color:' + (latestVo2.z5Min > 0 ? z5Color(latestVo2.z5Min) : 'var(--text)') + '">' + (latestVo2.z5Min > 0 ? (fmt1CZ(latestVo2.z5Min) + ' min') : '—') + '</div><div class="stat-lbl">Poslední Z5+</div></div>' +
             '<div class="stat-box"><div class="stat-val" style="color:' + (avgZ5 > 0 ? z5Color(avgZ5) : 'var(--text)') + '">' + (z5Samples.length ? (fmt1CZ(avgZ5) + ' min') : '—') + '</div><div class="stat-lbl">Ø Z5+ (posl. 5×)</div></div>' +
@@ -715,10 +768,17 @@
       if (!a.date) return;
       const dAgo = TOS.daysBetween(a.date, today);
       if (dAgo !== null && dAgo >= 0 && dAgo < 28) {
+        const dur = a.durationMin || 0;
         const phUp = String(a.phase || '').toUpperCase();
-        const isHigh = phUp === 'F4' || (a.bucket === 'vo2' && phUp !== 'F5') || (a.avgHr > 0 && a.avgHr > (vt1 + 15));
-        if (isHigh) polHighMin += a.durationMin || 0;
-        else polLowMin += a.durationMin || 0;
+        const isHighSession = phUp === 'F4' || (a.bucket === 'vo2' && phUp !== 'F5') || (a.avgHr > 0 && a.avgHr > (vt1 + 15));
+        let highPart = 0;
+        if (a.z5Min > 0 && dur > 0) {
+          highPart = Math.min(dur, a.z5Min);
+        } else if (isHighSession && dur > 0) {
+          highPart = Math.max(1, Math.round(dur * 0.30));
+        }
+        polHighMin += highPart;
+        polLowMin += Math.max(0, dur - highPart);
         if (a.load > 0) polLoad28 += a.load;
       }
       const wk = TOS.getISOWeekInfo(a.date).key;
@@ -1293,20 +1353,31 @@
 
     // 4. Sjednocený rozpad efektivního objemu podle svalových zón (ze stejného frakčního modelu jako Mapa těla)
     if (local.lastStatsHeatMap) {
-      const zoneArr = Object.values(local.lastStatsHeatMap)
+      const zoneItems = Object.values(local.lastStatsHeatMap)
         .filter(function (z) { return z.score > 0; })
-        .sort(function (a, b) { return b.score - a.score; });
-      const maxZone = zoneArr.length ? zoneArr[0].score : 1;
-      html += '<div class="card"><details' + (zoneArr.length <= 8 ? ' open' : '') + '>' +
-        '<summary style="font-weight:700;font-size:14.5px;cursor:pointer">Efektivní objem podle partií (' + zoneArr.length + ' zón)' +
+        .map(function (z) {
+          const strScore = z.hasEnduranceContrib
+            ? TOS.round1(Object.values(z.contributors || {}).filter(function (c) { return !c.isEndurance; }).reduce(function (s, c) { return s + (c.score || 0); }, 0))
+            : z.score;
+          const endScore = z.hasEnduranceContrib ? TOS.round1(Math.max(0, z.score - strScore)) : 0;
+          return { z: z, strScore: strScore, endScore: endScore };
+        })
+        .sort(function (a, b) {
+          if (b.strScore !== a.strScore) return b.strScore - a.strScore;
+          return b.z.score - a.z.score;
+        });
+      const maxZone = zoneItems.reduce(function (mx, it) { return Math.max(mx, it.z.score || 0); }, 1);
+      html += '<div class="card"><details' + (zoneItems.length <= 8 ? ' open' : '') + '>' +
+        '<summary style="font-weight:700;font-size:14.5px;cursor:pointer">Efektivní objem podle partií (' + zoneItems.length + ' zón)' +
           (local.statsWindowDays === 7 ? ' <span class="small muted" style="font-weight:400">• Cíl: 6–14 ef. sér.</span>' : '') +
         '</summary><div style="margin-top:10px">';
-      zoneArr.forEach(function (z) {
-        const strScore = z.hasEnduranceContrib
-          ? TOS.round1(Object.values(z.contributors || {}).filter(function (c) { return !c.isEndurance; }).reduce(function (s, c) { return s + (c.score || 0); }, 0))
-          : z.score;
-        const endScore = z.hasEnduranceContrib ? TOS.round1(Math.max(0, z.score - strScore)) : 0;
-        const wPct = Math.max(5, Math.round((z.score / maxZone) * 100));
+      zoneItems.forEach(function (it) {
+        const z = it.z;
+        const strScore = it.strScore;
+        const endScore = it.endScore;
+        const totalPct = Math.max(5, Math.min(100, Math.round((z.score / maxZone) * 100)));
+        const strPct = z.score > 0 ? Math.round((strScore / z.score) * totalPct) : 0;
+        const endPct = Math.max(0, totalPct - strPct);
         let barColor = 'var(--accent)';
         if (local.statsWindowDays === 7) {
           if (strScore >= 6 && strScore <= 14) barColor = 'var(--green)';
@@ -1315,12 +1386,15 @@
         html +=
           '<div class="hbar-row">' +
             '<div class="hbar-head"><span>' + TOS.esc(z.label) + '</span><span class="tabular"><strong>' + String(strScore).replace('.', ',') + '</strong> ef. sér.' +
-              (endScore > 0 ? (' <span class="muted">(+' + String(endScore).replace('.', ',') + ' kardio)</span>') : '') +
+              (endScore > 0 ? (' <span style="color:#fb923c">(+' + String(endScore).replace('.', ',') + ' kardio)</span>') : '') +
               ' <span class="muted">(' + z.directSets + ' přím.)</span></span></div>' +
-            '<div class="hbar-track"><div class="hbar-fill" style="width:' + wPct + '%;background:' + barColor + '"></div></div>' +
+            '<div class="hbar-track" style="display:flex">' +
+              (strPct > 0 ? ('<div class="hbar-fill" style="width:' + strPct + '%;background:' + barColor + (endPct > 0 ? ';border-top-right-radius:0;border-bottom-right-radius:0' : '') + '"></div>') : '') +
+              (endPct > 0 ? ('<div class="hbar-fill" style="width:' + endPct + '%;background:#f97316' + (strPct > 0 ? ';border-top-left-radius:0;border-bottom-left-radius:0' : '') + '"></div>') : '') +
+            '</div>' +
           '</div>';
       });
-      if (!zoneArr.length) html += '<div class="small muted">Žádné série v tomto období.</div>';
+      if (!zoneItems.length) html += '<div class="small muted">Žádné série v tomto období.</div>';
       html += '</div></details></div>';
     }
 
@@ -1460,8 +1534,22 @@
       const isSelected = iso === local.calSelectedDate;
       const dots = [];
       if (info && info.strength.length) dots.push('<span class="cal-dot" style="background:var(--accent)" title="Síla"></span>');
-      if (info && info.activities.length) dots.push('<span class="cal-dot" style="background:var(--gold)" title="Vytrvalost / F7"></span>');
-      if (info && info.big3) dots.push('<span class="cal-dot" style="background:var(--green)" title="McGill Big 3"></span>');
+      if (info && info.activities.length) {
+        const seenActPh = new Set();
+        info.activities.forEach(function (a) {
+          const isEx = TOS.isExtraActivity(a);
+          const ph = isEx ? 'EXTRA' : String(a.phase || '').toUpperCase();
+          const phKey = (ph === 'F2' || ph === 'F4' || ph === 'F5' || ph === 'F7') ? ph : 'EXTRA';
+          if (seenActPh.has(phKey)) return;
+          seenActPh.add(phKey);
+          const col = phKey === 'F2' ? 'var(--green)'
+            : (phKey === 'F4' ? 'var(--red)'
+              : (phKey === 'F5' ? '#38bdf8'
+                : (phKey === 'F7' ? 'var(--purple)' : 'var(--gold)')));
+          dots.push('<span class="cal-dot" style="background:' + col + '" title="' + TOS.esc(phKey === 'EXTRA' ? 'Extra aktivita' : phKey) + '"></span>');
+        });
+      }
+      if (info && info.big3) dots.push('<span class="cal-dot" style="background:#a3e635" title="McGill Big 3"></span>');
 
       html +=
         '<button type="button" class="cal-cell ' + (iso === today ? 'today ' : '') + (isSelected ? 'selected' : '') + '" data-cal-day="' + iso + '" style="cursor:pointer">' +
@@ -1471,10 +1559,14 @@
     }
     html +=
         '</div>' +
-        '<div class="row-wrap small muted" style="margin-top:10px">' +
+        '<div class="row-wrap small muted" style="margin-top:10px;gap:6px 10px">' +
           '<span><span class="cal-dot" style="background:var(--accent);display:inline-block"></span> Síla</span>' +
-          '<span><span class="cal-dot" style="background:var(--gold);display:inline-block"></span> Vytrvalost / F7</span>' +
-          '<span><span class="cal-dot" style="background:var(--green);display:inline-block"></span> Big 3</span>' +
+          '<span><span class="cal-dot" style="background:var(--green);display:inline-block"></span> F2</span>' +
+          '<span><span class="cal-dot" style="background:var(--red);display:inline-block"></span> F4</span>' +
+          '<span><span class="cal-dot" style="background:#38bdf8;display:inline-block"></span> F5</span>' +
+          '<span><span class="cal-dot" style="background:var(--purple);display:inline-block"></span> F7</span>' +
+          '<span><span class="cal-dot" style="background:var(--gold);display:inline-block"></span> Extra</span>' +
+          '<span><span class="cal-dot" style="background:#a3e635;display:inline-block"></span> Big 3</span>' +
         '</div>' +
       '</div>';
 
@@ -1568,12 +1660,13 @@
     const ftp = Math.max(100, Math.round(TOS.toNum(s.ftp || 265)));
     const map = Math.max(150, Math.round(TOS.toNum(s.map || 360)));
     const vt1 = Math.max(90, Math.round(TOS.toNum(s.vt1 || 132)));
+    const z4TopW = Math.round(ftp * 1.05);
     const liveZones = [
       { z: 'Z1 Regenerace', w: '< ' + Math.round(ftp * 0.55) + ' W', hr: '< ' + Math.round(vt1 * 0.85) + ' bpm', note: 'Flush & aktivní obnova (F5)' },
-      { z: 'Z2 Základní', w: Math.round(ftp * 0.56) + '–' + Math.round(ftp * 0.75) + ' W', hr: Math.round(vt1 * 0.85) + '–' + vt1 + ' bpm', note: 'FatMax / stabilní tep pod VT1 (F2)' },
-      { z: 'Z3 Tempo', w: Math.round(ftp * 0.76) + '–' + Math.round(ftp * 0.90) + ' W', hr: (vt1 + 1) + '–' + Math.round(vt1 * 1.1) + ' bpm', note: 'Aerobic tempo' },
-      { z: 'Z4 Práh', w: Math.round(ftp * 0.91) + '–' + Math.round(ftp * 1.05) + ' W', hr: (Math.round(vt1 * 1.1) + 1) + '–' + Math.round(vt1 * 1.21) + ' bpm', note: 'Laktátový práh' },
-      { z: 'Z5 VO2max', w: Math.round(map * 0.85) + '–' + Math.round(map * 0.95) + ' W (MAP ' + map + ')', hr: '> ' + Math.round(vt1 * 1.21) + ' bpm', note: 'Intervaly 4×4 min (F4)' }
+      { z: 'Z2 Základní', w: Math.round(ftp * 0.55) + '–' + Math.round(ftp * 0.75) + ' W', hr: Math.round(vt1 * 0.85) + '–' + vt1 + ' bpm', note: 'FatMax / stabilní tep pod VT1 (F2)' },
+      { z: 'Z3 Tempo', w: (Math.round(ftp * 0.75) + 1) + '–' + Math.round(ftp * 0.90) + ' W', hr: (vt1 + 1) + '–' + Math.round(vt1 * 1.1) + ' bpm', note: 'Aerobic tempo' },
+      { z: 'Z4 Práh', w: (Math.round(ftp * 0.90) + 1) + '–' + z4TopW + ' W', hr: (Math.round(vt1 * 1.1) + 1) + '–' + Math.round(vt1 * 1.21) + ' bpm', note: 'Laktátový práh' },
+      { z: 'Z5 VO2max', w: (z4TopW + 1) + '–' + Math.round(map * 0.95) + ' W (intervaly ' + Math.round(map * 0.85) + '–' + Math.round(map * 0.95) + ' W)', hr: '> ' + Math.round(vt1 * 1.21) + ' bpm', note: 'Intervaly 4×4 / 30-15 (F4, MAP ' + map + ' W)' }
     ];
 
     let html =
@@ -1698,6 +1791,20 @@
         renderAnalytics(container);
       });
     }
+
+    container.querySelectorAll('[data-msort]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        local.machineSort = btn.dataset.msort === 'recent' ? 'recent' : 'muscle';
+        renderAnalytics(container);
+      });
+    });
+
+    container.querySelectorAll('[data-vo2-scope]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        local.vo2Scope = btn.dataset.vo2Scope === 'all' ? 'all' : 'f4';
+        renderAnalytics(container);
+      });
+    });
 
     container.querySelectorAll('[data-str-pt]').forEach(function (pt) {
       pt.addEventListener('click', function () {
@@ -1880,9 +1987,10 @@
         '<div class="row-wrap" style="gap:5px">' +
           list.map(function (sl) {
             const chk = currentSlotIds.indexOf(sl.slotId) !== -1 ? 'checked' : '';
-            return '<label class="chip" style="display:inline-flex;align-items:center;gap:5px;padding:4px 9px;font-size:12px">' +
-              '<input type="checkbox" name="ed-slot" value="' + TOS.esc(sl.slotId) + '" ' + chk + '> ' +
-              TOS.esc(sl.slotName || sl.slotId) +
+            const isDef = sl.defaultExerciseId === ex.id;
+            return '<label class="chip" style="display:inline-flex;align-items:center;gap:5px;padding:4px 9px;font-size:12px" title="' + (isDef ? 'Výchozí cvik slotu — nejdřív změň výchozí variantu ve slotu' : '') + '">' +
+              '<input type="checkbox" name="ed-slot" value="' + TOS.esc(sl.slotId) + '" ' + chk + (isDef ? ' disabled' : '') + '> ' +
+              TOS.esc(sl.slotName || sl.slotId) + (isDef ? ' <span class="muted">(Výchozí)</span>' : '') +
             '</label>';
           }).join('') +
         '</div>' +
@@ -1984,16 +2092,19 @@
         const slotIds = Array.from(bodyEl.querySelectorAll('input[name="ed-slot"]:checked')).map(function (el) { return el.value; });
         const newName = bodyEl.querySelector('#ed-name').value.trim();
         const newRes = resSel.value;
-        const newGymId = bodyEl.querySelector('#ed-gym').value;
+        const newGymId = newRes === 'Volna_Vaha' ? '' : bodyEl.querySelector('#ed-gym').value;
         const newGymObj = gyms.find(function (g) { return g.id === newGymId; });
-        const newGymName = newRes === 'Volna_Vaha' ? '' : (newGymObj ? newGymObj.name : ex.gymName);
+        const newGymName = newRes === 'Volna_Vaha' ? '' : (newGymObj ? newGymObj.name : '');
         const newMKey = TOS.computeMachineKey(newRes, newGymName, newName || ex.name);
 
-        if (newMKey && newMKey !== mKey) {
+        if ((newMKey && newMKey !== mKey) || newRes !== ex.resistanceType || newGymId !== (ex.gymId || '')) {
           (TOS.state.data.strengthLogs || []).forEach(function (l) {
             if (l.exerciseId === ex.id || l.machineKey === mKey) {
               if (newName) l.exerciseName = newName;
               l.machineKey = newMKey;
+              l.resistanceType = newRes;
+              l.gymId = newGymId;
+              l.gymName = newGymName;
             }
           });
         }
@@ -2028,6 +2139,10 @@
       if (jumpGraphBtn) {
         jumpGraphBtn.addEventListener('click', function () {
           local.analyticsSub = 'strength';
+          const actGymId = local.gymFilter === 'active' ? TOS.state.ui.activeGymId : local.gymFilter;
+          const hiddenByGym = (local.gymFilter === 'free' && ex.resistanceType !== 'Volna_Vaha') ||
+            (local.gymFilter !== 'all' && local.gymFilter !== 'free' && ex.resistanceType !== 'Volna_Vaha' && ex.gymId && actGymId && ex.gymId !== actGymId);
+          if (hiddenByGym) local.gymFilter = 'all';
           local.selectedMachineKey = mKey;
           local.selectedChartIdx = -1;
           TOS.closeModal();
@@ -2239,7 +2354,7 @@
     html +=
       '<div class="card">' +
         '<details' + (!s.apiToken ? ' open' : '') + '>' +
-          '<summary style="font-weight:700;font-size:15px">Google Apps Script API v2.7.5' + (s.apiToken ? ' <span class="badge badge-green" style="margin-left:6px">Připojeno</span>' : '') + '</summary>' +
+          '<summary style="font-weight:700;font-size:15px">Google Apps Script API v2.7.6' + (s.apiToken ? ' <span class="badge badge-green" style="margin-left:6px">Připojeno</span>' : '') + '</summary>' +
           '<div style="margin-top:10px">' +
             '<div class="field"><label>Web App URL (/exec)</label><input id="set-url" class="input" value="' + TOS.esc(s.apiUrl) + '"></div>' +
             '<div class="field"><label>API Token (uloží se jen lokálně)</label><input id="set-token" class="input" type="password" placeholder="Zadej svůj tajný API token" value="' + TOS.esc(s.apiToken) + '"></div>' +
@@ -2417,7 +2532,9 @@
           TOS.state.outbox = [];
           TOS.state.ui.syncStatus = 'online';
           TOS.state.ui.activeTab = prevTab || 'settings';
-          TOS._pauseAutoPullUntil = Date.now() + 10 * 60 * 1000;
+          const pauseUntil = Date.now() + 10 * 60 * 1000;
+          TOS.state.ui.pauseAutoPullUntil = pauseUntil;
+          TOS._pauseAutoPullUntil = pauseUntil;
           TOS.save();
           TOS.renderAll();
           TOS.toast('Záloha bezpečně obnovena (auto-sync pozastaven na 10 min)', 4500);
@@ -2567,7 +2684,7 @@
         if (typeof TOS.openEnduranceLogModal === 'function') {
           TOS.openEnduranceLogModal({
             date: local.calSelectedDate,
-            phase: TOS.phaseIdxToCode(TOS.state.ui.currentPhaseIdx)
+            phase: 'F2'
           });
         }
       });
