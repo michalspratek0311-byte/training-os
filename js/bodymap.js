@@ -93,7 +93,9 @@
         (log.exerciseName && catByName[String(log.exerciseName).trim().toLowerCase()]);
       if (cat && cat.pattern) pat = String(cat.pattern).trim();
     }
-    const base = pat && PATTERN_MATRIX[pat] ? PATTERN_MATRIX[pat] : MUSCLE_FALLBACK[log.muscle || ''];
+    const muscleBase = MUSCLE_FALLBACK[log.muscle || ''] || null;
+    const isGenericIso = pat === 'Izolace vršek' || pat === 'Izolace zadní';
+    const base = (isGenericIso && muscleBase) ? muscleBase : ((pat && PATTERN_MATRIX[pat]) ? PATTERN_MATRIX[pat] : muscleBase);
     if (!base) return null;
     const copy = Object.assign({}, base);
     if ((pat === 'Horizontální tlak' || pat === 'Alternativní tlak') && /(dip|bradl)/i.test(String(log.exerciseName || ''))) {
@@ -184,9 +186,11 @@
         const coeffs = resolveEnduranceCoeffs(a);
         if (!coeffs) return;
 
-        const intensityMul = ph === 'F4' ? 1.4 : (ph === 'F5' ? 1.15 : (ph === 'F2' ? 0.85 : 1.0));
+        const sportCode = typeof TOS.resolveActivitySport === 'function' ? TOS.resolveActivitySport(a) : '';
+        const sportMeta = sportCode && typeof TOS.getSportMeta === 'function' ? TOS.getSportMeta(sportCode) : null;
+        const intensityMul = ph === 'F4' ? 1.4 : (ph === 'F5' ? 0.65 : (ph === 'F2' ? 0.85 : 1.0));
         const scale = Math.min(3.0, (dur / 45) * intensityMul);
-        const actLabel = String(a.detail || a.type || 'Vytrvalost').trim();
+        const actLabel = String(a.detail || (sportMeta && sportMeta.label) || a.type || 'Vytrvalost').trim();
 
         Object.keys(coeffs).forEach(function (zid) {
           if (!heat[zid]) return;
@@ -195,9 +199,9 @@
           heat[zid].indirectSets += contrib;
           heat[zid].hasEnduranceContrib = true;
 
-          const key = 'end:' + actLabel;
+          const key = 'end:' + sportCode + ':' + actLabel;
           if (!heat[zid].contributors[key]) {
-            heat[zid].contributors[key] = { name: actLabel, score: 0, direct: 0, isEndurance: true };
+            heat[zid].contributors[key] = { name: actLabel, score: 0, direct: 0, isEndurance: true, sportCode: sportCode };
           }
           heat[zid].contributors[key].score += contrib;
         });
@@ -244,7 +248,7 @@
     const aria = sideKey === 'front' ? 'Přední anatomická mapa' : 'Zadní anatomická mapa';
 
     // Souvislá tmavá silueta celého těla + hlava, krk, ruce, chodidla a klouby v #181c24
-    let svg = '<svg viewBox="' + data.viewBox + '" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="' + aria + '">';
+    let svg = '<svg viewBox="' + data.viewBox + '" xmlns="http://www.w3.org/2000/svg" aria-label="' + aria + '">';
     svg += '<path d="' + data.outline + '" fill="#181c24" stroke="#262c38" stroke-width="2" stroke-linejoin="round"/>';
     svg += '<g fill="#181c24" stroke="#0e1118" stroke-width="1" stroke-linejoin="round">';
     data.base.forEach(function (d) {
@@ -260,7 +264,8 @@
       const isSel = selectedZone === zid;
       const title = (z ? z.label : zid) + ': ' + fmtCZ(z ? z.score : 0) + ' ef. sér. (' + HEAT_LABELS[lvl] + ')';
       const paths = data.zones[zid];
-      svg += '<g class="bm-zone' + (isSel ? ' bm-active' : '') + '" data-bm-zone="' + zid + '" fill="' + fill + '" stroke="#0e1118" stroke-width="0.8" stroke-linejoin="round">';
+      const zLabel = (heatMap[zid] && heatMap[zid].label) || zid;
+      svg += '<g class="bm-zone' + (isSel ? ' bm-active' : '') + '" data-bm-zone="' + zid + '" role="button" tabindex="0" aria-label="' + TOS.esc(zLabel) + '" fill="' + fill + '" stroke="#0e1118" stroke-width="0.8" stroke-linejoin="round">';
       svg += '<title>' + (window.TOS && TOS.esc ? TOS.esc(title) : title) + '</title>';
       paths.forEach(function (d) {
         svg += '<path d="' + d + '" vector-effect="non-scaling-stroke"/>';
@@ -300,9 +305,11 @@
     }
     const summary = fmtCZ(z.score) + ' ef. sér.' + (parts.length ? (' • ' + parts.join(' + ')) : '');
 
+    const sportIcons = { bike: '🚴 ', run: '🏃 ', walk: '🚶 ', swim: '🏊 ', row: '🚣 ', ski: '⛷️ ', hike: '🥾 ', stairs: '🪜 ' };
     const listHtml = contribs.map(function (c) {
+      const icon = c.isEndurance ? (sportIcons[c.sportCode] || '🏅 ') : '';
       return '<div class="row-between small" style="padding:3px 0;border-top:1px solid rgba(255,255,255,0.05)">' +
-        '<span>' + (c.isEndurance ? '🚴 ' : '') + TOS.esc(c.name) + '</span>' +
+        '<span>' + icon + TOS.esc(c.name) + '</span>' +
         '<strong class="tabular" style="color:var(--text)">+' + fmtCZ(c.score) + '</strong>' +
       '</div>';
     }).join('');
@@ -355,6 +362,12 @@
   function bindBodyMapInteractions(rootEl, heatMap, detailId, onSelect) {
     if (!rootEl) return;
     rootEl.querySelectorAll('[data-bm-zone]').forEach(function (el) {
+      el.addEventListener('keydown', function (ev) {
+        if (ev.key === 'Enter' || ev.key === ' ') {
+          ev.preventDefault();
+          el.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+        }
+      });
       el.addEventListener('click', function () {
         const clickedId = el.getAttribute('data-bm-zone');
         const wasActive = el.classList.contains('bm-active');

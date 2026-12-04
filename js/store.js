@@ -187,7 +187,7 @@
     if (ex && String(ex.metricType || '').toLowerCase() === 'time') return true;
     if (ex && String(ex.metricType || '').toLowerCase() === 'reps') return false;
     const presc = String((slot && slot.targetReps) || (ex && ex.targetSetsReps) || '');
-    if (/\b(s|sek)\b/i.test(presc)) return true;
+    if (/\d+\s*(?:s|sek)\b/i.test(presc)) return true;
     const name = String((ex && (ex.name || ex.exerciseName)) || (slot && slot.slotName) || '');
     return /(plank|pallof|wall\s*sit|\bvis\b|dead\s*hang|\bhold\b|izometr|výdrž|vydrz)/i.test(name);
   }
@@ -229,6 +229,8 @@
         activeGymId: '',
         activeSlotChoices: {}, // { [slotId]: exerciseId } pro rozjetý trénink
         activeSlotChoicesDate: todayISO(),
+        extraExercisesByPhase: {}, // { 'F1': ['EX_12'], ... } denní ad-hoc cviky
+        extraExercisesDate: todayISO(),
         supersetOverrides: {}, // { 'F3:F3_03+F3_04': true | false }
         sessionTimes: {},      // { [isoDate]: { firstAt: ms, lastAt: ms } }
         lastSyncAt: '',
@@ -286,6 +288,9 @@
     if (!normalized.ui.activeSlotChoices || typeof normalized.ui.activeSlotChoices !== 'object') {
       normalized.ui.activeSlotChoices = {};
     }
+    if (!normalized.ui.extraExercisesByPhase || typeof normalized.ui.extraExercisesByPhase !== 'object') {
+      normalized.ui.extraExercisesByPhase = {};
+    }
     if (!normalized.settings.exerciseRestSec || typeof normalized.settings.exerciseRestSec !== 'object') {
       normalized.settings.exerciseRestSec = {};
     }
@@ -324,7 +329,7 @@
       normalized.ui.readinessDate = today;
       normalized.ui.readinessManualOverride = false;
     }
-    const lwDate = rawLatestWellness && (rawLatestWellness.date || rawLatestWellness.hrvDate);
+    const lwDate = rawLatestWellness && (rawLatestWellness.hrvDate || rawLatestWellness.date);
     const lwAge = lwDate ? daysBetween(lwDate, today) : null;
     if (!normalized.ui.readinessManualOverride && rawLatestWellness && rawLatestWellness.cnsStatus && (lwAge === null || (lwAge >= 0 && lwAge <= 2))) {
       const cns = String(rawLatestWellness.cnsStatus).toLowerCase();
@@ -335,6 +340,10 @@
     if (normalized.ui.activeSlotChoicesDate !== today) {
       normalized.ui.activeSlotChoices = {};
       normalized.ui.activeSlotChoicesDate = today;
+    }
+    if (normalized.ui.extraExercisesDate !== today) {
+      normalized.ui.extraExercisesByPhase = {};
+      normalized.ui.extraExercisesDate = today;
     }
     return normalized;
   }
@@ -656,6 +665,9 @@
   }
 
   const audio = {
+    unlock: function () {
+      try { getAudioCtx(); } catch (e) {}
+    },
     beep: function (freq, durationMs, type, gainVal) {
       if (!TOS.state.settings.sound) return;
       try {
@@ -679,6 +691,13 @@
       setTimeout(function () { audio.beep(880, 180, 'sine', 0.18); }, 150);
       setTimeout(function () { audio.beep(1100, 260, 'sine', 0.18); }, 320);
     },
+    prChime: function () {
+      if (!TOS.state.settings.sound) return;
+      audio.beep(523, 120, 'triangle', 0.2);
+      setTimeout(function () { audio.beep(659, 120, 'triangle', 0.2); }, 110);
+      setTimeout(function () { audio.beep(784, 140, 'triangle', 0.2); }, 220);
+      setTimeout(function () { audio.beep(1046, 280, 'triangle', 0.22); }, 340);
+    },
     speak: function (text) {
       if (!TOS.state.settings.voice || !('speechSynthesis' in window)) return;
       try {
@@ -691,17 +710,27 @@
     }
   };
 
-  // Reference-counted WakeLock s automatickým obnovením po návratu do okna
+  // Reference-counted WakeLock s automatickým obnovením po návratu do okna a ochranou proti async úniku
   let wakeLockSentinel = null;
+  let wakeLockPending = false;
   const wakeLockOwners = new Set();
   const wakeLock = {
     _request: async function () {
       try {
-        if ('wakeLock' in navigator && !wakeLockSentinel && document.visibilityState === 'visible') {
-          wakeLockSentinel = await navigator.wakeLock.request('screen');
+        if ('wakeLock' in navigator && !wakeLockSentinel && !wakeLockPending && document.visibilityState === 'visible') {
+          wakeLockPending = true;
+          const sentinel = await navigator.wakeLock.request('screen');
+          wakeLockPending = false;
+          if (wakeLockOwners.size === 0) {
+            try { await sentinel.release(); } catch (e) {}
+            return;
+          }
+          wakeLockSentinel = sentinel;
           wakeLockSentinel.addEventListener('release', function () { wakeLockSentinel = null; });
         }
-      } catch (e) {}
+      } catch (e) {
+        wakeLockPending = false;
+      }
     },
     acquire: async function (owner) {
       wakeLockOwners.add(owner || 'default');
@@ -733,6 +762,7 @@
     _externalProvider: null, // pro zobrazení běžícího F4/F7 časovače při přepnutí záložky
     start: function (seconds, label) {
       const secs = Math.max(5, parseInt(seconds, 10) || 120);
+      audio.unlock();
       this.label = label || 'PAUZA';
       this.endTime = Date.now() + secs * 1000;
       const el = document.getElementById('floating-timer');
@@ -899,6 +929,9 @@
     _enrichedCache: null,
     _syncing: false,
     _pulling: false,
+    _mutationSeq: 0,
+    _pendingUndoDeletes: 0,
+    _flushPendingDeletes: [],
 
     // Konstanty (jediný zdroj pravdy)
     MUSCLES: MUSCLES,
@@ -962,12 +995,16 @@
         this.state.ui.activeSlotChoices = {};
         this.state.ui.activeSlotChoicesDate = today;
       }
+      if (this.state.ui.extraExercisesDate !== today) {
+        this.state.ui.extraExercisesByPhase = {};
+        this.state.ui.extraExercisesDate = today;
+      }
     },
 
     syncReadinessFromWellness: function () {
       const w = this.state.data.latestWellness;
       if (!w || !w.cnsStatus) return;
-      const wDate = w.date || w.hrvDate;
+      const wDate = w.hrvDate || w.date;
       if (wDate) {
         const age = daysBetween(wDate, todayISO());
         if (age !== null && (age < 0 || age > 2)) return;
@@ -1173,6 +1210,7 @@
         localStorage.setItem(STORAGE_KEY, JSON.stringify(this.state));
       } catch (e) {
         console.error('Chyba ukládání stavu:', e);
+        toast('Úložiště prohlížeče je plné — ulož zálohu JSON v Sync!', 4500);
       }
       this.updateTopbar();
     },
@@ -1609,7 +1647,7 @@
         .sort(function (a, b) { return String(a.date).localeCompare(String(b.date)); });
       function bwForDate(iso) {
         if (!weightTimeline.length || !iso) return bwFallback;
-        let best = bwFallback;
+        let best = weightTimeline[0].weight;
         for (let i = 0; i < weightTimeline.length; i++) {
           if (weightTimeline[i].date <= iso) best = weightTimeline[i].weight;
           else break;
@@ -1649,8 +1687,11 @@
       });
 
       const runningMaxByMachine = {};
+      const runningMaxDayByMachine = {};
+      const currentDayMaxByMachine = {};
       const bestIndexByMachine = {};
       const bestScoreByMachine = {};
+      const bestPrIdxByMachineDate = {};
       const prevSessionBest = {};   // objekt { score, weight, reps, rir, date } nejlepší série z PŘEDCHOZÍHO dne pro (machineKey || setType)
       const currentDayBest = {};    // objekt { score, weight, reps, rir, date } průběžně sbíraného maxima dne
       const currentDayDate = {};
@@ -1668,7 +1709,10 @@
         const cnsPriority = catRef && catRef.cnsPriority !== undefined
           ? catRef.cnsPriority
           : (catalogPattern ? getCnsPriority(catalogPattern) : 99);
-        const isTime = String(l.metricType || '').toLowerCase() === 'time' || isTimeExercise(catRef || l, null);
+        const catMetric = catRef && catRef.metricType ? String(catRef.metricType).toLowerCase() : '';
+        const isTime = catMetric
+          ? (catMetric === 'time')
+          : (String(l.metricType || '').toLowerCase() === 'time' || isTimeExercise(catRef || l, null));
 
         const isPureBW = !isTime && !usesCombinedBW[key] && w <= 0;
         const usesBW = !isTime && !!usesCombinedBW[key];
@@ -1676,7 +1720,7 @@
 
         const effWeight = isTime ? w : (usesBW ? round1(dayBw + w) : w);
         const e1rm = (isTime || isPureBW) ? 0 : calcE1RM(effWeight, r);
-        const tonnageVal = isTime ? 0 : (l.tonnage || calcTonnage(w, r));
+        const tonnageVal = isTime ? 0 : calcTonnage(w, r);
         const score = isTime ? (r * (1 + w * 0.02)) : (isPureBW ? r : e1rm);
 
         // Uzavřít předchozí den při přechodu na nové datum
@@ -1704,12 +1748,23 @@
           };
         }
 
-        // Striktní chronologické PR (pouze při překonání dosavadního maxima z předchozích záznamů)
-        const prevMax = runningMaxByMachine[key] || 0;
-        const isPR = score > 0 && prevMax > 0 && score > prevMax;
-        if (score > prevMax) {
-          runningMaxByMachine[key] = score;
+        // Striktní chronologické PR po dnech (nikdy 1. den nového cviku, a max. 1 nejvyšší PR série za den)
+        if (runningMaxDayByMachine[key] && runningMaxDayByMachine[key] !== l.date) {
+          const prevDayBestScore = currentDayMaxByMachine[key] || 0;
+          if (prevDayBestScore > (runningMaxByMachine[key] || 0)) {
+            runningMaxByMachine[key] = prevDayBestScore;
+          }
+          currentDayMaxByMachine[key] = 0;
         }
+        runningMaxDayByMachine[key] = l.date;
+        const prevClosedMax = runningMaxByMachine[key] || 0;
+        if (score > (currentDayMaxByMachine[key] || 0)) {
+          currentDayMaxByMachine[key] = score;
+          if (score > 0 && prevClosedMax > 0 && score > prevClosedMax) {
+            bestPrIdxByMachineDate[key + '||' + l.date] = idx;
+          }
+        }
+        const isPR = false;
 
         // Sledování absolutního rekordu pro Síň slávy (při rovnosti vyhrává novější záznam)
         if (score > 0 && score >= (bestScoreByMachine[key] || 0)) {
@@ -1722,16 +1777,17 @@
         const isUniqueSession = !seenSession[sessKey];
         seenSession[sessKey] = true;
 
+        const hasRir = l.rir !== '' && l.rir !== undefined && l.rir !== null;
         let perfText = '';
         if (isTime) {
           perfText = (w > 0 ? ('+' + w + ' kg × ' + r + ' s') : ('Výdrž ' + r + ' s')) +
-            (l.rir !== '' && l.rir !== undefined ? (' (RIR ' + l.rir + ')') : '');
+            (hasRir ? (' (RIR ' + l.rir + ')') : '');
         } else if (w <= 0) {
-          perfText = 'Vlastní váha × ' + r + (l.rir !== '' ? ' (RIR ' + l.rir + ')' : '');
+          perfText = 'Vlastní váha × ' + r + (hasRir ? ' (RIR ' + l.rir + ')' : '');
         } else if (usesBW) {
-          perfText = 'BW +' + w + ' kg × ' + r + (l.rir !== '' ? ' (RIR ' + l.rir + ')' : '');
+          perfText = 'BW +' + w + ' kg × ' + r + (hasRir ? ' (RIR ' + l.rir + ')' : '');
         } else {
-          perfText = w + ' kg × ' + r + (l.rir !== '' ? ' (RIR ' + l.rir + ')' : '');
+          perfText = w + ' kg × ' + r + (hasRir ? ' (RIR ' + l.rir + ')' : '');
         }
 
         return Object.assign({}, l, {
@@ -1765,6 +1821,10 @@
         });
       });
 
+      Object.keys(bestPrIdxByMachineDate).forEach(function (k) {
+        const i = bestPrIdxByMachineDate[k];
+        if (enriched[i]) enriched[i].isPR = true;
+      });
       Object.keys(bestIndexByMachine).forEach(function (k) {
         const i = bestIndexByMachine[k];
         if (enriched[i]) enriched[i].isAllTimeBest = true;
@@ -1830,6 +1890,12 @@
       const letters = 'ABCDEFGH';
       let pairIdx = 0;
 
+      const hasSsNote = function (txt) {
+        const s = String(txt || '');
+        return /supers[eé]r/i.test(s) && !/\bbez\s+supers[eé]r/i.test(s);
+      };
+      const blockedByPrevUnpair = {};
+
       for (let i = 0; i < planSlots.length - 1; i++) {
         const a = planSlots[i];
         const b = planSlots[i + 1];
@@ -1838,7 +1904,10 @@
 
         const key = phaseCode + ':' + a.slotId + '+' + b.slotId;
         const ov = overrides[key];
-        const autoMatch = /supers[eé]r/i.test(String(a.note || '')) && /supers[eé]r/i.test(String(b.note || ''));
+        const autoMatch = !blockedByPrevUnpair[a.slotId] && hasSsNote(a.note) && hasSsNote(b.note);
+        if (ov === false) {
+          blockedByPrevUnpair[b.slotId] = true;
+        }
         const isPaired = ov === true || (ov !== false && autoMatch);
 
         if (isPaired) {
@@ -1866,7 +1935,10 @@
       const times = (this.state.ui && this.state.ui.sessionTimes) || {};
       const entry = isoDate ? times[isoDate] : null;
       if (!entry || !entry.firstAt) return 0;
-      const endMs = isLive ? Date.now() : (entry.lastAt || entry.firstAt);
+      const now = Date.now();
+      const inactiveMs = entry.lastAt ? (now - entry.lastAt) : 0;
+      // Po 45 min bez nové série považovat jednotku za ukončenou (nezobrazovat 600 min večer)
+      const endMs = (isLive && inactiveMs <= 45 * 60000) ? now : (entry.lastAt || entry.firstAt);
       const diffMin = Math.round((endMs - entry.firstAt) / 60000);
       return Math.max(1, diffMin);
     },
@@ -1891,14 +1963,13 @@
       const last3 = days.slice(-3);
       const earlier = days.slice(0, -3);
       const earlierMaxScore = earlier.reduce(function (m, d) { return Math.max(m, d.score); }, 0);
-      const earlierMaxWeight = earlier.reduce(function (m, d) { return Math.max(m, d.weight); }, 0);
-      const earlierMaxReps = earlier.reduce(function (m, d) { return Math.max(m, d.reps); }, 0);
 
       const brokeThrough = last3.some(function (d) {
-        return d.score > earlierMaxScore || d.weight > earlierMaxWeight || (d.weight >= earlierMaxWeight && d.reps > earlierMaxReps);
+        return d.score > earlierMaxScore;
       });
-      const improvingRecent = last3[1].score > last3[0].score || last3[2].score > last3[1].score;
-      return (brokeThrough || improvingRecent) ? { isPlateau: false, count: 0 } : { isPlateau: true, count: 3 };
+      // Rozlišit návrat po deloadu (postupný růst 80 -> 85 -> 90) od oscilace (100x7 -> 100x6 -> 100x7)
+      const strictlyRising = last3[2].score > last3[0].score && last3[2].score >= last3[1].score && last3[1].score >= last3[0].score;
+      return (brokeThrough || strictlyRising) ? { isPlateau: false, count: 0 } : { isPlateau: true, count: 3 };
     },
 
     /**
@@ -1918,7 +1989,7 @@
       let lastZ2Date = '';
 
       logs.forEach(function (l) {
-        if (!l.date) return;
+        if (!l.date || l.date > today) return;
         const sp = String(l.split || '');
         if ((sp === 'Upper' || sp.indexOf('Full Body') !== -1) && l.date > lastUpperDate) {
           lastUpperDate = l.date;
@@ -1931,7 +2002,7 @@
       });
 
       activities.forEach(function (a) {
-        if (!a.date) return;
+        if (!a.date || a.date > today) return;
         const t = String(a.type || '').toLowerCase();
         const ph = String(a.phase || '').toUpperCase();
         if (t.indexOf('vo2') !== -1 || ph === 'F4') {
@@ -1984,7 +2055,7 @@
       let latest = null; // { date, phaseIdx, label }
 
       function consider(date, phaseIdx, label) {
-        if (!date || phaseIdx < 0 || phaseIdx > 6) return;
+        if (!date || date > today || phaseIdx < 0 || phaseIdx > 6) return;
         if (!latest || date > latest.date || (date === latest.date && phaseIdx > latest.phaseIdx)) {
           latest = { date: date, phaseIdx: phaseIdx, label: label };
         }
@@ -2029,11 +2100,12 @@
     /* ==================== MUTACE (OPTIMISTIC UI + OFFLINE FRONTA) ==================== */
 
     enqueue: function (actionObj) {
+      this._mutationSeq++;
       const tagged = Object.assign({ _opId: uid('op') }, actionObj);
       this.state.outbox.push(tagged);
       this.state.ui.syncStatus = 'pending';
       this.save();
-      if (navigator.onLine && this.state.settings.apiUrl) {
+      if (navigator.onLine && this.state.settings.apiUrl && this.state.settings.apiToken) {
         this.pushOutbox(true);
       }
     },
@@ -2210,17 +2282,26 @@
 
       if (o.allowUndo) {
         let undone = false;
-        const commitTimer = setTimeout(() => {
-          if (!undone) {
-            this.enqueue({ action: 'delete_set', id: id });
-          }
-        }, 5000);
+        this._pendingUndoDeletes++;
+        const flushDelete = () => {
+          if (undone) return;
+          undone = true;
+          clearTimeout(commitTimer);
+          this._pendingUndoDeletes = Math.max(0, this._pendingUndoDeletes - 1);
+          this._flushPendingDeletes = this._flushPendingDeletes.filter((fn) => fn !== flushDelete);
+          this.enqueue({ action: 'delete_set', id: id });
+        };
+        this._flushPendingDeletes.push(flushDelete);
+        const commitTimer = setTimeout(flushDelete, 5000);
 
         toast('Série smazána', 5000, {
           label: 'Vrátit zpět',
           onClick: () => {
+            if (undone) return;
             undone = true;
             clearTimeout(commitTimer);
+            this._pendingUndoDeletes = Math.max(0, this._pendingUndoDeletes - 1);
+            this._flushPendingDeletes = this._flushPendingDeletes.filter((fn) => fn !== flushDelete);
             this.state.data.strengthLogs.splice(Math.min(idx, this.state.data.strengthLogs.length), 0, removed);
             if (prevSessionTime && removed && removed.date) {
               if (!this.state.ui.sessionTimes || typeof this.state.ui.sessionTimes !== 'object') {
@@ -2507,6 +2588,7 @@
     deleteActivity: function (id, dateStr, typeHint) {
       const isBig3 = String(typeHint || '').toLowerCase().indexOf('big3') !== -1 || (!id && !!dateStr);
       this.state.data.activityLogs = this.state.data.activityLogs.filter(function (a) {
+        if (isBig3 && dateStr && a.date === dateStr && String(a.type || '').toLowerCase().indexOf('big3') !== -1) return false;
         if (id && a.id === id) return false;
         if (!id && dateStr && a.date === dateStr && String(a.type || '').toLowerCase().indexOf('big3') !== -1) return false;
         return true;
@@ -2518,7 +2600,7 @@
       }
       this.enqueue({
         action: 'delete_activity',
-        id: id || '',
+        id: isBig3 && dateStr ? '' : (id || ''),
         date: dateStr || '',
         type: typeHint || ''
       });
@@ -2592,6 +2674,13 @@
           this.state.ui.activeSlotChoices[k] = remap(this.state.ui.activeSlotChoices[k]);
         });
       }
+      if (this.state.settings && this.state.settings.exerciseRestSec && typeof this.state.settings.exerciseRestSec === 'object') {
+        const nextRestMap = {};
+        Object.keys(this.state.settings.exerciseRestSec).forEach((k) => {
+          nextRestMap[remap(k)] = this.state.settings.exerciseRestSec[k];
+        });
+        this.state.settings.exerciseRestSec = nextRestMap;
+      }
       (this.state.outbox || []).forEach(function (item) {
         if (!item) return;
         if (item.exerciseId) item.exerciseId = remap(item.exerciseId);
@@ -2608,7 +2697,7 @@
         if (!silent) toast('Offline — záznamy zůstávají ve frontě.');
         return { ok: false, offline: true };
       }
-      if (this._syncing) return { ok: false, busy: true };
+      if (this._syncing || this._pulling) return { ok: false, busy: true };
 
       this._syncing = true;
       let totalSent = 0;
@@ -2668,7 +2757,7 @@
         if (!silent) toast('Jsi offline — zobrazuji lokální data.');
         return { ok: false, offline: true };
       }
-      if (this._pulling || this._syncing) {
+      if (this._pulling || this._syncing || this._pendingUndoDeletes > 0) {
         return { ok: false, busy: true };
       }
       // Nikdy nepřepisovat lokální data, pokud čekají neodeslané položky ve frontě
@@ -2678,6 +2767,7 @@
       }
 
       this._pulling = true;
+      const seqAtStart = this._mutationSeq;
       const sep = baseUrl.indexOf('?') !== -1 ? '&' : '?';
       const url = token ? (baseUrl + sep + 'token=' + encodeURIComponent(token)) : baseUrl;
 
@@ -2688,8 +2778,8 @@
         if (json.status !== 'ok') throw new Error(json.message || 'API nevrátilo status ok');
 
         // Pokud mezitím uživatel za běhu fetch něco zapsal, nepřepisuj lokální stav
-        if (this.state.outbox.length > 0) {
-          this.state.ui.syncStatus = 'pending';
+        if (this.state.outbox.length > 0 || this._mutationSeq !== seqAtStart || this._pendingUndoDeletes > 0) {
+          this.state.ui.syncStatus = this.state.outbox.length > 0 ? 'pending' : this.state.ui.syncStatus;
           this.save();
           return { ok: true, deferredOverwrite: true };
         }
@@ -2807,7 +2897,7 @@
         toast('Jsi offline — nelze stáhnout data z Intervals.icu.');
         return { ok: false, offline: true };
       }
-      if (this._syncingIntervals || this._syncing) {
+      if (this._syncingIntervals || this._syncing || this._pulling) {
         toast('Synchronizace už probíhá...');
         return { ok: false, busy: true };
       }
@@ -2836,7 +2926,11 @@
 
         const pullRes = await this.pullFromServer(true);
         if (pullRes && pullRes.ok) {
-          toast('Intervals.icu aktualizováno (' + (this.state.data.wellnessLogs || []).length + ' dnů wellness)');
+          if (pullRes.deferredOverwrite) {
+            toast('Intervals.icu staženo na server (lokální změny čekají na odeslání)');
+          } else {
+            toast('Intervals.icu aktualizováno (' + (this.state.data.wellnessLogs || []).length + ' dnů wellness)');
+          }
           return { ok: true, response: json };
         }
         toast('Intervals.icu staženo na server, ale nepodařilo se obnovit data.');
@@ -2972,6 +3066,13 @@
       // Automatické odeslání fronty při návratu signálu
       window.addEventListener('online', function () {
         if (TOS.state.outbox.length > 0) TOS.pushOutbox(true);
+      });
+
+      // Při odchodu ze stránky ihned zapsat čekající Undo smazání, aby se neztratila při reloadu
+      window.addEventListener('pagehide', function () {
+        if (TOS._flushPendingDeletes && TOS._flushPendingDeletes.length) {
+          TOS._flushPendingDeletes.slice().forEach(function (fn) { try { fn(); } catch (e) {} });
+        }
       });
 
       // Obnovení WakeLock + tichý auto-sync při návratu do okna (např. z externí Big 3 aplikace)

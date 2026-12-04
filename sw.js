@@ -1,4 +1,4 @@
-const CACHE_NAME = 'training-os-v2.1.21';
+const CACHE_NAME = 'training-os-v2.1.22';
 const ASSETS = [
   './',
   './index.html',
@@ -45,28 +45,37 @@ self.addEventListener('fetch', function (event) {
   // API volání (script.google.com apod.) nikdy necachovat v SW
   if (url.origin !== self.location.origin) return;
 
-  // Network-First s 2.5s timeoutem pro kód (HTML/JS/CSS): vždy aktuální verze online, rychlý fallback na cache na slabé Wi-Fi
+  // Network-First s 2.5s timeoutem pro kód (HTML/JS/CSS) bez neplatného async event.waitUntil
   const isCodeAsset = req.mode === 'navigate' || /\.(html|js|css|json)$/i.test(url.pathname);
   if (isCodeAsset) {
     event.respondWith(
-      new Promise(function (resolve, reject) {
-        const timer = setTimeout(function () { reject(new Error('timeout')); }, 2500);
-        fetch(req).then(function (res) {
+      (function () {
+        const hasAbort = typeof AbortController === 'function';
+        const ctrl = hasAbort ? new AbortController() : null;
+        const timer = setTimeout(function () {
+          if (ctrl) ctrl.abort();
+        }, 2500);
+
+        return fetch(req, ctrl ? { signal: ctrl.signal } : undefined).then(function (res) {
           clearTimeout(timer);
           if (res && res.status === 200 && res.type === 'basic') {
             const copy = res.clone();
-            event.waitUntil(caches.open(CACHE_NAME).then(function (cache) { return cache.put(req, copy); }));
+            caches.open(CACHE_NAME).then(function (cache) { return cache.put(req, copy); }).catch(function () {});
           }
-          resolve(res);
-        }, function (err) {
+          return res;
+        }).catch(function () {
           clearTimeout(timer);
-          reject(err);
+          return caches.match(req, { ignoreSearch: true }).then(function (cached) {
+            if (cached) return cached;
+            if (req.mode === 'navigate') {
+              return caches.match('./index.html').then(function (html) {
+                return html || new Response('Offline', { status: 503, statusText: 'Offline' });
+              });
+            }
+            return new Response('Offline', { status: 503, statusText: 'Offline' });
+          });
         });
-      }).catch(function () {
-        return caches.match(req, { ignoreSearch: true }).then(function (cached) {
-          return cached || (req.mode === 'navigate' ? caches.match('./index.html') : undefined);
-        });
-      })
+      })()
     );
     return;
   }
@@ -74,12 +83,15 @@ self.addEventListener('fetch', function (event) {
   // Cache-First pro statické ikony / obrázky
   event.respondWith(
     caches.match(req).then(function (cached) {
-      return cached || fetch(req).then(function (res) {
+      if (cached) return cached;
+      return fetch(req).then(function (res) {
         if (res && res.status === 200 && res.type === 'basic') {
           const copy = res.clone();
-          event.waitUntil(caches.open(CACHE_NAME).then(function (cache) { return cache.put(req, copy); }));
+          caches.open(CACHE_NAME).then(function (cache) { return cache.put(req, copy); }).catch(function () {});
         }
         return res;
+      }).catch(function () {
+        return new Response('Offline', { status: 503, statusText: 'Offline' });
       });
     })
   );

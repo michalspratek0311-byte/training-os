@@ -66,11 +66,17 @@
     return streak;
   }
 
+  function formatDaysCZ(n) {
+    if (n === 1) return '1 den';
+    if (n >= 2 && n <= 4) return n + ' dny';
+    return n + ' dní';
+  }
+
   function toggleBig3Date(iso) {
     const doneSet = new Set(TOS.state.data.big3Dates || []);
     if (doneSet.has(iso)) {
       if (confirm('Zrušit záznam McGill Big 3 pro ' + TOS.formatDateCZ(iso) + '?')) {
-        TOS.deleteActivity('big3_' + iso, iso, 'big3');
+        TOS.deleteActivity('', iso, 'big3');
         TOS.toast('Big 3 zrušeno (' + TOS.formatDateShortCZ(iso) + ')');
       }
     } else {
@@ -82,7 +88,13 @@
         detail: 'McGill Big 3 (ruční zápis)',
         value: 'hotovo'
       });
-      TOS.toast('McGill Big 3 zapsáno (' + TOS.formatDateShortCZ(iso) + ')');
+      TOS.toast('McGill Big 3 zapsáno (' + TOS.formatDateShortCZ(iso) + ')', 4500, {
+        label: 'Zpět',
+        onClick: function () {
+          TOS.deleteActivity('', iso, 'big3');
+          TOS.toast('Zápis Big 3 zrušen');
+        }
+      });
     }
   }
 
@@ -98,7 +110,7 @@
 
     return (
       '<div class="row-between" style="margin-bottom:10px">' +
-        '<div class="small muted">Tento týden: <strong>' + thisWeek.count + '/7</strong> • Série: <strong>' + streak + ' dnů</strong></div>' +
+        '<div class="small muted">Tento týden: <strong>' + thisWeek.count + '/7</strong> • Série: <strong>' + formatDaysCZ(streak) + '</strong></div>' +
         (todayDone ? '<span class="badge badge-green">Dnes splněno</span>' : '<span class="badge badge-gold">Dnes čeká</span>') +
       '</div>' +
       '<div class="cal-grid" style="margin-bottom:8px">' +
@@ -130,10 +142,8 @@
               '<span class="small muted">' + wk.title + ' (' + wk.count + '/7)</span>' +
               '<div class="row" style="gap:4px">' +
                 wk.days.map(function (d) {
-                  return '<button type="button" data-b3-toggle="' + d.iso + '" title="' + TOS.formatDateCZ(d.iso) + '" style="width:22px;height:22px;border-radius:5px;border:1px solid ' +
-                    (d.done ? 'rgba(16,185,129,0.5);background:var(--green-soft);color:var(--green)' : 'var(--border);background:var(--surface-2);color:var(--text-dim)') +
-                    ';display:inline-flex;align-items:center;justify-content:center;font-size:10px;font-weight:700;cursor:pointer;padding:0">' +
-                    (d.done ? '✓' : d.label[0]) + '</button>';
+                  return '<button type="button" class="b3-hist-day' + (d.done ? ' done' : '') + '" data-b3-toggle="' + d.iso + '" title="' + TOS.formatDateCZ(d.iso) + '">' +
+                    (d.done ? '✓' : d.dayNum) + '</button>';
                 }).join('') +
               '</div>' +
             '</div>';
@@ -194,35 +204,6 @@
   /**
    * Kompaktní 1-řádkový widget McGill Big 3 pro záložku Dnes.
    */
-  function renderBig3QuickWidgetHtml() {
-    const weeks = getLast4Weeks();
-    const thisWeek = weeks[0];
-    const streak = calcBig3Streak();
-    const today = TOS.todayISO();
-    const todayDone = (TOS.state.data.big3Dates || []).indexOf(today) !== -1;
-
-    return (
-      '<div class="card" style="padding:9px 12px;' + (todayDone ? 'border-color:rgba(16,185,129,0.4)' : '') + '">' +
-        '<div class="row-between" style="gap:8px">' +
-          '<button type="button" id="btn-open-big3-modal" style="background:none;border:0;padding:0;color:var(--text);text-align:left;cursor:pointer;flex:1;min-width:0">' +
-            '<div class="row-wrap" style="gap:6px">' +
-              '<strong style="font-size:13.5px">McGill Big 3</strong>' +
-              '<span class="badge ' + (todayDone ? 'badge-green' : 'badge-gold') + '">' + (todayDone ? 'Dnes ✓' : 'Čeká') + '</span>' +
-              '<span class="small muted tabular">' + thisWeek.count + '/7' + (streak > 1 ? (' • 🔥 ' + streak + 'd') : '') + '</span>' +
-            '</div>' +
-          '</button>' +
-          '<div class="row" style="gap:6px;flex:0 0 auto">' +
-            (!todayDone ? '<button type="button" id="btn-quick-big3-done" class="btn btn-sm btn-green">✓ Hotovo</button>' : '') +
-            '<span class="small muted" style="pointer-events:none">›</span>' +
-          '</div>' +
-        '</div>' +
-      '</div>'
-    );
-  }
-
-  /**
-   * Kompaktní 1-čipová pilulka McGill Big 3 pro horní status-strip v záložce Dnes.
-   */
   function renderBig3StatusPillHtml() {
     const today = TOS.todayISO();
     const todayDone = (TOS.state.data.big3Dates || []).indexOf(today) !== -1;
@@ -236,7 +217,6 @@
   }
 
   TOS.openBig3Modal = openBig3Modal;
-  TOS.renderBig3QuickWidgetHtml = renderBig3QuickWidgetHtml;
   TOS.renderBig3StatusPillHtml = renderBig3StatusPillHtml;
   TOS.toggleBig3Today = function () {
     toggleBig3Date(TOS.todayISO());

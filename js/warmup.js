@@ -9,19 +9,19 @@
 
   const PHASE_A_PROTOCOLS = {
     F1: [
-      { id: 'f1_1', text: '4 min chůze do kopce / rotoped (Z1)', optional: false },
-      { id: 'f1_2', text: 'Knee-to-wall kotníky (30 s / noha)', optional: false },
+      { id: 'f1_1', text: '4 min chůze do kopce / rotoped (Z1)', optional: false, timerSec: 240 },
+      { id: 'f1_2', text: 'Knee-to-wall kotníky (30 s / noha)', optional: false, timerSec: 30 },
       { id: 'f1_3', text: 'Volitelně: 1× 8 Poliquin Step-Up (při ztuhlých kolenou)', optional: true },
-      { id: 'f1_4', text: '90s McGill Big 3 mikro-primer (1× 10 s od každého)', optional: false }
+      { id: 'f1_4', text: '90s McGill Big 3 mikro-primer (1× 10 s od každého)', optional: false, timerSec: 90 }
     ],
     F6: [
-      { id: 'f6_1', text: '4 min rotoped / chůze (Z1)', optional: false },
+      { id: 'f6_1', text: '4 min rotoped / chůze (Z1)', optional: false, timerSec: 240 },
       { id: 'f6_2', text: '90/90 dynamické rotace kyčlí (5–6× / strana)', optional: false },
       { id: 'f6_3', text: '1× 8 Glute Bridge s 2s pauzou', optional: false },
-      { id: 'f6_4', text: '90s McGill Big 3 mikro-primer (1× 10 s od každého)', optional: false }
+      { id: 'f6_4', text: '90s McGill Big 3 mikro-primer (1× 10 s od každého)', optional: false, timerSec: 90 }
     ],
     F3: [
-      { id: 'f3_1', text: '3 min veslo / Airbike lehce (volitelné)', optional: true },
+      { id: 'f3_1', text: '3 min veslo / Airbike lehce (volitelné)', optional: true, timerSec: 180 },
       { id: 'f3_2', text: '1× 12 Band Pull-Aparts + 1× 10 vnější rotace ramen', optional: false },
       { id: 'f3_3', text: '1–2× 12–15 lehký triceps na kladce (RIR 6+ pro lokty)', optional: false }
     ]
@@ -152,9 +152,11 @@
   function isSystemWeightExercise(exercise) {
     if (!exercise) return false;
     if (exercise.systemWeight === true) return true;
+    const res = String(exercise.resistanceType || '').trim();
+    if (res && res !== 'Volna_Vaha') return false;
     const name = String(exercise.name || '').toLowerCase();
-    if (/(kladk|asist)/i.test(name)) return false;
-    return /(dip|bradl|shyb|pull[\s-]?up|chin[\s-]?up)/i.test(name);
+    if (/(kladk|asist|stroj|machine|gravitron)/i.test(name)) return false;
+    return /(dip|bradl|shyb|pull[\s-]?up|chin[\s-]?up|kliky|push[\s-]?up|muscle[\s-]?up)/i.test(name);
   }
 
   /**
@@ -167,7 +169,8 @@
     const isSys = !!o.isSystemWeight;
     const bw = Math.max(35, TOS.toNum(o.bodyWeightKg) || 96);
     const exName = String(o.exerciseName || '');
-    const step = TOS.toNum(o.step) > 0 ? TOS.toNum(o.step) : 2.5;
+    const rawStep = TOS.toNum(o.step) > 0 ? TOS.toNum(o.step) : 2.5;
+    const step = (targetWeight > 0 && targetWeight <= 20) ? Math.min(rawStep, 1.25) : rawStep;
     const includePapeB = !!o.includePapeB;
     const includeOptD = !!o.includeOptD;
 
@@ -202,7 +205,7 @@
     if (!template.length) return [];
 
     const result = [];
-    const isPull = /(shyb|pull[\s-]?up|chin[\s-]?up)/i.test(exName);
+    const isPull = /(shyb|pull[\s-]?up|chin[\s-]?up|muscle[\s-]?up)/i.test(exName);
 
     // Deterministický protokol pro cviky se systémovou vahou (BW + přídavná zátěž):
     // max. 1 sub-BW přípravná série + technická série s vlastní vahou + volitelná PAPE jednička při +5 kg a více.
@@ -211,12 +214,12 @@
       const subW = Math.min(Math.max(step, bw - step), roundToStep(sw * 0.60, step));
       const subText = isPull
         ? ('~' + subW + ' kg na horní kladce')
-        : ('~' + subW + ' kg (kliky / asist. dipy)');
+        : (targetWeight > 0 ? ('~' + subW + ' kg (kliky / asist. dipy)') : 'Lehké kliky / aktivace ramen');
       result.push({
         key: 'sys_0',
         dedupKey: 'sub_' + subW,
         weightLabel: subText,
-        pctLabel: Math.round((subW / sw) * 100) + ' % SW',
+        pctLabel: (isPull || targetWeight > 0) ? (Math.round((subW / sw) * 100) + ' % SW') : '',
         reps: '6–8',
         restSec: 60,
         restLabel: formatRestLabel(60),
@@ -259,7 +262,10 @@
     template.forEach(function (t, idx) {
       let item;
       if (targetWeight > 0) {
-        const calcW = Math.max(step, roundToStep(targetWeight * (t.pct / 100), step));
+        let calcW = Math.max(step, roundToStep(targetWeight * (t.pct / 100), step));
+        if (targetWeight > step && calcW >= targetWeight) {
+          calcW = Math.max(step, roundToStep(targetWeight - step, step));
+        }
         item = {
           key: 'w_' + idx,
           dedupKey: 'w_' + calcW,
@@ -310,6 +316,8 @@
     const s1 = todaySets[0];
     const s2 = todaySets[1];
     if (!s1 || !s2) return false;
+    if (s1.exerciseId && s2.exerciseId && s1.exerciseId !== s2.exerciseId) return false;
+    if (s1.setType && s1.setType !== 'Top Set') return false;
     const w1 = s1.effectiveWeight || s1.weight || 0;
     const w2 = s2.effectiveWeight || s2.weight || 0;
     const e1 = s1.e1rm || 0;
