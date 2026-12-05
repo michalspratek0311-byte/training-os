@@ -3627,6 +3627,18 @@
 
       // Aktivovat uloženou záložku a stáhnout čerstvá data na pozadí
       this.switchTab(this.state.ui.activeTab || 'workout');
+      const splashEl = document.getElementById('boot-splash');
+      if (splashEl) {
+        const elapsed = Date.now() - (window.__tosBootAt || Date.now());
+        const wait = Math.max(0, 400 - elapsed);
+        setTimeout(function () {
+          if (!splashEl.parentNode) return;
+          splashEl.classList.add('hide');
+          setTimeout(function () {
+            if (splashEl.parentNode) splashEl.remove();
+          }, 240);
+        }, wait);
+      }
       const bootPullPaused = (this.state.ui.pauseAutoPullUntil && Date.now() < this.state.ui.pauseAutoPullUntil) ||
         (this._pauseAutoPullUntil && Date.now() < this._pauseAutoPullUntil);
       if (!bootPullPaused && navigator.onLine && this.state.settings.apiUrl && this.state.settings.apiToken) {

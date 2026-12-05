@@ -1,11 +1,11 @@
-const CACHE_NAME = 'training-os-v2.1.32';
+const CACHE_NAME = 'training-os-v2.1.33';
 const ASSETS = [
   './',
   './index.html',
   './styles.css',
   './manifest.json',
-  './icon-192.png',
-  './icon-512.png',
+  './icon-192.png?v=2',
+  './icon-512.png?v=2',
   './js/store.js',
   './js/bodymap.js',
   './js/warmup.js',
