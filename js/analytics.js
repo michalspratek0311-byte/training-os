@@ -2363,7 +2363,7 @@
     html +=
       '<div class="card">' +
         '<details' + (!s.apiToken ? ' open' : '') + '>' +
-          '<summary style="font-weight:700;font-size:15px">Google Apps Script API v2.7.6' + (s.apiToken ? ' <span class="badge badge-green" style="margin-left:6px">Připojeno</span>' : '') + '</summary>' +
+          '<summary style="font-weight:700;font-size:15px">Google Apps Script API v2.7.7' + (s.apiToken ? ' <span class="badge badge-green" style="margin-left:6px">Připojeno</span>' : '') + '</summary>' +
           '<div style="margin-top:10px">' +
             '<div class="field"><label>Web App URL (/exec)</label><input id="set-url" class="input" value="' + TOS.esc(s.apiUrl) + '"></div>' +
             '<div class="field"><label>API Token (uloží se jen lokálně)</label><input id="set-token" class="input" type="password" placeholder="Zadej svůj tajný API token" value="' + TOS.esc(s.apiToken) + '"></div>' +
@@ -2425,7 +2425,7 @@
           '<label class="btn btn-sm" style="cursor:pointer">Importovat JSON<input id="set-import" type="file" accept="application/json" style="display:none"></label>' +
         '</div>' +
         (outbox.length > 0
-          ? '<details style="margin-bottom:8px"><summary>Detail čekající fronty (' + outbox.length + ')</summary>' +
+          ? '<details style="margin-bottom:8px"' + (outbox.some(function (it) { return !!(it && it._lastError); }) ? ' open' : '') + '><summary>Detail čekající fronty (' + outbox.length + ')</summary>' +
             '<div style="margin-top:6px">' +
               outbox.map(function (it, idx) {
                 let desc = '';
@@ -2436,8 +2436,11 @@
                 } else {
                   desc = it.detail || it.name || it.id || '';
                 }
+                const errLine = it._lastError
+                  ? '<div class="small" style="color:var(--red);margin-top:2px">' + TOS.esc(it._lastError) + (it._failCount > 1 ? (' (' + it._failCount + '×)') : '') + '</div>'
+                  : '';
                 return '<div class="set-row" style="padding:6px 8px">' +
-                  '<div class="small"><span class="badge">' + TOS.esc(it.action || 'item') + '</span> ' + TOS.esc(desc) + '</div>' +
+                  '<div class="small" style="min-width:0"><div><span class="badge">' + TOS.esc(it.action || 'item') + '</span> ' + TOS.esc(desc) + '</div>' + errLine + '</div>' +
                   '<button type="button" class="btn btn-sm btn-ghost" data-drop-outbox="' + idx + '" data-drop-opid="' + TOS.esc(it._opId || '') + '" aria-label="Odstranit položku z fronty">×</button>' +
                 '</div>';
               }).join('') +
@@ -2450,16 +2453,16 @@
     container.innerHTML = html;
 
     // Event listenery
-    container.querySelector('#set-sync-now').addEventListener('click', function () {
+    container.querySelector('#set-sync-now').addEventListener('click', async function () {
       TOS.toast('Synchronizuji...');
-      TOS.syncAll(false);
+      await TOS.syncAll(false);
+      if (TOS.state.ui.activeTab === 'settings') renderSettings(container);
     });
     const pushOnlyBtn = container.querySelector('#set-push-only');
     if (pushOnlyBtn) {
-      pushOnlyBtn.addEventListener('click', function () {
-        TOS.pushOutbox(false).then(function () {
-          renderSettings(container);
-        });
+      pushOnlyBtn.addEventListener('click', async function () {
+        await TOS.pushOutbox(false);
+        if (TOS.state.ui.activeTab === 'settings') renderSettings(container);
       });
     }
     const ivSyncBtn = container.querySelector('#set-sync-intervals');
@@ -2476,11 +2479,12 @@
         }
       });
     }
-    container.querySelector('#set-save-api').addEventListener('click', function () {
+    container.querySelector('#set-save-api').addEventListener('click', async function () {
       TOS.state.settings.apiUrl = container.querySelector('#set-url').value.trim();
       TOS.state.settings.apiToken = container.querySelector('#set-token').value.trim();
       TOS.save();
-      TOS.syncAll(false);
+      await TOS.syncAll(false);
+      if (TOS.state.ui.activeTab === 'settings') renderSettings(container);
     });
     const origBwSetting = TOS.round1(TOS.toNum(s.bodyWeightKg || s.bodyweight || 96));
     container.querySelector('#set-save-cal').addEventListener('click', function () {
@@ -2577,7 +2581,8 @@
           removed = true;
         }
         if (removed) {
-          TOS.state.ui.syncStatus = TOS.state.outbox.length ? 'pending' : 'online';
+          const hasRemErr = TOS.state.outbox.some(function (it) { return !!(it && it._lastError); });
+          TOS.state.ui.syncStatus = TOS.state.outbox.length ? (hasRemErr ? 'error' : 'pending') : 'online';
           TOS.save();
           renderSettings(container);
           TOS.toast('Položka odstraněna z fronty');

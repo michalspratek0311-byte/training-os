@@ -2868,10 +2868,11 @@
         while (this.state.outbox.length > 0) {
           const batch = this.state.outbox.slice();
           batch.forEach(function (it) { if (it && !it._opId) it._opId = uid('op'); });
-          const sentIds = new Set(batch.map(function (it) { return it._opId; }));
           const wireItems = batch.map(function (it) {
             const copy = Object.assign({}, it);
             delete copy._opId;
+            delete copy._lastError;
+            delete copy._failCount;
             return copy;
           });
           const res = await fetchWithTimeout_(url, {
@@ -2883,14 +2884,52 @@
           const json = await res.json();
           if (json.status !== 'ok') throw new Error(json.message || 'Chyba zápisu API');
 
-          this.state.outbox = this.state.outbox.filter(function (it) { return !it || !sentIds.has(it._opId); });
+          const failedIdxSet = new Set(Array.isArray(json.failedIndices) ? json.failedIndices : []);
+          const errByIdx = {};
+          (Array.isArray(json.errors) ? json.errors : []).forEach(function (e) {
+            if (e && typeof e.index === 'number') errByIdx[e.index] = e;
+          });
+          const succeededOpIds = new Set();
+          const failedByOpId = {};
+          batch.forEach(function (it, i) {
+            if (!it || !it._opId) return;
+            if (failedIdxSet.has(i)) failedByOpId[it._opId] = errByIdx[i] || null;
+            else succeededOpIds.add(it._opId);
+          });
+
+          this.state.outbox = this.state.outbox.filter(function (it) {
+            return !it || !succeededOpIds.has(it._opId);
+          });
+          this.state.outbox.forEach(function (it) {
+            if (it && it._opId && Object.prototype.hasOwnProperty.call(failedByOpId, it._opId)) {
+              it._failCount = (it._failCount || 0) + 1;
+              const errObj = failedByOpId[it._opId];
+              it._lastError = (errObj && errObj.message) ? String(errObj.message) : 'Chyba zápisu na serveru';
+            }
+          });
+
           // Přemapování dočasných EX_ / GYM_ ID, pokud server přiřadil nové ID
           if (json.createdIds && typeof json.createdIds === 'object') {
             this._remapCreatedIds(json.createdIds);
           }
-          totalSent += (json.saved !== undefined ? json.saved : batch.length);
+          totalSent += (json.saved !== undefined ? json.saved : Math.max(0, batch.length - failedIdxSet.size));
           lastJson = json;
           this.state.ui.lastSyncAt = new Date().toISOString();
+
+          if (failedIdxSet.size > 0) {
+            this.state.ui.syncStatus = 'error';
+            this.save();
+            toast('Odesláno ' + totalSent + ' změn, ' + failedIdxSet.size + ' selhalo — detail v Sync', 4500);
+            return {
+              ok: false,
+              partial: true,
+              sent: totalSent,
+              failed: failedIdxSet.size,
+              error: failedIdxSet.size + ' položek selhalo (detail v Sync)',
+              response: lastJson
+            };
+          }
+
           this.state.ui.syncStatus = this.state.outbox.length ? 'pending' : 'online';
           this.save();
         }
