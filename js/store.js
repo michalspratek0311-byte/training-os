@@ -254,6 +254,7 @@
         extraExercisesByPhase: {}, // { 'F1': ['EX_12'], ... } denní ad-hoc cviky
         extraExercisesDate: todayISO(),
         supersetOverrides: {}, // { 'F3:F3_03+F3_04': true | false }
+        skippedPhases: {},     // { '2026-W49': ['F4'] } lokálně přeskočené fáze v aktuálním týdnu
         sessionTimes: {},      // { [isoDate]: { firstAt: ms, lastAt: ms } }
         pauseAutoPullUntil: 0, // ochrana proti přepsání lokálně naimportované zálohy při reloadu
         lastSyncAt: '',
@@ -321,6 +322,9 @@
     }
     if (!normalized.ui.supersetOverrides || typeof normalized.ui.supersetOverrides !== 'object') {
       normalized.ui.supersetOverrides = {};
+    }
+    if (!normalized.ui.skippedPhases || typeof normalized.ui.skippedPhases !== 'object') {
+      normalized.ui.skippedPhases = {};
     }
     if (!normalized.ui.sessionTimes || typeof normalized.ui.sessionTimes !== 'object') {
       normalized.ui.sessionTimes = {};
@@ -1159,6 +1163,50 @@
         else if (t.indexOf('kompenz') !== -1) done.add('F7');
       });
       return done;
+    },
+
+    /**
+     * Vrací množinu kódů fází ('F1'..'F7') přeskočených v aktuálním ISO týdnu (mimo již splněné).
+     */
+    getSkippedPhasesThisWeek: function () {
+      const skipped = new Set();
+      const thisWk = getISOWeekInfo(todayISO()).key;
+      if (!thisWk) return skipped;
+      const raw = this.state.ui && this.state.ui.skippedPhases && this.state.ui.skippedPhases[thisWk];
+      if (!Array.isArray(raw) || !raw.length) return skipped;
+      const done = this.getCompletedPhasesThisWeek();
+      raw.forEach(function (ph) {
+        const code = String(ph || '').toUpperCase();
+        if (/^F[1-7]$/.test(code) && !done.has(code)) skipped.add(code);
+      });
+      return skipped;
+    },
+
+    skipPhaseThisWeek: function (phaseCode) {
+      const code = String(phaseCode || '').toUpperCase();
+      if (!/^F[1-7]$/.test(code)) return;
+      const thisWk = getISOWeekInfo(todayISO()).key;
+      if (!thisWk) return;
+      const curList = (this.state.ui.skippedPhases && Array.isArray(this.state.ui.skippedPhases[thisWk]))
+        ? this.state.ui.skippedPhases[thisWk].slice()
+        : [];
+      if (curList.indexOf(code) === -1) curList.push(code);
+      const nextMap = {};
+      nextMap[thisWk] = curList;
+      this.state.ui.skippedPhases = nextMap;
+      this.save({ uiOnly: true });
+    },
+
+    unskipPhaseThisWeek: function (phaseCode) {
+      const code = String(phaseCode || '').toUpperCase();
+      const thisWk = getISOWeekInfo(todayISO()).key;
+      if (!thisWk || !this.state.ui.skippedPhases || !Array.isArray(this.state.ui.skippedPhases[thisWk])) return;
+      const filtered = this.state.ui.skippedPhases[thisWk].filter(function (ph) {
+        return String(ph || '').toUpperCase() !== code;
+      });
+      if (filtered.length) this.state.ui.skippedPhases[thisWk] = filtered;
+      else delete this.state.ui.skippedPhases[thisWk];
+      this.save({ uiOnly: true });
     },
 
     /**
@@ -2233,7 +2281,15 @@
 
       if (!latest) return null;
       const daysAgo = daysBetween(latest.date, today);
-      const nextIdx = latest.date === today ? latest.phaseIdx : ((latest.phaseIdx + 1) % 7);
+      let nextIdx = latest.date === today ? latest.phaseIdx : ((latest.phaseIdx + 1) % 7);
+      if (latest.date !== today) {
+        const skippedSet = this.getSkippedPhasesThisWeek();
+        let tries = 0;
+        while (tries < 7 && skippedSet.has('F' + (nextIdx + 1))) {
+          nextIdx = (nextIdx + 1) % 7;
+          tries++;
+        }
+      }
       return {
         lastDate: latest.date,
         daysAgo: daysAgo,

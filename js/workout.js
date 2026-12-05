@@ -1114,6 +1114,8 @@
     const phaseCode = TOS.phaseIdxToCode(idx);
     const splitKey = TOS.phaseIdxToSplitKey(idx);
     const suggestion = TOS.getSuggestedNextPhase();
+    const doneThisWeek = TOS.getCompletedPhasesThisWeek();
+    const skippedThisWeek = TOS.getSkippedPhasesThisWeek();
 
     let html = '';
 
@@ -1124,20 +1126,23 @@
         const whenTxt = suggestion.daysAgo === 0 ? 'dnes' : (suggestion.daysAgo === 1 ? 'včera' : ('před ' + suggestion.daysAgo + ' dny'));
         html +=
           '<div class="suggest-banner">' +
-            '<span>Naposledy: <strong>' + TOS.esc(suggestion.lastLabel) + '</strong> (' + whenTxt + ') → na řadě <strong>F' + (suggestion.nextPhaseIdx + 1) + '</strong></span>' +
-            '<button type="button" class="btn btn-sm btn-primary" id="btn-accept-sug">Přepnout</button>' +
+            '<span style="min-width:0;flex:1 1 180px">Naposledy: <strong>' + TOS.esc(suggestion.lastLabel) + '</strong> (' + whenTxt + ') → na řadě <strong>F' + (suggestion.nextPhaseIdx + 1) + '</strong></span>' +
+            '<div class="row" style="gap:6px;flex-shrink:0">' +
+              '<button type="button" class="btn btn-sm btn-primary" id="btn-accept-sug">Přepnout</button>' +
+              '<button type="button" class="btn btn-sm btn-ghost" id="btn-skip-sug" title="Přeskočit F' + (suggestion.nextPhaseIdx + 1) + ' tento týden">Přeskočit →</button>' +
+            '</div>' +
           '</div>';
       }
     }
 
-    // 1. Pás výběru fáze F1–F7 (s fajfkou splněných fází v tomto týdnu)
-    const doneThisWeek = TOS.getCompletedPhasesThisWeek();
+    // 1. Pás výběru fáze F1–F7 (s fajfkou splněných a šipkou přeskočených fází v tomto týdnu)
     html += '<div class="scroll-strip">';
     schedule.forEach(function (ph, i) {
       const code = 'F' + (i + 1);
       const isDoneWk = doneThisWeek.has(code);
-      html += '<button type="button" class="chip ' + (i === idx ? 'active' : '') + (isDoneWk ? ' phase-done' : '') + '" data-phase-idx="' + i + '">' +
-        code + ' • ' + TOS.esc(ph.unit) + (isDoneWk ? ' ✓' : '') +
+      const isSkippedWk = !isDoneWk && skippedThisWeek.has(code);
+      html += '<button type="button" class="chip ' + (i === idx ? 'active' : '') + (isDoneWk ? ' phase-done' : (isSkippedWk ? ' phase-skipped' : '')) + '" data-phase-idx="' + i + '">' +
+        code + ' • ' + TOS.esc(ph.unit) + (isDoneWk ? ' ✓' : (isSkippedWk ? ' ↷' : '')) +
       '</button>';
     });
     html += '</div>';
@@ -1192,11 +1197,22 @@
       }
     }
 
+    const isCurDone = doneThisWeek.has(phaseCode);
+    const isCurSkipped = !isCurDone && skippedThisWeek.has(phaseCode);
+    const phaseSkipActionHtml = !isCurDone
+      ? (isCurSkipped
+        ? '<button type="button" id="btn-phase-unskip" class="btn btn-sm btn-gold" style="padding:4px 8px;font-size:11.5px;white-space:nowrap">Vrátit fázi</button>'
+        : '<button type="button" id="btn-phase-skip" class="btn btn-sm btn-ghost" style="padding:4px 8px;font-size:11.5px;white-space:nowrap" title="Přeskočit tuto fázi pro tento týden">Přeskočit →</button>')
+      : '';
+
     html +=
       '<div class="phase-header-bar">' +
         '<div class="row-between" style="gap:8px">' +
           '<h2 class="card-title" style="font-size:15.5px;min-width:0">' + TOS.esc(phase.focus) + '</h2>' +
-          (phase.context ? '<button type="button" id="btn-phase-ctx-toggle" class="phase-info-btn" title="Kontext fáze" aria-label="Kontext fáze">ⓘ</button>' : '') +
+          '<div class="row" style="gap:6px;flex-shrink:0">' +
+            phaseSkipActionHtml +
+            (phase.context ? '<button type="button" id="btn-phase-ctx-toggle" class="phase-info-btn" title="Kontext fáze" aria-label="Kontext fáze">ⓘ</button>' : '') +
+          '</div>' +
         '</div>' +
         (phase.context && local.phaseContextOpen ? '<p class="small muted" style="margin:6px 0 0">' + TOS.esc(phase.context) + '</p>' : '') +
         phaseProgHtml +
@@ -1325,12 +1341,75 @@
       });
     }
 
+    function nextNonSkippedPhaseIdx(startIdx) {
+      const sk = TOS.getSkippedPhasesThisWeek();
+      const total = schedule.length || 7;
+      let cand = (startIdx + 1) % total;
+      for (let t = 0; t < total; t++) {
+        if (!sk.has('F' + (cand + 1))) return cand;
+        cand = (cand + 1) % total;
+      }
+      return (startIdx + 1) % total;
+    }
+
     const sugBtn = container.querySelector('#btn-accept-sug');
     if (sugBtn && suggestion) {
       sugBtn.addEventListener('click', function () {
         TOS.state.ui.currentPhaseIdx = suggestion.nextPhaseIdx;
         TOS.save({ uiOnly: true });
         renderWorkout(container);
+      });
+    }
+
+    const sugSkipBtn = container.querySelector('#btn-skip-sug');
+    if (sugSkipBtn && suggestion) {
+      sugSkipBtn.addEventListener('click', function () {
+        const sugIdx = suggestion.nextPhaseIdx;
+        const sugCode = 'F' + (sugIdx + 1);
+        TOS.skipPhaseThisWeek(sugCode);
+        const newSug = TOS.getSuggestedNextPhase();
+        TOS.state.ui.currentPhaseIdx = newSug ? newSug.nextPhaseIdx : nextNonSkippedPhaseIdx(sugIdx);
+        TOS.save({ uiOnly: true });
+        renderWorkout(container);
+        TOS.toast('Fáze ' + sugCode + ' přeskočena tento týden', 4500, {
+          label: 'Vrátit',
+          onClick: function () {
+            TOS.unskipPhaseThisWeek(sugCode);
+            TOS.state.ui.currentPhaseIdx = sugIdx;
+            TOS.save({ uiOnly: true });
+            TOS.renderActiveTab();
+          }
+        });
+      });
+    }
+
+    const phaseSkipBtn = container.querySelector('#btn-phase-skip');
+    if (phaseSkipBtn) {
+      phaseSkipBtn.addEventListener('click', function () {
+        const curCode = phaseCode;
+        const curIdx = idx;
+        TOS.skipPhaseThisWeek(curCode);
+        TOS.state.ui.currentPhaseIdx = nextNonSkippedPhaseIdx(curIdx);
+        TOS.save({ uiOnly: true });
+        renderWorkout(container);
+        TOS.toast('Fáze ' + curCode + ' přeskočena tento týden', 4500, {
+          label: 'Vrátit',
+          onClick: function () {
+            TOS.unskipPhaseThisWeek(curCode);
+            TOS.state.ui.currentPhaseIdx = curIdx;
+            TOS.save({ uiOnly: true });
+            TOS.renderActiveTab();
+          }
+        });
+      });
+    }
+
+    const phaseUnskipBtn = container.querySelector('#btn-phase-unskip');
+    if (phaseUnskipBtn) {
+      phaseUnskipBtn.addEventListener('click', function () {
+        TOS.unskipPhaseThisWeek(phaseCode);
+        renderWorkout(container);
+        TOS.toast('Fáze ' + phaseCode + ' obnovena');
       });
     }
 

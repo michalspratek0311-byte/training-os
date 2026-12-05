@@ -645,6 +645,7 @@ button, input, select, textarea {
 
 .suggest-banner {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
@@ -993,6 +994,13 @@ button, input, select, textarea {
 }
 .chip.phase-done.active {
   color: #fff;
+}
+.chip.phase-skipped {
+  opacity: 0.62;
+  border-style: dashed;
+}
+.chip.phase-skipped.active {
+  opacity: 1;
 }
 .dp-target-btn {
   margin-top: 7px;
