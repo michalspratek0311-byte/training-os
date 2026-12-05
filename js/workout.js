@@ -999,6 +999,18 @@
       ? (' <span style="font-size:12px;color:' + (deltaPct >= 0 ? 'var(--green)' : (deltaPct <= -8 ? 'var(--red)' : 'var(--gold)')) + '">(' + (deltaPct >= 0 ? '+' : '') + deltaPct + ' %)</span>')
       : '';
     const rhrVal = TOS.toNum(w.rhr);
+    const rhrDeltaBpm = (w.rhrDeltaBpm !== null && w.rhrDeltaBpm !== undefined && w.rhrDeltaBpm !== '')
+      ? TOS.round1(TOS.toNum(w.rhrDeltaBpm))
+      : null;
+    const rhrDeltaHtml = (rhrDeltaBpm !== null && rhrDeltaBpm >= 3)
+      ? (' <span style="font-size:12px;color:' + (rhrDeltaBpm >= 5 ? 'var(--red)' : 'var(--gold)') + '">(+' + String(rhrDeltaBpm).replace('.', ',') + ' t/m)</span>')
+      : '';
+    const hrvBaseLbl = TOS.toNum(w.hrv28dAvg) > 0
+      ? ('28d Ø ' + Math.round(TOS.toNum(w.hrv28dAvg)) + ' ms')
+      : (TOS.toNum(w.hrv7dAvg) > 0 ? ('7d Ø ' + Math.round(TOS.toNum(w.hrv7dAvg)) + ' ms') : '');
+    const reasonsHtml = (!isManual && Array.isArray(w.cnsReasons) && w.cnsReasons.length > 0)
+      ? '<div class="small muted tabular" style="margin-top:8px"><strong>Signály:</strong> ' + TOS.esc(w.cnsReasons.join(' • ')) + '</div>'
+      : '';
     const sleepH = TOS.toNum(w.sleepHours);
     const sleepSc = TOS.toNum(w.sleepScore);
     const tsbVal = w.tsb !== null && w.tsb !== undefined && w.tsb !== '' ? Math.round(TOS.toNum(w.tsb)) : null;
@@ -1065,11 +1077,11 @@
           '<div class="cns-tile">' +
             '<div class="cns-sub">HRV</div>' +
             '<div class="cns-val">' + (hrvVal > 0 ? (Math.round(hrvVal) + ' ms') : '—') + deltaHtml + '</div>' +
-            (TOS.toNum(w.hrv7dAvg) > 0 ? '<div class="cns-sub tabular">7d Ø ' + Math.round(TOS.toNum(w.hrv7dAvg)) + ' ms</div>' : '') +
+            (hrvBaseLbl ? '<div class="cns-sub tabular">' + TOS.esc(hrvBaseLbl) + '</div>' : '') +
           '</div>' +
           '<div class="cns-tile">' +
             '<div class="cns-sub">RHR</div>' +
-            '<div class="cns-val">' + (rhrVal > 0 ? (Math.round(rhrVal) + ' t/m') : '—') + '</div>' +
+            '<div class="cns-val">' + (rhrVal > 0 ? (Math.round(rhrVal) + ' t/m') : '—') + rhrDeltaHtml + '</div>' +
             (TOS.toNum(w.weight) > 0 ? '<div class="cns-sub tabular">' + TOS.round1(TOS.toNum(w.weight)) + ' kg</div>' : '') +
           '</div>' +
           '<div class="cns-tile">' +
@@ -1083,6 +1095,7 @@
             ((ctlVal > 0 || atlVal > 0) ? '<div class="cns-sub tabular">CTL ' + Math.round(ctlVal) + ' • ATL ' + Math.round(atlVal) + '</div>' : '') +
           '</div>' +
         '</div>' +
+        reasonsHtml +
         '<div class="cns-guidance cns-' + meta.status + '">' + TOS.esc(meta.guidance) + '</div>' +
         deloadTipHtml +
         rdButtonsHtml +

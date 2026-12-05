@@ -279,6 +279,169 @@
     };
   }
 
+  function computeWellnessSummary(wellnessLogs, fallbackSummary) {
+    const fb = (fallbackSummary && typeof fallbackSummary === 'object') ? fallbackSummary : null;
+    if (!Array.isArray(wellnessLogs) || !wellnessLogs.length) return fb;
+
+    const byDate = {};
+    wellnessLogs.forEach(function (r) {
+      if (!r || !r.date) return;
+      const d = String(r.date).slice(0, 10);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) return;
+      byDate[d] = Object.assign({}, r, { date: d });
+    });
+    const sorted = Object.values(byDate).sort(function (a, b) {
+      return a.date.localeCompare(b.date);
+    });
+    if (!sorted.length) return fb;
+
+    const latestDate = sorted[sorted.length - 1].date;
+    function isFresh(d) {
+      const age = daysBetween(d, latestDate);
+      return age !== null && age >= 0 && age <= 2;
+    }
+    function pickLatestFresh(field, allowZeroOrNeg) {
+      for (let i = sorted.length - 1; i >= 0; i--) {
+        const row = sorted[i];
+        if (!isFresh(row.date)) break;
+        const v = toOptNum(row[field]);
+        if (v !== null && (allowZeroOrNeg || v > 0)) {
+          return { value: v, date: row.date, index: i };
+        }
+      }
+      return null;
+    }
+    function computeBaseline(matchObj, field) {
+      if (!matchObj) return { avg28: null, avg7: null };
+      const prior = [];
+      const upto = [];
+      for (let i = 0; i <= matchObj.index; i++) {
+        const v = toOptNum(sorted[i][field]);
+        if (v !== null && v > 0) {
+          const item = { date: sorted[i].date, val: v };
+          upto.push(item);
+          if (i < matchObj.index) prior.push(item);
+        }
+      }
+      const in28 = prior.filter(function (it) {
+        const d = daysBetween(it.date, matchObj.date);
+        return d !== null && d >= 1 && d <= 28;
+      });
+      const baseRows = in28.length >= 4 ? in28 : prior.slice(-28);
+      const avg28 = baseRows.length > 0
+        ? round1(baseRows.reduce(function (s, it) { return s + it.val; }, 0) / baseRows.length)
+        : null;
+      const last7 = upto.slice(-7);
+      const avg7 = last7.length > 0
+        ? round1(last7.reduce(function (s, it) { return s + it.val; }, 0) / last7.length)
+        : null;
+      return { avg28: avg28, avg7: avg7 };
+    }
+
+    const hrvM = pickLatestFresh('hrv', false);
+    const rhrM = pickLatestFresh('rhr', false);
+    const sleepHM = pickLatestFresh('sleepHours', false);
+    const sleepScM = pickLatestFresh('sleepScore', false);
+    let weightM = pickLatestFresh('weight', false);
+    if (!weightM || weightM.value < 35) {
+      for (let i = sorted.length - 1; i >= 0; i--) {
+        const wv = toOptNum(sorted[i].weight);
+        if (wv !== null && wv >= 35) {
+          weightM = { value: wv, date: sorted[i].date, index: i };
+          break;
+        }
+      }
+    }
+    const ctlM = pickLatestFresh('ctl', true);
+    const atlM = pickLatestFresh('atl', true);
+    const tsbM = pickLatestFresh('tsb', true);
+    const rampM = pickLatestFresh('rampRate', true);
+
+    const hrvBase = computeBaseline(hrvM, 'hrv');
+    const rhrBase = computeBaseline(rhrM, 'rhr');
+
+    const hrv = hrvM ? round1(hrvM.value) : null;
+    const hrvDate = hrvM ? hrvM.date : latestDate;
+    const hrv28dAvg = hrvBase.avg28;
+    const hrv7dAvg = hrvBase.avg7;
+    const hrvDeltaPct = (hrv !== null && hrv28dAvg > 0) ? round1(((hrv - hrv28dAvg) / hrv28dAvg) * 100) : null;
+    const hrv7dDeltaPct = (hrv7dAvg !== null && hrv28dAvg > 0) ? round1(((hrv7dAvg - hrv28dAvg) / hrv28dAvg) * 100) : null;
+
+    const rhr = rhrM ? round1(rhrM.value) : null;
+    const rhr28dAvg = rhrBase.avg28;
+    const rhrDeltaBpm = (rhr !== null && rhr28dAvg !== null) ? round1(rhr - rhr28dAvg) : null;
+
+    const sleepHours = sleepHM ? round1(sleepHM.value) : null;
+    const sleepScore = sleepScM ? Math.round(sleepScM.value) : null;
+    const fbWeight = fb ? toOptNum(fb.weight) : null;
+    const rawWeight = weightM ? weightM.value : fbWeight;
+    const weight = (rawWeight !== null && rawWeight >= 35) ? round1(rawWeight) : null;
+    const ctl = ctlM ? round1(ctlM.value) : null;
+    const atl = atlM ? round1(atlM.value) : null;
+    const tsb = tsbM ? round1(tsbM.value) : null;
+    const rampRate = rampM ? round1(rampM.value) : null;
+
+    const hasFreshAny = (hrv !== null || rhr !== null || sleepHours !== null || tsb !== null);
+    const modHrv = hrvDeltaPct !== null && hrvDeltaPct <= -8;
+    const modRhr = rhrDeltaBpm !== null && rhrDeltaBpm >= 4;
+    const modSleep = sleepHours !== null && sleepHours > 0 && sleepHours < 6.0;
+    const modTsb = tsb !== null && tsb <= -12;
+    const moderateCount = (modHrv ? 1 : 0) + (modRhr ? 1 : 0) + (modSleep ? 1 : 0) + (modTsb ? 1 : 0);
+    const hasConfirming = (rhrDeltaBpm !== null && rhrDeltaBpm >= 3) || (sleepHours !== null && sleepHours > 0 && sleepHours < 6.5) || (tsb !== null && tsb <= -12);
+
+    const isRed = (tsb !== null && tsb <= -20) ||
+      (hrv7dDeltaPct !== null && hrv7dDeltaPct <= -8) ||
+      (hrvDeltaPct !== null && hrvDeltaPct <= -14 && hasConfirming) ||
+      moderateCount >= 2;
+    const isAmber = !isRed && (
+      (hrvDeltaPct !== null && hrvDeltaPct <= -14) ||
+      moderateCount >= 1 ||
+      (hrvDeltaPct !== null && hrvDeltaPct <= -5 && sleepHours !== null && sleepHours > 0 && sleepHours < 6.5)
+    );
+    const cnsStatus = isRed ? 'red' : (isAmber ? 'amber' : (hasFreshAny ? 'green' : 'neutral'));
+
+    const cnsReasons = [];
+    if (isRed || isAmber) {
+      if (hrvDeltaPct !== null && (hrvDeltaPct <= -8 || (hrvDeltaPct <= -5 && sleepHours !== null && sleepHours > 0 && sleepHours < 6.5))) {
+        cnsReasons.push('HRV −' + Math.round(Math.abs(hrvDeltaPct)) + ' % vs 28d Ø');
+      }
+      if (hrv7dDeltaPct !== null && hrv7dDeltaPct <= -8) {
+        cnsReasons.push('7d HRV −' + Math.round(Math.abs(hrv7dDeltaPct)) + ' %');
+      }
+      if (rhrDeltaBpm !== null && (rhrDeltaBpm >= 4 || (rhrDeltaBpm >= 3 && hrvDeltaPct !== null && hrvDeltaPct <= -14))) {
+        cnsReasons.push('RHR +' + String(round1(rhrDeltaBpm)).replace('.', ',') + ' t/m');
+      }
+      if (sleepHours !== null && sleepHours > 0 && (sleepHours < 6.0 || (sleepHours < 6.5 && hrvDeltaPct !== null && hrvDeltaPct <= -5))) {
+        cnsReasons.push('Spánek ' + String(round1(sleepHours)).replace('.', ',') + ' h');
+      }
+      if (tsb !== null && tsb <= -12) {
+        cnsReasons.push('TSB −' + Math.round(Math.abs(tsb)));
+      }
+    }
+
+    return {
+      date: latestDate,
+      hrvDate: hrvDate,
+      hrv: hrv,
+      hrv7dAvg: hrv7dAvg,
+      hrv28dAvg: hrv28dAvg,
+      hrvDeltaPct: hrvDeltaPct,
+      hrv7dDeltaPct: hrv7dDeltaPct,
+      rhr: rhr,
+      rhr28dAvg: rhr28dAvg,
+      rhrDeltaBpm: rhrDeltaBpm,
+      sleepHours: sleepHours,
+      sleepScore: sleepScore,
+      weight: weight,
+      ctl: ctl,
+      atl: atl,
+      tsb: tsb,
+      rampRate: rampRate,
+      cnsStatus: cnsStatus,
+      cnsReasons: cnsReasons
+    };
+  }
+
   function normalizeState(parsed) {
     const def = createDefaultState();
     const p = parsed && typeof parsed === 'object' ? parsed : {};
@@ -289,6 +452,7 @@
     const rawLatestWellness = pData.latestWellness && typeof pData.latestWellness === 'object'
       ? pData.latestWellness
       : null;
+    const computedLatestWellness = computeWellnessSummary(rawWellness, rawLatestWellness);
     const normalized = {
       settings: Object.assign({}, def.settings, p.settings || {}),
       ui: Object.assign({}, def.ui, p.ui || {}, {
@@ -306,7 +470,7 @@
         activityLogs: Array.isArray(pData.activityLogs) ? pData.activityLogs : [],
         wellnessLogs: rawWellness,
         weightHistory: Array.isArray(pData.weightHistory) ? pData.weightHistory : [],
-        latestWellness: rawLatestWellness,
+        latestWellness: computedLatestWellness,
         big3Dates: Array.isArray(pData.big3Dates) ? pData.big3Dates : []
       },
       outbox: Array.isArray(p.outbox) ? p.outbox : []
@@ -333,7 +497,7 @@
     // Sjednocení bodyWeightKg a bodyweight (výchozí 96 kg; automaticky z latestWellness.weight bez ručního override)
     const pSet = p.settings || {};
     normalized.settings.bodyWeightManualOverride = parseBoolSetting_(pSet.bodyWeightManualOverride, false);
-    const wellnessW = rawLatestWellness ? toNum(rawLatestWellness.weight) : 0;
+    const wellnessW = computedLatestWellness ? toNum(computedLatestWellness.weight) : 0;
     if (!normalized.settings.bodyWeightManualOverride && wellnessW >= 35) {
       normalized.settings.bodyWeightKg = round1(wellnessW);
       normalized.settings.bodyweight = normalized.settings.bodyWeightKg;
@@ -359,10 +523,10 @@
       normalized.ui.readinessDate = today;
       normalized.ui.readinessManualOverride = false;
     }
-    const lwDate = rawLatestWellness && (rawLatestWellness.hrvDate || rawLatestWellness.date);
+    const lwDate = computedLatestWellness && (computedLatestWellness.hrvDate || computedLatestWellness.date);
     const lwAge = lwDate ? daysBetween(lwDate, today) : null;
-    if (!normalized.ui.readinessManualOverride && rawLatestWellness && rawLatestWellness.cnsStatus && (lwAge === null || (lwAge >= 0 && lwAge <= 2))) {
-      const cns = String(rawLatestWellness.cnsStatus).toLowerCase();
+    if (!normalized.ui.readinessManualOverride && computedLatestWellness && computedLatestWellness.cnsStatus && (lwAge === null || (lwAge >= 0 && lwAge <= 2))) {
+      const cns = String(computedLatestWellness.cnsStatus).toLowerCase();
       if (cns === 'green') normalized.ui.readiness = 'full';
       else if (cns === 'amber') normalized.ui.readiness = 'mild';
       else if (cns === 'red') normalized.ui.readiness = 'high';
@@ -1076,6 +1240,7 @@
     renderActivityMetricPills: renderActivityMetricPills,
     isExtraActivity: isExtraActivity,
     renderActivityPhaseBadge: renderActivityPhaseBadge,
+    computeWellnessSummary: computeWellnessSummary,
     normalizeState: normalizeState,
 
     // Hardware & UI
@@ -3127,8 +3292,9 @@
         if (json.logs && Array.isArray(json.logs.activities)) this.state.data.activityLogs = json.logs.activities;
         if (json.logs && Array.isArray(json.logs.wellness)) this.state.data.wellnessLogs = json.logs.wellness;
         if (Array.isArray(json.weightHistory)) this.state.data.weightHistory = json.weightHistory;
-        if (json.latestWellness !== undefined) {
-          this.state.data.latestWellness = (json.latestWellness && typeof json.latestWellness === 'object') ? json.latestWellness : null;
+        const serverLatestW = (json.latestWellness && typeof json.latestWellness === 'object') ? json.latestWellness : null;
+        if ((json.logs && Array.isArray(json.logs.wellness)) || json.latestWellness !== undefined) {
+          this.state.data.latestWellness = computeWellnessSummary(this.state.data.wellnessLogs, serverLatestW);
           // Automatická aktualizace bodyWeightKg z Intervals.icu, pokud není zapnutý ruční override
           const wVal = this.state.data.latestWellness ? toNum(this.state.data.latestWellness.weight) : 0;
           if (!this.state.settings.bodyWeightManualOverride && wVal >= 35) {
