@@ -125,7 +125,29 @@
       window.addEventListener('load', function () {
         let swToastShown = false;
         let lastSwCheckAt = Date.now();
+        function promptSwUpdate(worker) {
+          if (swToastShown || !worker) return;
+          swToastShown = true;
+          if (window.TOS && typeof window.TOS.toast === 'function') {
+            window.TOS.toast('Nová verze aplikace je připravena.', 12000, {
+              label: 'Aktualizovat',
+              onClick: function () {
+                let reloaded = false;
+                navigator.serviceWorker.addEventListener('controllerchange', function () {
+                  if (!reloaded) { reloaded = true; location.reload(); }
+                });
+                try { worker.postMessage({ type: 'SKIP_WAITING' }); } catch (e) {}
+                setTimeout(function () {
+                  if (!reloaded) { reloaded = true; location.reload(); }
+                }, 1000);
+              }
+            });
+          }
+        }
         navigator.serviceWorker.register('./sw.js').then(function (reg) {
+          if (reg.waiting && navigator.serviceWorker.controller) {
+            promptSwUpdate(reg.waiting);
+          }
           document.addEventListener('visibilitychange', function () {
             if (document.visibilityState === 'visible' && navigator.onLine !== false && (Date.now() - lastSwCheckAt) > 300000) {
               lastSwCheckAt = Date.now();
@@ -136,23 +158,8 @@
             const newWorker = reg.installing;
             if (!newWorker) return;
             newWorker.addEventListener('statechange', function () {
-              if (newWorker.state === 'installed' && navigator.serviceWorker.controller && !swToastShown) {
-                swToastShown = true;
-                if (window.TOS) {
-                  window.TOS.toast('Nová verze aplikace je připravena.', 8000, {
-                    label: 'Obnovit',
-                    onClick: function () {
-                      let reloaded = false;
-                      navigator.serviceWorker.addEventListener('controllerchange', function () {
-                        if (!reloaded) { reloaded = true; location.reload(); }
-                      });
-                      newWorker.postMessage({ type: 'SKIP_WAITING' });
-                      setTimeout(function () {
-                        if (!reloaded) { reloaded = true; location.reload(); }
-                      }, 1000);
-                    }
-                  });
-                }
+              if (newWorker.state === 'installed' && navigator.serviceWorker.controller) {
+                promptSwUpdate(newWorker);
               }
             });
           });

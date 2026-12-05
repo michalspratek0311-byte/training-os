@@ -6,10 +6,6 @@
 
   const EXTERNAL_BIG3_URL = 'https://michalspratek0311-byte.github.io/mcgill-big-3/';
 
-  function toISO(d) {
-    return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
-  }
-
   function getWeekMonday(offsetWeeks) {
     const now = new Date();
     const dow = now.getDay();
@@ -29,7 +25,7 @@
       let count = 0;
       for (let i = 0; i < 7; i++) {
         const d = new Date(mon.getTime() + i * 86400000);
-        const iso = toISO(d);
+        const iso = TOS.dateToISO(d);
         const done = doneSet.has(iso);
         if (done) count++;
         days.push({
@@ -55,11 +51,11 @@
     if (!set.size) return 0;
     const now = new Date();
     let cursor = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 12, 0, 0);
-    if (!set.has(toISO(cursor))) {
+    if (!set.has(TOS.dateToISO(cursor))) {
       cursor = new Date(cursor.getTime() - 86400000);
     }
     let streak = 0;
-    while (set.has(toISO(cursor))) {
+    while (set.has(TOS.dateToISO(cursor))) {
       streak++;
       cursor = new Date(cursor.getTime() - 86400000);
     }

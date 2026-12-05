@@ -1,4 +1,4 @@
-const CACHE_NAME = 'training-os-v2.1.29';
+const CACHE_NAME = 'training-os-v2.1.30';
 const ASSETS = [
   './',
   './index.html',
@@ -72,7 +72,7 @@ self.addEventListener('fetch', function (event) {
           if (!res || !res.ok) throw new Error('HTTP ' + (res && res.status));
           if (res.status === 200 && res.type === 'basic') {
             const copy = res.clone();
-            event.waitUntil(caches.open(CACHE_NAME).then(function (cache) { return cache.put(req, copy); }).catch(function () {}));
+            caches.open(CACHE_NAME).then(function (cache) { return cache.put(req, copy); }).catch(function () {});
           }
           return res;
         }).catch(function () {

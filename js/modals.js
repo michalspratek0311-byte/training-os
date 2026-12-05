@@ -254,7 +254,7 @@
       return l.date === today && l.machineKey === machineKey && l.setType === 'Top Set';
     }).slice(-1)[0] : null;
     const bestPR = TOS.getBestPRForMachine(machineKey);
-    const bw = Math.max(0, TOS.toNum(TOS.state.settings.bodyWeightKg || TOS.state.settings.bodyweight || 96));
+    const bw = TOS.getBodyWeightKg();
     const isBwNamed = TOS.isWeightedBodyweightName(exercise.name, exercise.resistanceType);
     const isDumbbellOrKb = /(jednoruč|jednoruc|dumbbell|\bdb\b|kettlebell|\bkb\b|ez\s*osa|unilat)/i.test(String(exercise.name || ''));
     const showPlates = !isBwNamed && !isDumbbellOrKb && exercise.resistanceType === 'Volna_Vaha';
@@ -395,12 +395,31 @@
         '</div>' +
       '</details>';
 
+    let ssPairCandidate = null;
+    let ssPhaseCode = '';
+    if (!editLog && o.slotId) {
+      ssPhaseCode = TOS.phaseIdxToCode(TOS.state.ui.currentPhaseIdx);
+      const ssPlanSlots = TOS.getPlanSlotsForPhase(ssPhaseCode);
+      const ssMap = TOS.getSupersetMapForPhase(ssPhaseCode, ssPlanSlots);
+      const slotIdx = ssPlanSlots.findIndex(function (sl) { return sl.slotId === o.slotId; });
+      const nextSlot = slotIdx >= 0 ? ssPlanSlots[slotIdx + 1] : null;
+      if (!ssMap[o.slotId] && nextSlot && !ssMap[nextSlot.slotId]) {
+        ssPairCandidate = nextSlot;
+      }
+    }
+
     if (!editLog) {
       html +=
         '<label class="row small" style="margin-bottom:12px;cursor:pointer">' +
           '<input id="m-start-rest" type="checkbox" checked style="width:18px;height:18px">' +
           '<span>Po uložení spustit pauzovač (' + TOS.timers.formatMMSS(defaultRest) + ')</span>' +
         '</label>';
+      if (ssPairCandidate) {
+        html +=
+          '<button type="button" id="m-pair-ss" class="btn btn-sm btn-ghost btn-block" style="margin-bottom:10px">' +
+            '⛓ Spárovat supersérii s dalším slotem (' + TOS.esc(ssPairCandidate.slotName || ssPairCandidate.slotId) + ')' +
+          '</button>';
+      }
     }
 
     html +=
@@ -679,6 +698,16 @@
           }
           TOS.closeModal();
           TOS.deleteSet(editLog.id, { allowUndo: true });
+        });
+      }
+
+      const pairSsBtn = bodyEl.querySelector('#m-pair-ss');
+      if (pairSsBtn && ssPairCandidate) {
+        pairSsBtn.addEventListener('click', function () {
+          TOS.toggleSupersetPair(ssPhaseCode, o.slotId, ssPairCandidate.slotId, false);
+          TOS.closeModal();
+          TOS.renderActiveTab();
+          TOS.toast('Supersérie spárována');
         });
       }
 
@@ -977,13 +1006,6 @@
 
   /* ==================== BOTTOM SHEET PRO PŘEPÍNÁNÍ VARIANT SLOTU ==================== */
 
-  function formatDaysAgoCZ(days) {
-    if (days === null || days === undefined) return '';
-    if (days <= 0) return 'dnes';
-    if (days === 1) return 'včera';
-    return 'před ' + days + ' dny';
-  }
-
   function openCatalogPickerForSlot(slot, phaseCode, splitKey) {
     const activeGymId = TOS.state.ui.activeGymId;
     const allCatalog = (TOS.state.data.catalog || []).filter(function (c) { return !c.archived; }).slice().sort(function (a, b) {
@@ -1076,7 +1098,7 @@
       let perfLine = '<span class="small muted">Zatím bez záznamu</span>';
       if (perf && perf.log) {
         const l = perf.log;
-        const when = formatDaysAgoCZ(perf.daysAgo);
+        const when = TOS.formatDaysAgoCZ(perf.daysAgo);
         const otherNote = perf.fromOtherGym && l.gymName ? (' • ' + l.gymName) : '';
         perfLine = '<span class="small muted tabular">Poslední: <strong style="color:var(--text)">' +
           TOS.esc(l.perfText) + '</strong>' + (when ? (' (' + TOS.esc(when) + ')') : '') + TOS.esc(otherNote) + '</span>';
@@ -1169,25 +1191,37 @@
     const rdMeta = rdMap[String(firstReadiness).toLowerCase()] || null;
 
     const sessionTon = sessionLogs.reduce(function (a, b) { return a + (b.tonnage || 0); }, 0);
-    const splitTon = (mode === 'history' && uniqueDaySplits.length > 1 && firstSplit)
-      ? sessionLogs.filter(function (l) { return l.split === firstSplit; }).reduce(function (a, b) { return a + (b.tonnage || 0); }, 0)
-      : sessionTon;
     const sessionExCount = new Set(sessionLogs.map(function (l) { return l.exerciseId || l.machineKey; })).size;
     const sessionPRs = new Set(sessionLogs.filter(function (l) { return l.isPR; }).map(function (l) { return l.machineKey; })).size;
 
-    // Porovnání tonáže oproti minulému tréninku stejného splitu
-    const prevSplitDates = firstSplit
-      ? Array.from(new Set(enriched.filter(function (l) {
-          return l.date < targetDate && l.split === firstSplit;
-        }).map(function (l) { return l.date; }))).sort()
-      : [];
-    const prevSplitDate = prevSplitDates.length ? prevSplitDates[prevSplitDates.length - 1] : '';
-    let prevTon = 0;
-    if (prevSplitDate) {
-      prevTon = enriched.filter(function (l) { return l.date === prevSplitDate && l.split === firstSplit; })
-        .reduce(function (a, b) { return a + (b.tonnage || 0); }, 0);
-    }
-    const diffPct = prevTon > 0 ? Math.round(((splitTon - prevTon) / prevTon) * 1000) / 10 : null;
+    // HIT souhrn: efektivní série (RIR ≤ 2) a průměrná změna e1RM (%) oproti předchozímu Top Setu
+    const effectiveSetsCount = sessionLogs.filter(function (l) {
+      return l.rir !== '' && l.rir !== null && l.rir !== undefined && TOS.toNum(l.rir) <= 2;
+    }).length;
+    const todayTopByKey = {};
+    sessionLogs.forEach(function (l) {
+      if (l.setType !== 'Top Set' || l.isTime || !(l.e1rm > 0) || !l.machineKey) return;
+      const cur = todayTopByKey[l.machineKey];
+      if (!cur || l.e1rm > cur.e1rm) todayTopByKey[l.machineKey] = l;
+    });
+    let sumDeltaPct = 0;
+    let comparedTopCount = 0;
+    Object.keys(todayTopByKey).forEach(function (mk) {
+      const tTop = todayTopByKey[mk];
+      let prevTop = null;
+      for (let i = enriched.length - 1; i >= 0; i--) {
+        const l = enriched[i];
+        if (l.date < targetDate && l.machineKey === mk && l.setType === 'Top Set' && !l.isTime && l.e1rm > 0) {
+          prevTop = l;
+          break;
+        }
+      }
+      if (prevTop && prevTop.e1rm > 0) {
+        sumDeltaPct += ((tTop.e1rm - prevTop.e1rm) / prevTop.e1rm) * 100;
+        comparedTopCount++;
+      }
+    });
+    const avgDeltaE1rmPct = comparedTopCount > 0 ? Math.round((sumDeltaPct / comparedTopCount) * 10) / 10 : null;
 
     // Posuny v tomto tréninku (unikátní cviky s weightUp nebo repsUp)
     const shiftsByEx = {};
@@ -1342,12 +1376,11 @@
         '<div><strong>Celková tonáž:</strong> <span class="tabular">' + Math.round(sessionTon).toLocaleString('cs-CZ') + ' kg</span>' +
           (sessionDurMin > 0 ? (' • <span class="tabular" style="color:var(--accent);font-weight:700">⏱ ' + sessionDurMin + ' min</span>') : '') +
         '</div>' +
-        (diffPct !== null
-          ? '<div style="margin-top:3px">Oproti minulému ' + TOS.esc(firstSplit) + ' (' + TOS.formatDateShortCZ(prevSplitDate) + '): ' +
-            '<strong style="color:' + (diffPct >= 0 ? 'var(--green)' : 'var(--gold)') + '">' + (diffPct >= 0 ? '+' : '') + diffPct + ' %</strong>' +
-            ((mode === 'history' && uniqueDaySplits.length > 1) ? ' <span class="small muted">(jen ' + TOS.esc(firstSplit) + ')</span>' : '') +
-            '</div>'
-          : '<div class="small muted" style="margin-top:3px">První kompletní záznam tohoto splitu pro budoucí srovnání.</div>') +
+        '<div style="margin-top:3px" class="tabular">Efektivní série (RIR ≤ 2): <strong>' + effectiveSetsCount + '/' + sessionLogs.length + '</strong>' +
+          (avgDeltaE1rmPct !== null
+            ? (' • Prům. Δ 1RM (' + comparedTopCount + ' cv.): <strong style="color:' + (avgDeltaE1rmPct >= 0 ? 'var(--green)' : 'var(--text-muted)') + '">' + (avgDeltaE1rmPct >= 0 ? '+' : '') + String(avgDeltaE1rmPct).replace('.', ',') + ' %</strong>')
+            : ' • <span class="muted">Δ 1RM: první srovnání Top Setů</span>') +
+        '</div>' +
       '</div>' +
       shiftsHtml +
       exercisesListHtml +

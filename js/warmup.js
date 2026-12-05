@@ -126,7 +126,10 @@
       const c = String(slot.warmupCategory).trim().toUpperCase();
       if (c === 'A' || c === 'B' || c === 'C' || c === 'D') return c;
     }
-    if (slot && TOS.toNum(slot.order) === 1) return 'A';
+    const prio = (exercise && exercise.cnsPriority !== undefined) ? TOS.toNum(exercise.cnsPriority) : 1;
+    const pat = String((exercise && exercise.pattern) || (slot && slot.pattern) || '');
+    const isIsoPattern = CAT_C_PATTERNS.indexOf(pat) !== -1 || CAT_D_PATTERNS.indexOf(pat) !== -1;
+    if (slot && TOS.toNum(slot.order) === 1 && prio <= 7 && !isIsoPattern) return 'A';
 
     const pattern = String((exercise && exercise.pattern) || (slot && slot.slotName) || '').trim();
     if (CAT_D_PATTERNS.indexOf(pattern) !== -1) return 'D';

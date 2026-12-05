@@ -498,7 +498,6 @@
     buildF4Protocols: buildF4Protocols,
     formatMMSS: formatMMSS,
     startIntervalTimer: startIntervalTimer,
-    stopIntervalTimer: stopIntervalTimer,
     updateIntervalTimerUI: updateIntervalTimerUI,
     triggerRestOrSuperset: triggerRestOrSuperset
   };

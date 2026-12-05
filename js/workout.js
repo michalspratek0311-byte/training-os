@@ -66,7 +66,7 @@
   }
 
   function renderWarmupRowsHtml(cardKey, ex, category, targetWeight, isSys, daily) {
-    const bw = TOS.toNum(TOS.state.settings.bodyWeightKg || TOS.state.settings.bodyweight || 96);
+    const bw = TOS.getBodyWeightKg();
     const sets = window.TOSWarmup.generateWarmupSets({
       category: category,
       targetWeight: targetWeight,
@@ -105,7 +105,7 @@
     const isSys = window.TOSWarmup.isSystemWeightExercise(ex);
     const daily = window.TOSWarmup.loadDailyState();
     const cardKey = (slot ? slot.slotId + '__' : '') + (ex.id || mKey);
-    const bw = TOS.toNum(TOS.state.settings.bodyWeightKg || TOS.state.settings.bodyweight || 96);
+    const bw = TOS.getBodyWeightKg();
 
     // Živá cílová váha: 1) lokální vstup dnešní pracovní váhy, 2) dnešní 1. série, 3) dnešní DP cíl, 4) poslední Top Set
     let targetW = 0;
@@ -188,7 +188,6 @@
     const slot = o.slot || null;
     const variantsCount = o.variantsCount || 0;
     const supersetInfo = o.supersetInfo || null;
-    const nextSlot = o.nextSlot || null;
     const phaseCode = o.phaseCode || '';
     const today = TOS.todayISO();
     const activeGym = TOS.getActiveGym();
@@ -229,12 +228,8 @@
       '</span>';
 
     let ssBtnHtml = '';
-    if (slot && phaseCode) {
-      if (supersetInfo && supersetInfo.role === 'A1') {
-        ssBtnHtml = '<button type="button" class="ss-link-btn active" data-ss-toggle="1" data-ss-phase="' + TOS.esc(phaseCode) + '" data-ss-a="' + TOS.esc(slot.slotId) + '" data-ss-b="' + TOS.esc(supersetInfo.partnerSlotId) + '" data-ss-paired="1" title="Zrušit supersérii" aria-label="Zrušit supersérii">⛓</button>';
-      } else if (!supersetInfo && nextSlot && !o.nextSlotPaired) {
-        ssBtnHtml = '<button type="button" class="ss-link-btn" data-ss-toggle="1" data-ss-phase="' + TOS.esc(phaseCode) + '" data-ss-a="' + TOS.esc(slot.slotId) + '" data-ss-b="' + TOS.esc(nextSlot.slotId) + '" data-ss-paired="0" title="Spárovat jako supersérii s dalším slotem" aria-label="Spárovat jako supersérii">⛓</button>';
-      }
+    if (slot && phaseCode && supersetInfo && supersetInfo.role === 'A1') {
+      ssBtnHtml = '<button type="button" class="ss-link-btn active" data-ss-toggle="1" data-ss-phase="' + TOS.esc(phaseCode) + '" data-ss-a="' + TOS.esc(slot.slotId) + '" data-ss-b="' + TOS.esc(supersetInfo.partnerSlotId) + '" data-ss-paired="1" title="Zrušit supersérii" aria-label="Zrušit supersérii">⛓</button>';
     }
 
     let html = '<div class="ex-card ' + cardStateCls + (isCompactDone ? ' done-compact' : '') + ssCls + nextUpCls + '">';
@@ -328,7 +323,7 @@
           liveRampWeight = Math.max(0, TOS.toNum(dailyWu.targetWeights[cardKey]));
         }
       }
-      const bw = Math.max(0, TOS.toNum(TOS.state.settings.bodyWeightKg || TOS.state.settings.bodyweight || 96));
+      const bw = TOS.getBodyWeightKg();
       const isBwNamed = TOS.isWeightedBodyweightName(ex.name, ex.resistanceType);
       const isDumbbellOrKb = /(jednoruč|jednoruc|dumbbell|\bdb\b|kettlebell|\bkb\b|ez\s*osa|unilat)/i.test(String(ex.name || ''));
       const showInlinePlates = !isBwNamed && !isDumbbellOrKb && ex.resistanceType === 'Volna_Vaha';
@@ -577,8 +572,6 @@
           variantsCount: variants.length,
           todaySets: slotTodaySets,
           supersetInfo: supersetMap[slot.slotId] || null,
-          nextSlot: nextSlot,
-          nextSlotPaired: !!(nextSlot && supersetMap[nextSlot.slotId]),
           phaseCode: phaseCode
         });
       });
@@ -729,6 +722,45 @@
     });
   }
 
+  function getLastActivityForPhase(phaseCode, typeHint) {
+    const today = TOS.todayISO();
+    const list = (TOS.state.data.activityLogs || []).filter(function (a) {
+      if (!a.date || a.date >= today) return false;
+      if (String(a.type || '').toLowerCase().indexOf('big3') !== -1) return false;
+      if (TOS.isExtraActivity(a)) return false;
+      const ph = String(a.phase || '').toUpperCase();
+      if (ph === phaseCode) return true;
+      return !ph && typeHint && String(a.type || '').toLowerCase() === typeHint.toLowerCase();
+    }).sort(function (a, b) {
+      return String(b.date).localeCompare(String(a.date));
+    });
+    return list[0] || null;
+  }
+
+  function renderEnduranceGhostLine(phaseCode, typeHint) {
+    const act = getLastActivityForPhase(phaseCode, typeHint);
+    if (!act) return '';
+    const m = TOS.parseEnduranceMetrics(act);
+    const parts = [];
+    if (phaseCode === 'F4') {
+      if (m.z5Min > 0) parts.push('Z5+ ' + String(TOS.round1(m.z5Min)).replace('.', ',') + ' min');
+      if (m.npWatts > 0) parts.push('NP ' + m.npWatts + ' W');
+      else if (m.avgWatts > 0) parts.push(m.avgWatts + ' W');
+      else if (m.avgCadence > 0) parts.push(m.avgCadence + ' RPM');
+      if (m.maxHr > 0) parts.push('Max ' + m.maxHr + ' t/m');
+      if (m.hrrc > 0) parts.push('HRRc −' + m.hrrc);
+      if (!parts.length && m.durationMin > 0) parts.push(m.durationMin + ' min');
+    } else {
+      if (m.durationMin > 0) parts.push(m.durationMin + ' min');
+      if (m.avgWatts > 0) parts.push(m.avgWatts + ' W');
+      if (m.avgHr > 0) parts.push(m.avgHr + ' t/m');
+      if (m.ef > 0) parts.push('EF ' + m.ef.toFixed(2).replace('.', ','));
+      if (m.decouplingPct !== null) parts.push('Drift ' + m.decouplingPct.toFixed(1).replace('.', ',') + ' %');
+    }
+    if (!parts.length) return '';
+    return '<div class="ghost-line tabular" style="margin-top:10px"><span>Minule (' + TOS.formatDateShortCZ(act.date) + '): <strong>' + TOS.esc(parts.join(' • ')) + '</strong></span></div>';
+  }
+
   function renderF2Phase() {
     const ftp = TOS.state.settings.ftp;
     const vt1 = TOS.state.settings.vt1;
@@ -737,6 +769,7 @@
     const w = function (pct) { return Math.round((ftp * pct) / 100) + adj; };
     const is90 = local.f2Dur === 90;
     const doneToday = hasTodayPhaseActivity('F2', 'Z2');
+    const bw = TOS.getBodyWeightKg();
 
     return (
       '<div class="card">' +
@@ -748,7 +781,7 @@
           '</div>' +
         '</div>' +
         '<div class="row-wrap" style="margin-bottom:10px">' +
-          '<span class="badge badge-blue">FTP: ' + ftp + '\u00A0W' + (TOS.toNum(TOS.state.settings.bodyWeightKg || TOS.state.settings.bodyweight) > 0 ? (' (' + (ftp / TOS.toNum(TOS.state.settings.bodyWeightKg || TOS.state.settings.bodyweight)).toFixed(2) + '\u00A0W/kg)') : '') + '</span>' +
+          '<span class="badge badge-blue">FTP: ' + ftp + '\u00A0W' + (bw > 0 ? (' (' + (ftp / bw).toFixed(2) + '\u00A0W/kg)') : '') + '</span>' +
           '<span class="badge badge-green">Strop VT1: ≤ ' + vt1 + '\u00A0t/m</span>' +
           (adj < 0 ? '<span class="badge badge-gold">Autoregulace: ' + adj + '\u00A0W</span>' : '') +
         '</div>' +
@@ -763,7 +796,8 @@
             ? 'Nohy čerstvé — povoleno 45–50 min v měkkém terénu, 170–180 kroků/min, tep do 142 t/m.'
             : 'Zaznamenána únava — dnes raději trenažér/kolo bez dopadů.') +
         '</div>' +
-        '<button type="button" id="btn-log-endurance" class="btn ' + (doneToday ? 'btn-ghost' : 'btn-green') + ' btn-block" style="margin-top:12px">' +
+        renderEnduranceGhostLine('F2', 'Z2') +
+        '<button type="button" id="btn-log-endurance" class="btn ' + (doneToday ? 'btn-ghost' : 'btn-green') + ' btn-block" style="margin-top:10px">' +
           (doneToday ? '+ Zapsat další F2 aktivitu (W / HR)' : 'Zapsat splněnou F2 (délka, W, HR)') +
         '</button>' +
         renderTodayPhaseActivities('F2', 'Z2') +
@@ -824,7 +858,8 @@
           '<div class="tabular" style="margin-top:3px">' + TOS.esc(active.summary) + '</div>' +
           '<div class="small muted" style="margin-top:3px">' + TOS.esc(active.targetText) + '</div>' +
         '</div>' +
-        '<div class="grid-2">' +
+        renderEnduranceGhostLine('F4', 'VO2max') +
+        '<div class="grid-2" style="margin-top:10px">' +
           '<button type="button" id="btn-start-f4" class="btn btn-primary">Spustit hlasový časovač</button>' +
           '<button type="button" id="btn-log-endurance" class="btn ' + (doneToday ? 'btn-ghost' : 'btn-green') + '">' + (doneToday ? '+ Zapsat další' : 'Zapsat F4 (W/HR)') + '</button>' +
         '</div>' +
@@ -863,7 +898,8 @@
         '<div class="set-row backoff-set"><span>2. Blok A (' + (is60 ? 30 : 25) + ' min)</span><strong class="tabular" style="white-space:nowrap">60 % • ' + w(60) + '\u00A0W</strong></div>' +
         '<div class="set-row backoff-set"><span>3. Blok B (' + (is60 ? 25 : 20) + ' min)</span><strong class="tabular" style="white-space:nowrap">57 % • ' + w(57) + '\u00A0W</strong></div>' +
         '<div class="set-row"><span>4. Vyjetí (2 min)</span><strong class="tabular" style="white-space:nowrap">42 % • ' + w(42) + '\u00A0W</strong></div>' +
-        '<button type="button" id="btn-log-endurance" class="btn ' + (doneToday ? 'btn-ghost' : 'btn-green') + ' btn-block" style="margin-top:12px">' +
+        renderEnduranceGhostLine('F5', 'Flush') +
+        '<button type="button" id="btn-log-endurance" class="btn ' + (doneToday ? 'btn-ghost' : 'btn-green') + ' btn-block" style="margin-top:10px">' +
           (doneToday ? '+ Zapsat další F5 aktivitu' : 'Zapsat splněnou F5 (délka, W, HR)') +
         '</button>' +
         renderTodayPhaseActivities('F5', 'Flush') +
@@ -986,6 +1022,32 @@
     const statusStripHtml = '<div class="status-strip">' + cnsPillHtml + big3PillHtml + '</div>';
     if (isCollapsed) return statusStripHtml;
 
+    let plateauCount = 0;
+    const seenPlateauKeys = new Set();
+    (TOS.state.data.planSlots || []).forEach(function (sl) {
+      if (!sl || !sl.slotId) return;
+      const exId = TOS.getActiveExerciseIdForSlot(sl);
+      const ex = TOS.getCatalogById(exId);
+      if (!ex) return;
+      const gName = ex.resistanceType === 'Volna_Vaha' ? '' : (ex.gymName || '');
+      const mk = TOS.computeMachineKey(ex.resistanceType, gName, ex.name);
+      if (!mk || seenPlateauKeys.has(mk)) return;
+      seenPlateauKeys.add(mk);
+      if (TOS.detectExercisePlateau(mk).isPlateau) plateauCount++;
+    });
+    const rampRate = (w.rampRate !== null && w.rampRate !== undefined && w.rampRate !== '') ? TOS.toNum(w.rampRate) : null;
+    const deloadReasons = [];
+    if (plateauCount >= 3) deloadReasons.push('stagnace u ' + plateauCount + ' cviků');
+    if (tsbVal !== null && tsbVal <= -15 && rampRate !== null && rampRate > 5) {
+      deloadReasons.push('TSB ' + tsbVal + ' + RampRate +' + String(TOS.round1(rampRate)).replace('.', ','));
+    }
+    const deloadTipHtml = deloadReasons.length
+      ? ('<div class="setup-box" style="margin-top:8px;margin-bottom:0;border-left-color:var(--gold)">' +
+          '<strong>Zvážit deload týden:</strong> ' + TOS.esc(deloadReasons.join(' • ')) +
+          ' — doporučeno 1 týden −30 % objemu (vynechat Back-off série).' +
+        '</div>')
+      : '';
+
     return statusStripHtml +
       '<div class="card cns-card cns-' + meta.status + '">' +
         '<div class="row-between" style="gap:6px;margin-bottom:4px">' +
@@ -1022,6 +1084,7 @@
           '</div>' +
         '</div>' +
         '<div class="cns-guidance cns-' + meta.status + '">' + TOS.esc(meta.guidance) + '</div>' +
+        deloadTipHtml +
         rdButtonsHtml +
       '</div>';
   }
@@ -1415,7 +1478,7 @@
           const escapedCk = ck.replace(/"/g, '\\"');
           const swBadge = panel.querySelector('[data-wu-sw-badge="' + escapedCk + '"]');
           if (swBadge) {
-            const curBw = TOS.toNum(TOS.state.settings.bodyWeightKg || TOS.state.settings.bodyweight || 96);
+            const curBw = TOS.getBodyWeightKg();
             swBadge.textContent = 'SW ' + Math.round(curBw + (newW !== '' ? newW : 0)) + ' kg';
           }
           if (newW !== '') {
@@ -1662,7 +1725,7 @@
             if (wIn) {
               if (curW > 0) {
                 const ex = TOS.getCatalogById(row.dataset.ilEx);
-                const bw = Math.max(0, TOS.toNum(TOS.state.settings.bodyWeightKg || TOS.state.settings.bodyweight || 96));
+                const bw = TOS.getBodyWeightKg();
                 const isBwNamed = ex ? TOS.isWeightedBodyweightName(ex.name, ex.resistanceType) : false;
                 const boW = TOS.computeBackoffWeight(curW, isBwNamed, bw);
                 wIn.value = boW > 0 ? String(boW) : '';
