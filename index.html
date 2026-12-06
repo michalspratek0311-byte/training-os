@@ -170,22 +170,31 @@
       window.addEventListener('load', function () {
         let swToastShown = false;
         let lastSwCheckAt = Date.now();
+        window.__tosWaitingSw = null;
+        window.__tosApplySwUpdate = function () {
+          const worker = window.__tosWaitingSw;
+          if (!worker) return;
+          let reloaded = false;
+          navigator.serviceWorker.addEventListener('controllerchange', function () {
+            if (!reloaded) { reloaded = true; location.reload(); }
+          });
+          try { worker.postMessage({ type: 'SKIP_WAITING' }); } catch (e) {}
+          setTimeout(function () {
+            if (!reloaded) { reloaded = true; location.reload(); }
+          }, 1000);
+        };
         function promptSwUpdate(worker) {
-          if (swToastShown || !worker) return;
+          if (!worker) return;
+          window.__tosWaitingSw = worker;
+          if (window.TOS && window.TOS.state && window.TOS.state.ui && window.TOS.state.ui.activeTab === 'settings') {
+            window.TOS.renderActiveTab();
+          }
+          if (swToastShown) return;
           swToastShown = true;
           if (window.TOS && typeof window.TOS.toast === 'function') {
             window.TOS.toast('Nová verze aplikace je připravena.', 12000, {
               label: 'Aktualizovat',
-              onClick: function () {
-                let reloaded = false;
-                navigator.serviceWorker.addEventListener('controllerchange', function () {
-                  if (!reloaded) { reloaded = true; location.reload(); }
-                });
-                try { worker.postMessage({ type: 'SKIP_WAITING' }); } catch (e) {}
-                setTimeout(function () {
-                  if (!reloaded) { reloaded = true; location.reload(); }
-                }, 1000);
-              }
+              onClick: window.__tosApplySwUpdate
             });
           }
         }

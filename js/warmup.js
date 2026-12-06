@@ -74,22 +74,36 @@
     };
   }
 
+  let _cachedDailyState = null;
+
   function loadDailyState() {
     const today = TOS.todayISO();
+    if (_cachedDailyState && _cachedDailyState.date === today) {
+      return _cachedDailyState;
+    }
     try {
       const raw = localStorage.getItem(WARMUP_STATE_KEY);
-      if (!raw) return createEmptyDailyState();
+      if (!raw) {
+        _cachedDailyState = createEmptyDailyState();
+        return _cachedDailyState;
+      }
       const parsed = JSON.parse(raw);
-      if (!parsed || parsed.date !== today) return createEmptyDailyState();
-      return Object.assign(createEmptyDailyState(), parsed);
+      if (!parsed || parsed.date !== today) {
+        _cachedDailyState = createEmptyDailyState();
+        return _cachedDailyState;
+      }
+      _cachedDailyState = Object.assign(createEmptyDailyState(), parsed);
+      return _cachedDailyState;
     } catch (e) {
-      return createEmptyDailyState();
+      _cachedDailyState = createEmptyDailyState();
+      return _cachedDailyState;
     }
   }
 
   function saveDailyState(st) {
     try {
       st.date = TOS.todayISO();
+      _cachedDailyState = st;
       localStorage.setItem(WARMUP_STATE_KEY, JSON.stringify(st));
     } catch (e) {}
   }

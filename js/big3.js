@@ -135,9 +135,9 @@
       '<details id="b3-hist-det" style="margin-top:12px"' + (keepHistOpen ? ' open' : '') + '><summary>Historie posledních 4 týdnů (klikni pro dopsání)</summary>' +
         '<div style="margin-top:8px">' +
           weeks.slice(1).map(function (wk) {
-            return '<div class="row-between" style="padding:6px 0;border-bottom:1px solid var(--border)">' +
-              '<span class="small muted">' + wk.title + ' (' + wk.count + '/7)</span>' +
-              '<div class="row" style="gap:4px">' +
+            return '<div class="b3-hist-week">' +
+              '<div class="small muted b3-hist-week-lbl">' + wk.title + ' (' + wk.count + '/7)</div>' +
+              '<div class="b3-hist-grid">' +
                 wk.days.map(function (d) {
                   return '<button type="button" class="b3-hist-day' + (d.done ? ' done' : '') + '" data-b3-toggle="' + d.iso + '" title="' + TOS.formatDateCZ(d.iso) + '">' +
                     (d.done ? '✓' : d.dayNum) + '</button>';

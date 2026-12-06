@@ -5,7 +5,7 @@
   'use strict';
 
   const local = {
-    analyticsSub: 'strength', // strength | endurance | stats | pr | calendar | zones
+    analyticsSub: 'strength', // strength | endurance | stats | pr | zones
     gymFilter: 'active',      // 'active' | 'all' | 'free' | '<gymId>'
     selectedMachineKey: '',
     machineSort: 'muscle',    // 'muscle' | 'recent'
@@ -429,8 +429,8 @@
               (plateau && plateau.isPlateau ? '<span class="badge badge-plateau">Plateau 3×</span>' : '') +
             '</div>' +
             '<div class="row" style="gap:4px">' +
-              '<button type="button" class="chip ' + (local.machineSort !== 'recent' ? 'active' : '') + '" style="padding:2px 8px;font-size:11px" data-msort="muscle">Podle partií</button>' +
-              '<button type="button" class="chip ' + (local.machineSort === 'recent' ? 'active' : '') + '" style="padding:2px 8px;font-size:11px" data-msort="recent">Poslední cvičené</button>' +
+              '<button type="button" class="chip ' + (local.machineSort !== 'recent' ? 'active' : '') + '" style="font-size:11.5px" data-msort="muscle">Podle partií</button>' +
+              '<button type="button" class="chip ' + (local.machineSort === 'recent' ? 'active' : '') + '" style="font-size:11.5px" data-msort="recent">Poslední cvičené</button>' +
             '</div>' +
           '</div>' +
           '<select id="an-machine-sel" class="select">' + optionsHtml + '</select>' +
@@ -438,11 +438,11 @@
         '<div class="grid-3" style="margin-bottom:10px">' +
           '<div class="stat-box"><div class="stat-val">' + (isTime ? (latest.reps + ' s' + (latest.weight > 0 ? (' +' + latest.weight + 'kg') : '')) : (isPureBW ? (latest.reps + ' op.') : (latest.e1rm + ' kg'))) + '</div><div class="stat-lbl">Poslední ' + (isTime ? 'výdrž' : (isPureBW ? 'výkon' : '1RM')) + '</div></div>' +
           '<div class="stat-box"><div class="stat-val" style="color:var(--gold)">' + (isTime ? (best.reps + ' s' + (best.weight > 0 ? (' +' + best.weight + 'kg') : '')) : (isPureBW ? (best.reps + ' op.') : (best.e1rm + ' kg'))) + '</div><div class="stat-lbl">Absolutní PR</div></div>' +
-          '<div class="stat-box"><div class="stat-val" style="color:' + (delta >= 0 ? 'var(--green)' : 'var(--red)') + '">' + (delta >= 0 ? '+' : '') + delta + deltaUnit + '</div><div class="stat-lbl">' + (monthlyTrend !== null ? ('Trend ' + (monthlyTrend >= 0 ? '+' : '') + monthlyTrend + trendUnit) : 'Změna v okně') + '</div></div>' +
+          '<div class="stat-box"><div class="stat-val" style="color:' + (delta >= 0 ? 'var(--green)' : 'var(--red)') + '">' + (delta >= 0 ? '+' : '') + delta + deltaUnit + '</div><div class="stat-lbl" style="white-space:nowrap">' + (monthlyTrend !== null ? ('Trend\u00A0' + (monthlyTrend >= 0 ? '+' : '') + monthlyTrend + '\u00A0' + trendUnit.trim()) : 'Změna v okně') + '</div></div>' +
         '</div>' +
         '<div class="row-wrap" style="margin-bottom:6px">' +
           [{ d: 30, l: '30 dní' }, { d: 90, l: '90 dní' }, { d: 0, l: 'Vše' }].map(function (o) {
-            return '<button type="button" class="chip ' + (local.strengthWindowDays === o.d ? 'active' : '') + '" style="padding:4px 10px;font-size:12px" data-strwin="' + o.d + '">' + o.l + '</button>';
+            return '<button type="button" class="chip ' + (local.strengthWindowDays === o.d ? 'active' : '') + '" style="font-size:12px" data-strwin="' + o.d + '">' + o.l + '</button>';
           }).join('') +
         '</div>' +
         (windowWasEmpty ? '<div class="small muted" style="margin-bottom:6px;color:var(--gold)">Za posledních ' + local.strengthWindowDays + ' dní bez záznamu — zobrazuji celou historii.</div>' : '') +
@@ -485,7 +485,7 @@
             '</div>' +
             (l.setupNote ? '<div class="small muted" style="margin-top:2px">' + TOS.esc(l.setupNote) + '</div>' : '') +
           '</div>' +
-          (!l.isTime && !l.isBW ? '<div class="small muted tabular" style="text-align:right">1RM<br><strong>' + l.e1rm + ' kg</strong></div>' : '') +
+          (!l.isTime && !l.isBW ? '<div class="small muted tabular" style="text-align:right;white-space:nowrap;flex-shrink:0">1RM<br><strong>' + l.e1rm + '\u00A0kg</strong></div>' : '') +
         '</div>';
     });
     if (reversedLogs.length > 15) {
@@ -606,9 +606,9 @@
           }).join('') +
         '</div>' +
         '<div class="row-wrap" style="margin-bottom:10px">' +
-          '<button type="button" class="chip ' + (local.efPowerMode === 'avg' ? 'active-gold' : '') + '" style="padding:4px 10px;font-size:12px" data-ef-pmode="avg">Avg W / HR</button>' +
-          '<button type="button" class="chip ' + (local.efPowerMode === 'np' ? 'active-gold' : '') + '" style="padding:4px 10px;font-size:12px" data-ef-pmode="np">NP / HR</button>' +
-          '<button type="button" class="chip ' + (local.efMin30 ? 'active-gold' : '') + '" style="padding:4px 10px;font-size:12px" id="btn-ef-min30">' + (local.efMin30 ? '✓ ' : '') + 'Jen ≥ 30 min</button>' +
+          '<button type="button" class="chip ' + (local.efPowerMode === 'avg' ? 'active-gold' : '') + '" style="font-size:12px" data-ef-pmode="avg">Avg W / HR</button>' +
+          '<button type="button" class="chip ' + (local.efPowerMode === 'np' ? 'active-gold' : '') + '" style="font-size:12px" data-ef-pmode="np">NP / HR</button>' +
+          '<button type="button" class="chip ' + (local.efMin30 ? 'active-gold' : '') + '" style="font-size:12px" id="btn-ef-min30">' + (local.efMin30 ? '✓ ' : '') + 'Jen ≥ 30 min</button>' +
         '</div>' +
         '<div class="grid-3" style="margin-bottom:8px">' +
           '<div class="stat-box"><div class="stat-val" style="color:var(--green)">' + (latestEf ? latestEf.toFixed(2) : '—') + '</div><div class="stat-lbl">Poslední EF</div></div>' +
@@ -701,8 +701,8 @@
           '</div>' +
           (vo2F4Only.length > 0 && vo2AllCandidates.length > vo2F4Only.length
             ? '<div class="row-wrap" style="margin-bottom:8px;gap:5px">' +
-                '<button type="button" class="chip ' + (effVo2Scope === 'f4' ? 'active' : '') + '" style="padding:3px 9px;font-size:11.5px" data-vo2-scope="f4">Jen F4 (' + vo2F4Only.length + ')</button>' +
-                '<button type="button" class="chip ' + (effVo2Scope === 'all' ? 'active' : '') + '" style="padding:3px 9px;font-size:11.5px" data-vo2-scope="all">Vše Z5+ ≥ 2m (' + vo2AllCandidates.length + ')</button>' +
+                '<button type="button" class="chip ' + (effVo2Scope === 'f4' ? 'active' : '') + '" style="font-size:12px" data-vo2-scope="f4">Jen F4 (' + vo2F4Only.length + ')</button>' +
+                '<button type="button" class="chip ' + (effVo2Scope === 'all' ? 'active' : '') + '" style="font-size:12px" data-vo2-scope="all">Vše Z5+ ≥ 2m (' + vo2AllCandidates.length + ')</button>' +
               '</div>'
             : '') +
           '<div class="grid-3" style="margin-bottom:8px">' +
@@ -734,11 +734,11 @@
     // Přehled objemu vytrvalosti (Plán F2/F4/F5 vs. Vše vč. Extra)
     html +=
       '<div class="card">' +
-        '<div class="row-between" style="margin-bottom:8px;gap:8px">' +
+        '<div class="row-between" style="margin-bottom:8px;gap:8px;flex-wrap:wrap">' +
           '<h3 class="card-title">Objem vytrvalosti</h3>' +
           '<div class="row" style="gap:4px">' +
-            '<button type="button" class="chip ' + (local.endVolMode === 'plan' ? 'active' : '') + '" style="padding:3px 9px;font-size:11.5px" data-end-vmode="plan">Plán (F2/F4/F5)</button>' +
-            '<button type="button" class="chip ' + (local.endVolMode === 'all' ? 'active' : '') + '" style="padding:3px 9px;font-size:11.5px" data-end-vmode="all">Vše vč. Extra</button>' +
+            '<button type="button" class="chip ' + (local.endVolMode === 'plan' ? 'active' : '') + '" style="font-size:12px" data-end-vmode="plan">Plán (F2/F4/F5)</button>' +
+            '<button type="button" class="chip ' + (local.endVolMode === 'all' ? 'active' : '') + '" style="font-size:12px" data-end-vmode="all">Vše vč. Extra</button>' +
           '</div>' +
         '</div>' +
         '<div class="grid-3">' +
@@ -851,7 +851,7 @@
     html +=
       '<div class="row-wrap" style="margin-bottom:8px">' +
         [{ id: 'all', lbl: 'Vše (' + acts.length + ')' }, { id: 'plan', lbl: 'Plán (' + planCount + ')' }, { id: 'extra', lbl: 'Extra (' + extraCount + ')' }].map(function (f) {
-          return '<button type="button" class="chip ' + (local.endHistFilter === f.id ? 'active' : '') + '" style="padding:4px 10px;font-size:12px" data-end-hfilt="' + f.id + '">' + f.lbl + '</button>';
+          return '<button type="button" class="chip ' + (local.endHistFilter === f.id ? 'active' : '') + '" style="font-size:12px" data-end-hfilt="' + f.id + '">' + f.lbl + '</button>';
         }).join('') +
       '</div>';
     html += '<div class="card" style="padding:8px 12px">';
@@ -1138,7 +1138,7 @@
         (availWellnessTabs.length > 0
           ? '<div class="row-wrap" style="margin-bottom:8px;gap:5px">' +
               availWellnessTabs.map(function (t) {
-                return '<button type="button" class="chip ' + (activeWellnessTab.id === t.id ? 'active-gold' : '') + '" style="padding:4px 10px;font-size:12px" data-wmetric="' + t.id + '">' + t.lbl + '</button>';
+                return '<button type="button" class="chip ' + (activeWellnessTab.id === t.id ? 'active-gold' : '') + '" style="font-size:12px" data-wmetric="' + t.id + '">' + t.lbl + '</button>';
               }).join('') +
             '</div>' +
             '<div class="small muted" style="font-weight:700;margin-bottom:2px">' + TOS.esc(activeWellnessTab.sub) + '</div>' +
@@ -1212,7 +1212,7 @@
         '<div class="card" id="bm-stats-card">' +
           '<div class="row-between" style="margin-bottom:6px;gap:8px">' +
             '<h3 class="card-title">Mapa zatížení svalů</h3>' +
-            '<button type="button" class="chip ' + (local.bodyMapIncludeEndurance ? 'active-gold' : '') + '" style="padding:3px 9px;font-size:11.5px" id="btn-bm-endurance">' +
+            '<button type="button" class="chip ' + (local.bodyMapIncludeEndurance ? 'active-gold' : '') + '" style="font-size:12px" id="btn-bm-endurance">' +
               (local.bodyMapIncludeEndurance ? '✓ ' : '') + '+ Vytrvalost' +
             '</button>' +
           '</div>' +
@@ -1359,7 +1359,7 @@
       const maxZone = zoneItems.reduce(function (mx, it) { return Math.max(mx, it.z.score || 0); }, 1);
       html += '<div class="card"><details>' +
         '<summary style="font-weight:700;font-size:14.5px;cursor:pointer">Efektivní objem podle partií (' + zoneItems.length + ' zón)' +
-          (local.statsWindowDays === 7 ? ' <span class="small muted" style="font-weight:400">• Cíl: 6–14 ef. sér.</span>' : '') +
+          (local.statsWindowDays === 7 ? ' <span class="small muted" style="font-weight:400;white-space:nowrap">• Cíl:\u00A06–14\u00A0ef.\u00A0sér.</span>' : '') +
         '</summary><div style="margin-top:10px">';
       zoneItems.forEach(function (it) {
         const z = it.z;
@@ -1460,12 +1460,12 @@
         const disp = pr.machineKey || pr.exerciseName || 'Cvik';
         html +=
           '<div class="set-row top-set" style="cursor:pointer" data-pr-jump="' + TOS.esc(disp) + '" title="Zobrazit vývoj síly v grafu">' +
-            '<div>' +
+            '<div style="min-width:0">' +
               '<div style="font-weight:700">' + TOS.esc(disp) + '</div>' +
               '<div class="small muted tabular">' + TOS.esc(pr.perfText) + ' • ' + TOS.formatDateCZ(pr.date) + '</div>' +
             '</div>' +
-            '<div style="text-align:right">' +
-              '<span class="badge badge-gold tabular">' + (pr.isTime ? ((pr.weight > 0 ? ('+' + pr.weight + ' kg × ') : '') + pr.reps + ' s') : (pr.isBW ? (pr.reps + ' op.') : ('1RM ' + pr.e1rm + ' kg'))) + '</span>' +
+            '<div style="text-align:right;flex-shrink:0">' +
+              '<span class="badge badge-gold tabular" style="white-space:nowrap">' + (pr.isTime ? ((pr.weight > 0 ? ('+' + pr.weight + ' kg × ') : '') + pr.reps + ' s') : (pr.isBW ? (pr.reps + ' op.') : ('1RM\u00A0' + pr.e1rm + '\u00A0kg'))) + '</span>' +
             '</div>' +
           '</div>';
       });
@@ -1544,12 +1544,12 @@
       '</div>' +
       '<div class="card">' +
         '<div class="row-between" style="margin-bottom:8px">' +
-          '<button type="button" class="btn btn-sm" id="cal-prev">←</button>' +
+          '<button type="button" class="btn btn-sm cal-nav-btn" id="cal-prev">←</button>' +
           '<div class="row" style="gap:6px">' +
             '<strong style="font-size:16px">' + monthNames[m] + ' ' + y + '</strong>' +
-            (!isCurrentMonth ? '<button type="button" class="btn btn-sm btn-ghost" id="cal-today" style="padding:3px 8px;font-size:11.5px">Dnes</button>' : '') +
+            (!isCurrentMonth ? '<button type="button" class="btn btn-sm btn-ghost" id="cal-today" style="font-size:12px">Dnes</button>' : '') +
           '</div>' +
-          '<button type="button" class="btn btn-sm" id="cal-next">→</button>' +
+          '<button type="button" class="btn btn-sm cal-nav-btn" id="cal-next">→</button>' +
         '</div>' +
         '<div class="cal-grid">' +
           ['Po', 'Út', 'St', 'Čt', 'Pá', 'So', 'Ne'].map(function (d) { return '<div class="cal-dow">' + d + '</div>'; }).join('');
@@ -1772,13 +1772,6 @@
 
   let resetAnalyticsScrollNextRender = false;
 
-  function centerChipHorizontally(chip) {
-    const strip = chip && chip.closest ? chip.closest('.scroll-strip') : null;
-    if (!strip) return;
-    const targetLeft = chip.offsetLeft - (strip.clientWidth - chip.offsetWidth) / 2;
-    strip.scrollLeft = Math.max(0, targetLeft);
-  }
-
   function renderAnalytics(container) {
     const prevScrollY = window.scrollY || window.pageYOffset || 0;
     const allLogs = TOS.getEnrichedLogs();
@@ -1805,7 +1798,7 @@
     container.innerHTML = html;
 
     const activeSubChip = container.querySelector('.scroll-strip .chip.active-gold[data-asub]');
-    if (activeSubChip) centerChipHorizontally(activeSubChip);
+    if (activeSubChip) TOS.centerChipHorizontally(activeSubChip);
     if (resetAnalyticsScrollNextRender) {
       resetAnalyticsScrollNextRender = false;
       window.scrollTo({ top: 0, behavior: 'instant' });
@@ -2323,7 +2316,7 @@
         '</select>' +
       '</div>' +
       '<div class="row" style="margin-bottom:10px">' +
-        '<button type="button" id="cat-toggle-arch" class="chip" style="padding:4px 10px;font-size:12px">Zobrazit archivované</button>' +
+        '<button type="button" id="cat-toggle-arch" class="chip" style="font-size:12px">Zobrazit archivované</button>' +
       '</div>' +
       '<div id="cat-list-wrap"></div>';
 
@@ -2332,7 +2325,7 @@
     container.querySelector('#cat-add-gym').addEventListener('click', function () { TOS.openQuickGymModal(); });
     container.querySelector('#cat-add-ex').addEventListener('click', function () {
       if (typeof TOS.openCreateExerciseModal === 'function') {
-        TOS.openCreateExerciseModal('Upper', function () { renderCatalog(container); });
+        TOS.openCreateExerciseModal('Upper');
       }
     });
     container.querySelector('#cat-toggle-arch').addEventListener('click', function () {
@@ -2384,10 +2377,13 @@
             '<h2 class="card-title">Synchronizace s Master Sheetem</h2>' +
             '<div class="small muted">Poslední sync: ' + TOS.esc(lastSyncText) + '</div>' +
           '</div>' +
-          '<span class="badge ' + (outbox.length ? 'badge-gold' : 'badge-green') + '">' +
+          '<span class="badge ' + (outbox.length ? 'badge-gold' : 'badge-green') + '" style="white-space:nowrap;flex-shrink:0">' +
             (outbox.length ? (outbox.length + ' čeká ve frontě') : 'Vše synchronizováno') +
           '</span>' +
         '</div>' +
+        (window.__tosWaitingSw
+          ? '<button type="button" id="set-sw-update" class="btn btn-green btn-block" style="margin-bottom:10px">Aktualizovat aplikaci (nová verze připravena)</button>'
+          : '') +
         '<div class="grid-3" style="margin-bottom:12px">' +
           '<div class="stat-box"><div class="stat-val">' + TOS.state.data.gyms.length + '</div><div class="stat-lbl">Posilovny</div></div>' +
           '<div class="stat-box"><div class="stat-val">' + TOS.state.data.catalog.length + '</div><div class="stat-lbl">Cviky</div></div>' +
@@ -2420,7 +2416,7 @@
       '<div class="card">' +
         '<div class="row-between" style="margin-bottom:10px;gap:8px">' +
           '<h3 class="card-title">Kalibrace výkonu & Časovače</h3>' +
-          '<span class="badge badge-green">Sync: Nastaveni</span>' +
+          '<span class="badge badge-green" style="white-space:nowrap;flex-shrink:0">Sync: Nastaveni</span>' +
         '</div>' +
         '<div class="grid-3">' +
           '<div class="field"><label>Indoor FTP (W)</label><input id="set-ftp" class="input tabular" type="number" value="' + s.ftp + '"></div>' +
@@ -2481,6 +2477,12 @@
     container.innerHTML = html;
 
     // Event listenery
+    const swUpdateBtn = container.querySelector('#set-sw-update');
+    if (swUpdateBtn) {
+      swUpdateBtn.addEventListener('click', function () {
+        if (typeof window.__tosApplySwUpdate === 'function') window.__tosApplySwUpdate();
+      });
+    }
     container.querySelector('#set-sync-now').addEventListener('click', async function () {
       TOS.toast('Synchronizuji...');
       await TOS.syncAll(false);
@@ -2510,7 +2512,7 @@
     container.querySelector('#set-save-api').addEventListener('click', async function () {
       TOS.state.settings.apiUrl = container.querySelector('#set-url').value.trim();
       TOS.state.settings.apiToken = container.querySelector('#set-token').value.trim();
-      TOS.save();
+      TOS.save({ uiOnly: true });
       await TOS.syncAll(false);
       if (TOS.state.ui.activeTab === 'settings') renderSettings(container);
     });
@@ -2601,7 +2603,7 @@
         if (removed) {
           const hasRemErr = TOS.state.outbox.some(function (it) { return !!(it && it._lastError); });
           TOS.state.ui.syncStatus = TOS.state.outbox.length ? (hasRemErr ? 'error' : 'pending') : 'online';
-          TOS.save();
+          TOS.save({ uiOnly: true });
           renderSettings(container);
           TOS.toast('Položka odstraněna z fronty');
         }
@@ -2615,7 +2617,7 @@
         if (confirm('Opravdu zahodit neodeslanou frontu (' + curLen + ' položek)?')) {
           TOS.state.outbox = [];
           TOS.state.ui.syncStatus = 'online';
-          TOS.save();
+          TOS.save({ uiOnly: true });
           renderSettings(container);
           TOS.toast('Fronta vymazána');
         }

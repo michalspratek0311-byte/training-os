@@ -147,7 +147,33 @@
     return String(Math.floor(s / 60)).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0');
   }
 
+  let ivStopArmed = false;
+  let ivStopArmTimer = null;
+  let ftStopArmed = false;
+  let ftStopArmTimer = null;
+
+  function resetStopArming() {
+    if (ivStopArmTimer) {
+      clearTimeout(ivStopArmTimer);
+      ivStopArmTimer = null;
+    }
+    if (ftStopArmTimer) {
+      clearTimeout(ftStopArmTimer);
+      ftStopArmTimer = null;
+    }
+    ivStopArmed = false;
+    ftStopArmed = false;
+    const ivStopBtn = document.getElementById('iv-stop');
+    if (ivStopBtn) ivStopBtn.textContent = 'Zastavit';
+    const ftStopBtn = document.getElementById('ft-stop');
+    if (ftStopBtn) {
+      ftStopBtn.textContent = 'Stop';
+      ftStopBtn.classList.remove('btn-danger');
+    }
+  }
+
   function stopIntervalTimer(silent) {
+    resetStopArming();
     if (iv.timerId) {
       clearInterval(iv.timerId);
       iv.timerId = null;
@@ -257,6 +283,7 @@
 
   function startIntervalTimer(steps, protocolLabel, ownerPhase, finishModalOpts) {
     stopIntervalTimer(true);
+    resetStopArming();
     if (!steps || !steps.length) return;
     TOS.audio.unlock();
     iv.steps = steps;
@@ -349,7 +376,15 @@
       if (pBtn) pBtn.onclick = togglePauseIntervalTimer;
       if (sBtn) sBtn.onclick = advanceIntervalStep;
       if (stBtn) stBtn.onclick = function () {
-        if (confirm('Opravdu zastavit běžící protokol?')) stopIntervalTimer(false);
+        if (!ivStopArmed) {
+          ivStopArmed = true;
+          stBtn.textContent = 'Opravdu zastavit?';
+          stBtn.classList.add('btn-danger');
+          if (ivStopArmTimer) clearTimeout(ivStopArmTimer);
+          ivStopArmTimer = setTimeout(resetStopArming, 3500);
+          return;
+        }
+        stopIntervalTimer(false);
       };
     }
 
@@ -409,7 +444,18 @@
       TOS.switchTab('workout');
     },
     stop: function () {
-      if (confirm('Opravdu zastavit běžící protokol?')) stopIntervalTimer(false);
+      if (!ftStopArmed) {
+        ftStopArmed = true;
+        const ftStopBtn = document.getElementById('ft-stop');
+        if (ftStopBtn) {
+          ftStopBtn.textContent = 'Opravdu zastavit?';
+          ftStopBtn.classList.add('btn-danger');
+        }
+        if (ftStopArmTimer) clearTimeout(ftStopArmTimer);
+        ftStopArmTimer = setTimeout(resetStopArming, 3500);
+        return;
+      }
+      stopIntervalTimer(false);
     }
   });
 
@@ -487,6 +533,7 @@
       }
     }
 
+    TOS.renderActiveTab();
     TOS.toast(finalMsg, undoAction ? 4500 : 2800, undoAction);
     if (startRestFlag) {
       TOS.restTimer.start(TOS.getRestForExercise(ex), 'PAUZA • ' + ex.name);

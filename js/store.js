@@ -686,6 +686,17 @@
     return /(dip|dipy|bradl|shyb|pull[\s-]?up|chin[\s-]?up|klik|muscle[\s-]?up)/i.test(n);
   }
 
+  function isDumbbellOrKbName(name) {
+    return /(jednoruč|jednoruc|dumbbell|\bdb\b|kettlebell|\bkb\b|ez\s*osa|unilat)/i.test(String(name || ''));
+  }
+
+  function centerChipHorizontally(chip) {
+    const strip = chip && chip.closest ? chip.closest('.scroll-strip') : null;
+    if (!strip) return;
+    const targetLeft = chip.offsetLeft - (strip.clientWidth - chip.offsetWidth) / 2;
+    strip.scrollLeft = Math.max(0, targetLeft);
+  }
+
   function computeBackoffWeight(weight, isSys, bw) {
     const w = Math.max(0, toNum(weight));
     const bodyW = Math.max(0, toNum(bw));
@@ -1111,6 +1122,7 @@
   let modalSeq = 0;
   let activeModalSeq = 0;
   let pendingModalPopBacks = 0;
+  let modalBackTimer = null;
 
   function runModalCleanup() {
     if (typeof modalCleanupFn === 'function') {
@@ -1125,12 +1137,18 @@
     const titleEl = document.getElementById('modal-title');
     const bodyEl = document.getElementById('modal-body');
     if (!overlay || !titleEl || !bodyEl) return;
+    let reusedPendingBack = false;
+    if (modalBackTimer) {
+      clearTimeout(modalBackTimer);
+      modalBackTimer = null;
+      reusedPendingBack = true;
+    }
     runModalCleanup();
     titleEl.textContent = title;
     bodyEl.innerHTML = htmlContent;
     overlay.classList.remove('hidden');
     activeModalSeq = ++modalSeq;
-    if (!modalOpenFlag) {
+    if (!modalOpenFlag && !reusedPendingBack) {
       modalOpenFlag = true;
       try {
         if (window.history && window.history.pushState && location.protocol.startsWith('http')) {
@@ -1139,9 +1157,11 @@
         }
       } catch (e) {}
     } else {
+      modalOpenFlag = true;
       try {
         if (window.history && window.history.replaceState && location.protocol.startsWith('http')) {
           window.history.replaceState({ tosModal: true, tosModalId: activeModalSeq }, '');
+          if (reusedPendingBack) modalPushedHistory = true;
         }
       } catch (e) {}
     }
@@ -1152,6 +1172,10 @@
   }
 
   function closeModal(fromPopState) {
+    if (modalBackTimer) {
+      clearTimeout(modalBackTimer);
+      modalBackTimer = null;
+    }
     runModalCleanup();
     const overlay = document.getElementById('modal-overlay');
     if (overlay) overlay.classList.add('hidden');
@@ -1160,14 +1184,18 @@
     modalPushedHistory = false;
     activeModalSeq = 0;
     if (!fromPopState && wasPushed) {
-      try {
-        if (window.history && window.history.state && window.history.state.tosModal) {
-          pendingModalPopBacks++;
-          window.history.back();
+      modalBackTimer = setTimeout(function () {
+        modalBackTimer = null;
+        if (modalOpenFlag) return;
+        try {
+          if (window.history && window.history.state && window.history.state.tosModal) {
+            pendingModalPopBacks++;
+            window.history.back();
+          }
+        } catch (e) {
+          pendingModalPopBacks = Math.max(0, pendingModalPopBacks - 1);
         }
-      } catch (e) {
-        pendingModalPopBacks = Math.max(0, pendingModalPopBacks - 1);
-      }
+      }, 0);
     }
     if (TOS && TOS._deferredRender) {
       TOS._deferredRender = false;
@@ -1184,6 +1212,7 @@
     views: {},
     _enrichedCache: null,
     _enrichedIndex: null,
+    _plateauCache: {},
     _syncing: false,
     _pulling: false,
     _syncingIntervals: false,
@@ -1233,6 +1262,8 @@
     phaseIdxToSplitKey: phaseIdxToSplitKey,
     phaseIdxToCode: phaseIdxToCode,
     isWeightedBodyweightName: isWeightedBodyweightName,
+    isDumbbellOrKbName: isDumbbellOrKbName,
+    centerChipHorizontally: centerChipHorizontally,
     computeBackoffWeight: computeBackoffWeight,
     parseTargetSetsCount: parseTargetSetsCount,
     parseEnduranceMetrics: parseEnduranceMetrics,
@@ -1289,14 +1320,14 @@
       this.state.ui.readiness = level;
       this.state.ui.readinessDate = todayISO();
       this.state.ui.readinessManualOverride = isManual !== false;
-      this.save();
+      this.save({ uiOnly: true });
     },
 
     resetReadinessToAuto: function () {
       this.state.ui.readinessManualOverride = false;
       this.state.ui.readinessDate = todayISO();
       this.syncReadinessFromWellness();
-      this.save();
+      this.save({ uiOnly: true });
     },
 
     /**
@@ -1522,6 +1553,7 @@
       if (!opts || !opts.uiOnly) {
         this._enrichedCache = null;
         this._enrichedIndex = null;
+        this._plateauCache = {};
       }
       try {
         localStorage.setItem(STORAGE_KEY, JSON.stringify(this.state));
@@ -1616,7 +1648,7 @@
       this.state.ui.activeGymId = nextGymId;
       // Přepočítat předvyplněné varianty pro sloty bez dnešní zalogované série
       this.recomputeEmptySlotChoices(nextGymId);
-      this.save();
+      this.save({ uiOnly: true });
       this.renderActiveTab();
     },
 
@@ -1819,7 +1851,7 @@
       }
       this.state.ui.activeSlotChoices[slotId] = exerciseId;
       this.state.ui.activeSlotChoicesDate = todayISO();
-      this.save();
+      this.save({ uiOnly: true });
     },
 
     recomputeEmptySlotChoices: function (gymId) {
@@ -2213,7 +2245,7 @@
       } else {
         delete this.state.settings.exerciseRestSec[exId];
       }
-      this.save();
+      this.save({ uiOnly: true });
     },
 
     getSupersetMapForPhase: function (phaseCode, planSlots) {
@@ -2278,6 +2310,9 @@
 
     detectExercisePlateau: function (machineKey) {
       if (!machineKey) return { isPlateau: false, count: 0 };
+      if (this._plateauCache && Object.prototype.hasOwnProperty.call(this._plateauCache, machineKey)) {
+        return this._plateauCache[machineKey];
+      }
       const logs = this.getEnrichedLogs();
       const dailyBest = {};
       logs.forEach(function (l) {
@@ -2299,13 +2334,18 @@
       const days = Object.values(dailyBest).sort(function (a, b) {
         return String(a.date).localeCompare(String(b.date));
       });
-      if (days.length < 4) return { isPlateau: false, count: 0 };
+      const cacheResult = (res) => {
+        if (!this._plateauCache) this._plateauCache = {};
+        this._plateauCache[machineKey] = res;
+        return res;
+      };
+      if (days.length < 4) return cacheResult({ isPlateau: false, count: 0 });
       const last3 = days.slice(-3);
       const earlier = days.slice(0, -3);
       if (last3.some(function (d) { return d.isTime; })) {
         const last3MaxW = last3.reduce(function (m, d) { return Math.max(m, d.weight || 0); }, 0);
         const earlierMaxW = earlier.reduce(function (m, d) { return Math.max(m, d.weight || 0); }, 0);
-        if (last3MaxW > earlierMaxW) return { isPlateau: false, count: 0 };
+        if (last3MaxW > earlierMaxW) return cacheResult({ isPlateau: false, count: 0 });
       }
       const earlierMaxScore = earlier.reduce(function (m, d) { return Math.max(m, d.score); }, 0);
 
@@ -2314,7 +2354,7 @@
       });
       // Rozlišit návrat po deloadu (postupný růst 80 -> 85 -> 90) od oscilace (100x7 -> 100x6 -> 100x7)
       const strictlyRising = last3[2].score > last3[0].score && last3[2].score >= last3[1].score && last3[1].score >= last3[0].score;
-      return (brokeThrough || strictlyRising) ? { isPlateau: false, count: 0 } : { isPlateau: true, count: 3 };
+      return cacheResult((brokeThrough || strictlyRising) ? { isPlateau: false, count: 0 } : { isPlateau: true, count: 3 });
     },
 
     /**
@@ -2473,11 +2513,11 @@
       this.state.ui.syncStatus = 'pending';
       this.save();
       if (navigator.onLine && this.state.settings.apiUrl && this.state.settings.apiToken) {
-        this.pushOutbox(true);
+        this.pushOutbox(true, { skipFailed: true });
       }
     },
 
-    logSet: function (payload) {
+    logSet: function (payload, opts) {
       const cat = this.getCatalogById(payload.exerciseId);
       const gym = this.getGymById(payload.gymId);
       const gymName = gym ? gym.name : '';
@@ -2588,7 +2628,9 @@
         readiness: record.readiness
       });
 
-      this.renderActiveTab();
+      if (!(opts && opts.skipRender)) {
+        this.renderActiveTab();
+      }
       return record;
     },
 
@@ -2698,7 +2740,7 @@
       }
     },
 
-    addExercise: function (payload) {
+    addExercise: function (payload, opts) {
       const existing = this.state.data.catalog.map(function (c) { return c.id; });
       let maxNum = 0;
       existing.forEach(function (id) {
@@ -2748,11 +2790,13 @@
       const outPayload = Object.assign({ action: 'add_exercise' }, ex);
       if (slotIds.length) outPayload.slotIds = slotIds;
       this.enqueue(outPayload);
-      this.renderActiveTab();
+      if (!(opts && opts.skipRender)) {
+        this.renderActiveTab();
+      }
       return ex;
     },
 
-    updateExerciseSetup: function (exerciseId, patch) {
+    updateExerciseSetup: function (exerciseId, patch, opts) {
       const cat = this.getCatalogById(exerciseId);
       if (!cat) return false;
       if (patch.name !== undefined && String(patch.name).trim()) cat.name = String(patch.name).trim();
@@ -2819,7 +2863,9 @@
       };
       if (hasSlotIds) enq.slotIds = cleanSlotIds;
       this.enqueue(enq);
-      this.renderActiveTab();
+      if (!(opts && opts.skipRender)) {
+        this.renderActiveTab();
+      }
       return true;
     },
 
@@ -3122,9 +3168,17 @@
 
     pushOutbox: async function (silent, opts) {
       const allowDuringIntervals = !!(opts && opts.allowDuringIntervals);
+      const skipFailed = !!(opts && opts.skipFailed);
       const url = (this.state.settings.apiUrl || '').trim();
       const token = (this.state.settings.apiToken || '').trim();
       if (!url || this.state.outbox.length === 0) return { ok: true, sent: 0 };
+      if (!token) {
+        if (!silent) toast('Nejdřív zadej API Token v záložce Sync.');
+        return { ok: false, noToken: true };
+      }
+      if (skipFailed && !this.state.outbox.some(function (it) { return it && !it._lastError; })) {
+        return { ok: true, sent: 0, skippedFailed: this.state.outbox.length };
+      }
       if (!navigator.onLine) {
         if (!silent) toast('Offline — záznamy zůstávají ve frontě.');
         return { ok: false, offline: true };
@@ -3144,7 +3198,10 @@
       try {
         // Smyčka zaručí, že se odešlou i položky přidané během probíhajícího požadavku (bezpečné mazání přes _opId)
         while (this.state.outbox.length > 0) {
-          const batch = this.state.outbox.slice();
+          const batch = skipFailed
+            ? this.state.outbox.filter(function (it) { return it && !it._lastError; })
+            : this.state.outbox.slice();
+          if (!batch.length) break;
           batch.forEach(function (it) { if (it && !it._opId) it._opId = uid('op'); });
           const wireItems = batch.map(function (it) {
             const copy = Object.assign({}, it);
@@ -3197,7 +3254,7 @@
           if (failedIdxSet.size > 0) {
             this.state.ui.syncStatus = 'error';
             this.save();
-            toast('Odesláno ' + totalSent + ' změn, ' + failedIdxSet.size + ' selhalo — detail v Sync', 4500);
+            if (!silent) toast('Odesláno ' + totalSent + ' změn, ' + failedIdxSet.size + ' selhalo — detail v Sync', 4500);
             return {
               ok: false,
               partial: true,
@@ -3208,7 +3265,8 @@
             };
           }
 
-          this.state.ui.syncStatus = this.state.outbox.length ? 'pending' : 'online';
+          const hasFailedRem = this.state.outbox.some(function (it) { return !!(it && it._lastError); });
+          this.state.ui.syncStatus = this.state.outbox.length ? (hasFailedRem ? 'error' : 'pending') : 'online';
           this.save();
         }
         if (this._pushRetryTimer) {
@@ -3222,14 +3280,14 @@
         this.state.ui.syncStatus = 'error';
         this.save();
         if (!silent) toast('Chyba odeslání: ' + err.message, 3600);
-        if (this.state.outbox.length > 0 && navigator.onLine !== false && this._pushRetryCount < 2) {
+        if (this.state.outbox.length > 0 && navigator.onLine !== false && (this.state.settings.apiToken || '').trim() && this._pushRetryCount < 2) {
           const delayMs = this._pushRetryCount === 0 ? 15000 : 60000;
           this._pushRetryCount++;
           if (this._pushRetryTimer) clearTimeout(this._pushRetryTimer);
           this._pushRetryTimer = setTimeout(() => {
             this._pushRetryTimer = null;
-            if (this.state.outbox.length > 0 && navigator.onLine !== false) {
-              this.pushOutbox(true);
+            if (this.state.outbox.length > 0 && navigator.onLine !== false && (this.state.settings.apiToken || '').trim()) {
+              this.pushOutbox(true, skipFailed ? { skipFailed: true } : undefined);
             }
           }, delayMs);
         }
@@ -3342,7 +3400,7 @@
     },
 
     syncAll: async function (silent) {
-      if (this._syncingIntervals) {
+      if (this._syncing || this._pulling || this._syncingIntervals) {
         if (!silent) toast('Synchronizace už probíhá...');
         return { ok: false, busy: true };
       }
@@ -3417,6 +3475,10 @@
       }
       this._syncingIntervals = true;
       try {
+        // Commitnout případné čekající Undo smazání, aby následný pull nevrátil busy
+        if (this._pendingUndoDeletes > 0 && this._flushPendingDeletes && this._flushPendingDeletes.length) {
+          this._flushPendingDeletes.slice().forEach(function (fn) { try { fn(); } catch (e) {} });
+        }
         // Nejprve odeslat čekající lokální změny, aby je import z Intervals.icu nepřepsal
         if (this.state.outbox.length > 0) {
           const prePush = await this.pushOutbox(true, { allowDuringIntervals: true });
@@ -3529,7 +3591,9 @@
 
       const syncBtn = document.getElementById('btn-quick-sync');
       if (syncBtn) syncBtn.addEventListener('click', function () {
-        toast('Synchronizuji...');
+        if (!TOS._syncing && !TOS._pulling && !TOS._syncingIntervals) {
+          toast('Synchronizuji...');
+        }
         TOS.syncAll(false);
       });
 
@@ -3593,6 +3657,20 @@
         }
       });
 
+      // Doručit odložený background re-render hned po opuštění inputu/selectu
+      document.addEventListener('focusout', function () {
+        if (!TOS._deferredRender) return;
+        setTimeout(function () {
+          if (!TOS._deferredRender || modalOpenFlag) return;
+          const activeEl = document.activeElement;
+          const isEditing = !!(activeEl && (activeEl.tagName === 'INPUT' || activeEl.tagName === 'TEXTAREA' || activeEl.tagName === 'SELECT'));
+          if (!isEditing) {
+            TOS._deferredRender = false;
+            TOS.renderActiveTab();
+          }
+        }, 0);
+      });
+
       // Automatické odeslání fronty při návratu signálu
       window.addEventListener('online', function () {
         if (TOS._pushRetryTimer) {
@@ -3600,7 +3678,9 @@
           TOS._pushRetryTimer = null;
         }
         TOS._pushRetryCount = 0;
-        if (TOS.state.outbox.length > 0) TOS.pushOutbox(true);
+        if (TOS.state.outbox.length > 0 && TOS.state.settings.apiUrl && TOS.state.settings.apiToken) {
+          TOS.pushOutbox(true, { skipFailed: true });
+        }
       });
 
       // Při odchodu ze stránky ihned zapsat čekající Undo smazání, aby se neztratila při reloadu

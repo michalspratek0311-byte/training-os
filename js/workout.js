@@ -14,13 +14,6 @@
     phaseContextOpen: false
   };
   let resetScrollNextRender = false;
-
-  function centerChipHorizontally(chip) {
-    const strip = chip && chip.closest ? chip.closest('.scroll-strip') : null;
-    if (!strip) return;
-    const targetLeft = chip.offsetLeft - (strip.clientWidth - chip.offsetWidth) / 2;
-    strip.scrollLeft = Math.max(0, targetLeft);
-  }
   /* ==================== RAMP + PAPE ZAHŘÍVÁNÍ (FÁZE A & FÁZE B) ==================== */
 
   function renderPhaseACardHtml(phaseCode) {
@@ -174,10 +167,10 @@
             '<input type="number" step="2.5" min="0" class="wu-weight-input tabular" data-wu-weight="' + TOS.esc(cardKey) + '" value="' + (targetW > 0 ? targetW : '') + '" placeholder="%">' +
           '</label>' +
           (category === 'B'
-            ? '<button type="button" class="chip ' + (daily.papeBEnabled && daily.papeBEnabled[cardKey] ? 'active-gold' : '') + '" style="padding:3px 9px;font-size:11.5px" data-wu-pape-b="' + TOS.esc(cardKey) + '">' + (daily.papeBEnabled && daily.papeBEnabled[cardKey] ? '✓ ' : '+ ') + 'PAPE 90%</button>'
+            ? '<button type="button" class="chip ' + (daily.papeBEnabled && daily.papeBEnabled[cardKey] ? 'active-gold' : '') + '" style="font-size:11.5px" data-wu-pape-b="' + TOS.esc(cardKey) + '">' + (daily.papeBEnabled && daily.papeBEnabled[cardKey] ? '✓ ' : '+ ') + 'PAPE 90%</button>'
             : '') +
           (category === 'D'
-            ? '<button type="button" class="btn btn-sm btn-ghost" style="min-height:26px;padding:2px 8px;font-size:11px" data-wu-opt-d="' + TOS.esc(cardKey) + '">Skrýt</button>'
+            ? '<button type="button" class="btn btn-sm btn-ghost" style="font-size:11px" data-wu-opt-d="' + TOS.esc(cardKey) + '">Skrýt</button>'
             : '') +
         '</div>' +
         '<div data-wu-rows="' + TOS.esc(cardKey) + '">' +
@@ -299,7 +292,7 @@
             (!isTime && isDone
               ? '<button type="button" class="btn btn-sm btn-ghost" data-expand-inline="' + TOS.esc(cardKey) + '">+ Série</button>'
               : (dpTarget && !isDone
-                ? '<button type="button" class="btn btn-sm btn-ghost" data-log-ex="' + TOS.esc(ex.id) + '"' + slotAttr + ' aria-label="Zapsat vlastní sérii" title="Zapsat vlastní sérii" style="min-width:34px;padding:4px 10px;font-size:16px;font-weight:800">+</button>'
+                ? '<button type="button" class="btn btn-sm btn-ghost" data-log-ex="' + TOS.esc(ex.id) + '"' + slotAttr + ' aria-label="Zapsat vlastní sérii" title="Zapsat vlastní sérii" style="min-width:38px;padding:4px 10px;font-size:16px;font-weight:800">+</button>'
                 : '<button type="button" class="btn btn-sm ' + (isDone ? 'btn-ghost' : 'btn-primary') + '" data-log-ex="' + TOS.esc(ex.id) + '"' + slotAttr + '>+ Série</button>')) +
           '</div>'
         ) : (isDone ? (
@@ -335,7 +328,7 @@
       }
       const bw = TOS.getBodyWeightKg();
       const isBwNamed = TOS.isWeightedBodyweightName(ex.name, ex.resistanceType);
-      const isDumbbellOrKb = /(jednoruč|jednoruc|dumbbell|\bdb\b|kettlebell|\bkb\b|ez\s*osa|unilat)/i.test(String(ex.name || ''));
+      const isDumbbellOrKb = TOS.isDumbbellOrKbName(ex.name);
       const showInlinePlates = !isBwNamed && !isDumbbellOrKb && ex.resistanceType === 'Volna_Vaha';
 
       const baseTopW = lastTopToday
@@ -580,7 +573,6 @@
           return false;
         });
 
-        const nextSlot = planSlots[slotIdx + 1] || null;
         html += renderExerciseCardHtml(ex, {
           slot: slot,
           variantsCount: variants.length,
@@ -1268,7 +1260,7 @@
 
     // Odscrollovat aktivní čip fáze F1-F7 vodorovně do středu lišty bez zásahu do vertikálního scrollu
     const activePhaseChip = container.querySelector('.scroll-strip .chip.active[data-phase-idx]');
-    if (activePhaseChip) centerChipHorizontally(activePhaseChip);
+    if (activePhaseChip) TOS.centerChipHorizontally(activePhaseChip);
     if (resetScrollNextRender) {
       resetScrollNextRender = false;
       window.scrollTo({ top: 0, behavior: 'instant' });
@@ -1680,7 +1672,7 @@
           reps: r,
           rir: rir,
           setupNote: ''
-        });
+        }, { skipRender: true });
         const toastMsg = isTime
           ? ('1-tap zapsáno: ' + (w > 0 ? ('+' + w + ' kg × ' + r + ' s') : ('Výdrž ' + r + ' s')) + ' (RIR ' + rir + ')')
           : ('1-tap zapsáno: ' + (w > 0 ? (w + ' kg × ' + r) : ('BW × ' + r)) + ' (RIR ' + rir + ')');
@@ -1696,7 +1688,7 @@
           TOS.state.ui.extraExercisesByPhase[phaseCode] = TOS.state.ui.extraExercisesByPhase[phaseCode].filter(function (id) {
             return id !== exId;
           });
-          TOS.save();
+          TOS.save({ uiOnly: true });
           renderWorkout(container);
           TOS.toast('Přidaný cvik odebrán');
         }
@@ -1930,7 +1922,7 @@
           reps: r,
           rir: rir,
           setupNote: ''
-        });
+        }, { skipRender: true });
         const labelShort = setType === 'Back-off Set' ? 'BO' : 'Top';
         const toastMsg = labelShort + ' zapsáno: ' + (w > 0 ? (w + ' kg × ' + r) : ('BW × ' + r)) + ' (RIR ' + rir + ')';
         TOS.timers.triggerRestOrSuperset(ex, slotId, phaseCode, splitForSet, toastMsg, savedRec, true);

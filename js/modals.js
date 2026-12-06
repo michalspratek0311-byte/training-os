@@ -41,14 +41,14 @@
       '<div class="field"><label>Tréninková fáze</label>' +
         '<div class="row-wrap">' +
           phaseChoices.map(function (pc) {
-            return '<button type="button" class="chip ' + (phaseInit === pc.id ? 'active' : '') + '" style="padding:5px 10px;font-size:12px" data-end-phase="' + pc.id + '">' + pc.lbl + '</button>';
+            return '<button type="button" class="chip ' + (phaseInit === pc.id ? 'active' : '') + '" style="font-size:12px" data-end-phase="' + pc.id + '">' + pc.lbl + '</button>';
           }).join('') +
         '</div>' +
       '</div>' +
       '<div id="end-sport-wrap" class="field" style="' + (isKomp ? 'display:none' : '') + '"><label>Disciplína</label>' +
         '<div class="row-wrap">' +
           sportChoices.map(function (sp) {
-            return '<button type="button" class="chip ' + (sportInit === sp.id ? 'active-gold' : '') + '" style="padding:5px 10px;font-size:12px" data-end-sport="' + TOS.esc(sp.id) + '">' + TOS.esc(sp.label) + '</button>';
+            return '<button type="button" class="chip ' + (sportInit === sp.id ? 'active-gold' : '') + '" style="font-size:12px" data-end-sport="' + TOS.esc(sp.id) + '">' + TOS.esc(sp.label) + '</button>';
           }).join('') +
         '</div>' +
       '</div>' +
@@ -256,7 +256,7 @@
     const bestPR = TOS.getBestPRForMachine(machineKey);
     const bw = TOS.getBodyWeightKg();
     const isBwNamed = TOS.isWeightedBodyweightName(exercise.name, exercise.resistanceType);
-    const isDumbbellOrKb = /(jednoruč|jednoruc|dumbbell|\bdb\b|kettlebell|\bkb\b|ez\s*osa|unilat)/i.test(String(exercise.name || ''));
+    const isDumbbellOrKb = TOS.isDumbbellOrKbName(exercise.name);
     const showPlates = !isBwNamed && !isDumbbellOrKb && exercise.resistanceType === 'Volna_Vaha';
 
     // Propojení živé cílové váhy z RAMP/PAPE panelu do modálu + Série
@@ -645,7 +645,7 @@
         const catSetupEl = bodyEl.querySelector('#m-cat-setup');
         const newCatSetup = catSetupEl ? catSetupEl.value.trim() : (exercise.machineSetup || '');
         if (exercise.id && newCatSetup !== String(exercise.machineSetup || '').trim()) {
-          TOS.updateExerciseSetup(exercise.id, { machineSetup: newCatSetup });
+          TOS.updateExerciseSetup(exercise.id, { machineSetup: newCatSetup }, { skipRender: true });
         }
 
         if (editLog) {
@@ -683,7 +683,7 @@
             reps: r,
             rir: curRir,
             setupNote: setupNote
-          });
+          }, { skipRender: true });
           const startRest = bodyEl.querySelector('#m-start-rest');
           TOS.closeModal();
           const savedMsg = 'Zapsáno: ' + (isTime ? (w > 0 ? ('+' + w + ' kg × ' + r + ' s') : ('Výdrž ' + r + ' s')) : (w > 0 ? (w + ' kg × ' + r) : ('BW × ' + r)));
@@ -746,7 +746,7 @@
       if (TOS.state.ui.extraExercisesByPhase[phaseCode].indexOf(exId) === -1) {
         TOS.state.ui.extraExercisesByPhase[phaseCode].push(exId);
         TOS.state.ui.extraExercisesDate = TOS.todayISO();
-        TOS.save();
+        TOS.save({ uiOnly: true });
       }
     }
 
@@ -996,7 +996,7 @@
           machineSetup: bodyEl.querySelector('#nx-setup').value.trim(),
           biomechanics: bodyEl.querySelector('#nx-bio').value.trim(),
           safetyProtocol: bodyEl.querySelector('#nx-safe').value.trim()
-        });
+        }, { skipRender: true });
         if (typeof onCreated === 'function') onCreated(ex);
         TOS.closeModal();
         TOS.renderActiveTab();
@@ -1302,7 +1302,7 @@
                     '<span>' + TOS.esc(s.perfText) + '</span>' +
                     wArr + rArr + prBadge +
                   '</div>' +
-                  (!s.isTime && s.e1rm > 0 ? '<span class="muted">1RM ' + s.e1rm + '</span>' : '') +
+                  (!s.isTime && s.e1rm > 0 ? '<span class="muted" style="white-space:nowrap;flex-shrink:0">1RM\u00A0' + s.e1rm + '</span>' : '') +
                 '</div>';
               }).join('') +
             '</div>';
@@ -1401,7 +1401,7 @@
         if (finBtn) {
           finBtn.addEventListener('click', function () {
             TOS.state.ui.currentPhaseIdx = nextIdx;
-            TOS.save();
+            TOS.save({ uiOnly: true });
             TOS.closeModal();
             TOS.renderActiveTab();
             TOS.toast('Přepnuto na ' + (nextPhase ? nextPhase.phase : ('F' + (nextIdx + 1))));
