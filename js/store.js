@@ -331,11 +331,23 @@
       const avg28 = baseRows.length > 0
         ? round1(baseRows.reduce(function (s, it) { return s + it.val; }, 0) / baseRows.length)
         : null;
-      const last7 = upto.slice(-7);
+      const last7 = upto.filter(function (it) {
+        const d = daysBetween(it.date, matchObj.date);
+        return d !== null && d >= 0 && d <= 6;
+      });
       const avg7 = last7.length > 0
         ? round1(last7.reduce(function (s, it) { return s + it.val; }, 0) / last7.length)
         : null;
-      return { avg28: avg28, avg7: avg7 };
+      let sd28 = null;
+      if (baseRows.length >= 2) {
+        const meanRaw = baseRows.reduce(function (s, it) { return s + it.val; }, 0) / baseRows.length;
+        const variance = baseRows.reduce(function (s, it) {
+          const diff = it.val - meanRaw;
+          return s + diff * diff;
+        }, 0) / baseRows.length;
+        sd28 = round1(Math.sqrt(variance));
+      }
+      return { avg28: avg28, avg7: avg7, sd28: sd28, count28: in28.length };
     }
 
     const hrvM = pickLatestFresh('hrv', false);
@@ -364,6 +376,7 @@
     const hrvDate = hrvM ? hrvM.date : latestDate;
     const hrv28dAvg = hrvBase.avg28;
     const hrv7dAvg = hrvBase.avg7;
+    const hrv28dSd = hrvBase.sd28;
     const hrvDeltaPct = (hrv !== null && hrv28dAvg > 0) ? round1(((hrv - hrv28dAvg) / hrv28dAvg) * 100) : null;
     const hrv7dDeltaPct = (hrv7dAvg !== null && hrv28dAvg > 0) ? round1(((hrv7dAvg - hrv28dAvg) / hrv28dAvg) * 100) : null;
 
@@ -381,37 +394,63 @@
     const tsb = tsbM ? round1(tsbM.value) : null;
     const rampRate = rampM ? round1(rampM.value) : null;
 
+    const recentSleepRows = sorted.filter(function (r) {
+      const gap = daysBetween(r.date, latestDate);
+      const sh = toOptNum(r.sleepHours);
+      return gap !== null && gap >= 0 && gap <= 3 && sh !== null && sh > 0;
+    });
+    let consecShortSleep = 0;
+    for (let si = recentSleepRows.length - 1; si >= 0; si--) {
+      const sh = toOptNum(recentSleepRows[si].sleepHours);
+      if (sh === null || sh <= 0 || sh >= 6.5) break;
+      if (consecShortSleep > 0) {
+        const stepGap = daysBetween(recentSleepRows[si].date, recentSleepRows[si + 1].date);
+        if (stepGap !== 1) break;
+      }
+      consecShortSleep++;
+    }
+    const hasSleepDebt = consecShortSleep >= 3;
+
+    const useHrvSd = hrv !== null && hrv28dAvg !== null && hrvBase.count28 >= 14 && hrv28dSd !== null;
+    const effHrvSd = useHrvSd ? Math.max(3, hrv28dSd) : null;
+    const modHrv = useHrvSd ? (hrv <= hrv28dAvg - 1.0 * effHrvSd) : (hrvDeltaPct !== null && hrvDeltaPct <= -8);
+    const sharpHrv = useHrvSd ? (hrv <= hrv28dAvg - 1.5 * effHrvSd) : (hrvDeltaPct !== null && hrvDeltaPct <= -14);
+    const dropHrv7d = (useHrvSd && hrv7dAvg !== null) ? (hrv7dAvg <= hrv28dAvg - 0.75 * effHrvSd) : (hrv7dDeltaPct !== null && hrv7dDeltaPct <= -8);
+    const mildHrv = useHrvSd ? (hrv <= hrv28dAvg - 0.5 * effHrvSd) : (hrvDeltaPct !== null && hrvDeltaPct <= -5);
+
     const hasFreshAny = (hrv !== null || rhr !== null || sleepHours !== null || tsb !== null);
-    const modHrv = hrvDeltaPct !== null && hrvDeltaPct <= -8;
     const modRhr = rhrDeltaBpm !== null && rhrDeltaBpm >= 4;
     const modSleep = sleepHours !== null && sleepHours > 0 && sleepHours < 6.0;
     const modTsb = tsb !== null && tsb <= -12;
-    const moderateCount = (modHrv ? 1 : 0) + (modRhr ? 1 : 0) + (modSleep ? 1 : 0) + (modTsb ? 1 : 0);
+    const moderateCount = (modHrv ? 1 : 0) + (modRhr ? 1 : 0) + (modSleep ? 1 : 0) + (hasSleepDebt ? 1 : 0) + (modTsb ? 1 : 0);
     const hasConfirming = (rhrDeltaBpm !== null && rhrDeltaBpm >= 3) || (sleepHours !== null && sleepHours > 0 && sleepHours < 6.5) || (tsb !== null && tsb <= -12);
 
     const isRed = (tsb !== null && tsb <= -20) ||
-      (hrv7dDeltaPct !== null && hrv7dDeltaPct <= -8) ||
-      (hrvDeltaPct !== null && hrvDeltaPct <= -14 && hasConfirming) ||
+      dropHrv7d ||
+      (sharpHrv && hasConfirming) ||
       moderateCount >= 2;
     const isAmber = !isRed && (
-      (hrvDeltaPct !== null && hrvDeltaPct <= -14) ||
+      sharpHrv ||
       moderateCount >= 1 ||
-      (hrvDeltaPct !== null && hrvDeltaPct <= -5 && sleepHours !== null && sleepHours > 0 && sleepHours < 6.5)
+      (mildHrv && sleepHours !== null && sleepHours > 0 && sleepHours < 6.5)
     );
     const cnsStatus = isRed ? 'red' : (isAmber ? 'amber' : (hasFreshAny ? 'green' : 'neutral'));
 
     const cnsReasons = [];
     if (isRed || isAmber) {
-      if (hrvDeltaPct !== null && (hrvDeltaPct <= -8 || (hrvDeltaPct <= -5 && sleepHours !== null && sleepHours > 0 && sleepHours < 6.5))) {
+      if (hrvDeltaPct !== null && (modHrv || (mildHrv && sleepHours !== null && sleepHours > 0 && sleepHours < 6.5))) {
         cnsReasons.push('HRV −' + Math.round(Math.abs(hrvDeltaPct)) + ' % vs 28d Ø');
       }
-      if (hrv7dDeltaPct !== null && hrv7dDeltaPct <= -8) {
+      if (dropHrv7d && hrv7dDeltaPct !== null) {
         cnsReasons.push('7d HRV −' + Math.round(Math.abs(hrv7dDeltaPct)) + ' %');
       }
-      if (rhrDeltaBpm !== null && (rhrDeltaBpm >= 4 || (rhrDeltaBpm >= 3 && hrvDeltaPct !== null && hrvDeltaPct <= -14))) {
+      if (rhrDeltaBpm !== null && (rhrDeltaBpm >= 4 || (rhrDeltaBpm >= 3 && sharpHrv))) {
         cnsReasons.push('RHR +' + String(round1(rhrDeltaBpm)).replace('.', ',') + ' t/m');
       }
-      if (sleepHours !== null && sleepHours > 0 && (sleepHours < 6.0 || (sleepHours < 6.5 && hrvDeltaPct !== null && hrvDeltaPct <= -5))) {
+      if (hasSleepDebt) {
+        cnsReasons.push('Spánkový dluh (3+ noci < 6,5 h)');
+      }
+      if (sleepHours !== null && sleepHours > 0 && (sleepHours < 6.0 || (sleepHours < 6.5 && mildHrv))) {
         cnsReasons.push('Spánek ' + String(round1(sleepHours)).replace('.', ',') + ' h');
       }
       if (tsb !== null && tsb <= -12) {
@@ -425,6 +464,7 @@
       hrv: hrv,
       hrv7dAvg: hrv7dAvg,
       hrv28dAvg: hrv28dAvg,
+      hrv28dSd: hrv28dSd,
       hrvDeltaPct: hrvDeltaPct,
       hrv7dDeltaPct: hrv7dDeltaPct,
       rhr: rhr,
@@ -432,6 +472,7 @@
       rhrDeltaBpm: rhrDeltaBpm,
       sleepHours: sleepHours,
       sleepScore: sleepScore,
+      sleepDebt: hasSleepDebt,
       weight: weight,
       ctl: ctl,
       atl: atl,
@@ -652,7 +693,8 @@
     const r = Math.max(0, toNum(reps));
     if (w <= 0 || r <= 0) return 0;
     if (r === 1) return round1(w);
-    return round1(w * (1 + r / 30));
+    const effReps = Math.min(r, 15);
+    return round1(w * (1 + effReps / 30));
   }
 
   function calcTonnage(weight, reps) {
@@ -795,7 +837,7 @@
     const rawEf = toOptNum(a.ef);
     const ef = rawEf !== null && rawEf > 0
       ? round2(rawEf)
-      : ((avgWatts > 0 && avgHr > 0) ? round2(avgWatts / avgHr) : ((npWatts > 0 && avgHr > 0) ? round2(npWatts / avgHr) : 0));
+      : ((npWatts > 0 && avgHr > 0) ? round2(npWatts / avgHr) : ((avgWatts > 0 && avgHr > 0) ? round2(avgWatts / avgHr) : 0));
 
     return {
       durationMin: durationMin,
@@ -814,15 +856,11 @@
     };
   }
 
-  function computeActivityEf(act, powerMode) {
+  function computeActivityEf(act) {
     const m = parseEnduranceMetrics(act);
     if (m.avgHr <= 0) return 0;
-    if (powerMode === 'np') {
-      const p = m.npWatts > 0 ? m.npWatts : m.avgWatts;
-      return p > 0 ? round2(p / m.avgHr) : 0;
-    }
-    const pAvg = m.avgWatts > 0 ? m.avgWatts : m.npWatts;
-    return pAvg > 0 ? round2(pAvg / m.avgHr) : 0;
+    const p = m.npWatts > 0 ? m.npWatts : m.avgWatts;
+    return p > 0 ? round2(p / m.avgHr) : 0;
   }
 
   function renderActivityMetricPills(act) {
@@ -1427,7 +1465,7 @@
       const prevW = Math.max(0, toNum(lastTop.weight));
       const prevR = Math.max(1, Math.round(toNum(lastTop.reps)));
       const prevRirRaw = lastTop.rir !== undefined && lastTop.rir !== '' ? parseInt(String(lastTop.rir), 10) : NaN;
-      const overshotFailure = !isNaN(prevRirRaw) && prevRirRaw === 0 && targetRirNum >= 1;
+      const overshotFailure = !isNaN(prevRirRaw) && prevRirRaw < targetRirNum;
 
       if (isTimeBased) {
         if (readiness === 'high' || readiness === 'mild') {
@@ -1461,14 +1499,27 @@
       }
 
       if (readiness === 'high') {
+        const step = prevW < 25 ? 1.25 : 2.5;
+        const reducedW = prevW >= 10 ? Math.max(0, Math.round((prevW * 0.95) / step) * step) : 0;
+        if (prevW >= 10 && reducedW > 0 && reducedW < prevW) {
+          const autoReps = Math.max(minReps, prevR - 1);
+          return {
+            weight: reducedW,
+            reps: autoReps,
+            rir: '2',
+            mode: 'maintain',
+            label: 'Autoregulace ' + reducedW + ' kg × ' + autoReps + ' (−5 %, RIR 2)'
+          };
+        }
+        const autoBwReps = Math.max(minReps, prevR - 2);
         return {
           weight: prevW,
-          reps: Math.min(prevR, minReps),
+          reps: autoBwReps,
           rir: '2',
           mode: 'maintain',
           label: prevW > 0
-            ? ('Udržet ' + prevW + ' kg × ' + Math.min(prevR, minReps) + ' (RIR 2)')
-            : ('Udržet BW × ' + Math.min(prevR, minReps) + ' (RIR 2)')
+            ? ('Autoregulace ' + prevW + ' kg × ' + autoBwReps + ' (RIR 2)')
+            : ('Autoregulace BW × ' + autoBwReps + ' (RIR 2)')
         };
       }
 
@@ -2320,15 +2371,18 @@
         if (String(l.readiness || '').toLowerCase() === 'high') return;
         if (!l.date || !(l.score > 0)) return;
         const rirRaw = l.rir;
-        const rirNum = (rirRaw !== '' && rirRaw !== null && rirRaw !== undefined)
-          ? Math.max(0, Math.min(3, Math.round(toNum(rirRaw))))
-          : 0;
-        const metric = l.isTime
-          ? l.score
-          : (l.effectiveWeight > 0 ? calcE1RM(l.effectiveWeight, l.reps + rirNum) : (l.reps + rirNum));
+        const parsedRir = (rirRaw !== '' && rirRaw !== null && rirRaw !== undefined) ? parseFloat(String(rirRaw).replace(',', '.')) : NaN;
+        const hasRir = !isNaN(parsedRir);
+        const rirNum = hasRir ? Math.max(0, Math.min(3, Math.round(parsedRir))) : 0;
+        const rawScore = l.score;
+        const rirScore = (hasRir && !l.isTime)
+          ? (l.effectiveWeight > 0 ? calcE1RM(l.effectiveWeight, l.reps + rirNum) : (l.reps + rirNum))
+          : rawScore;
         const cur = dailyBest[l.date];
-        if (!cur || metric > cur.score) {
-          dailyBest[l.date] = { date: l.date, score: metric, weight: l.weight, reps: l.reps, isTime: !!l.isTime };
+        const cmpVal = (cur && cur.hasRir && hasRir) ? rirScore : rawScore;
+        const curCmp = cur ? ((cur.hasRir && hasRir) ? cur.rirScore : cur.rawScore) : -1;
+        if (!cur || cmpVal > curCmp) {
+          dailyBest[l.date] = { date: l.date, rawScore: rawScore, rirScore: rirScore, hasRir: hasRir, weight: l.weight, reps: l.reps, isTime: !!l.isTime };
         }
       });
       const days = Object.values(dailyBest).sort(function (a, b) {
@@ -2341,19 +2395,27 @@
       };
       if (days.length < 4) return cacheResult({ isPlateau: false, count: 0 });
       const last3 = days.slice(-3);
-      const earlier = days.slice(0, -3);
+      const earlierAll = days.slice(0, -3);
+      const firstLast3Date = last3[0].date;
+      const in60 = earlierAll.filter(function (d) {
+        const gap = daysBetween(d.date, firstLast3Date);
+        return gap !== null && gap >= 1 && gap <= 60;
+      });
+      const earlier = (in60.length > 0 ? in60 : earlierAll).slice(-5);
       if (last3.some(function (d) { return d.isTime; })) {
         const last3MaxW = last3.reduce(function (m, d) { return Math.max(m, d.weight || 0); }, 0);
         const earlierMaxW = earlier.reduce(function (m, d) { return Math.max(m, d.weight || 0); }, 0);
         if (last3MaxW > earlierMaxW) return cacheResult({ isPlateau: false, count: 0 });
       }
-      const earlierMaxScore = earlier.reduce(function (m, d) { return Math.max(m, d.score); }, 0);
+      const useRirMetric = last3.every(function (d) { return d.hasRir; }) && earlier.every(function (d) { return d.hasRir; });
+      const scoreOf = function (d) { return useRirMetric ? d.rirScore : d.rawScore; };
+      const earlierMaxScore = earlier.reduce(function (m, d) { return Math.max(m, scoreOf(d)); }, 0);
 
       const brokeThrough = last3.some(function (d) {
-        return d.score > earlierMaxScore;
+        return scoreOf(d) > earlierMaxScore;
       });
       // Rozlišit návrat po deloadu (postupný růst 80 -> 85 -> 90) od oscilace (100x7 -> 100x6 -> 100x7)
-      const strictlyRising = last3[2].score > last3[0].score && last3[2].score >= last3[1].score && last3[1].score >= last3[0].score;
+      const strictlyRising = scoreOf(last3[2]) > scoreOf(last3[0]) && scoreOf(last3[2]) >= scoreOf(last3[1]) && scoreOf(last3[1]) >= scoreOf(last3[0]);
       return cacheResult((brokeThrough || strictlyRising) ? { isPlateau: false, count: 0 } : { isPlateau: true, count: 3 });
     },
 
@@ -2394,19 +2456,23 @@
         const m = parseEnduranceMetrics(a);
         const z5Val = m.z5Min || 0;
         const sport = resolveActivitySport(a);
+        if (t.indexOf('z2') !== -1 || ph === 'F2') {
+          if (a.date > lastZ2Date) lastZ2Date = a.date;
+        }
         if (t.indexOf('vo2') !== -1 || ph === 'F4' || z5Val >= 2) {
           if (a.date > lastVo2Date) lastVo2Date = a.date;
           if (a.date >= lastLowerDate) {
             lastLowerDate = a.date;
             lastLowerSource = ph === 'F4' ? 'F4 VO2max' : 'VO2max / Z5+';
           }
-        } else if ((sport === 'run' || sport === 'ski' || sport === 'hike') && (m.durationMin >= 60 || m.load >= 65)) {
+        } else if (
+          ((sport === 'run' || sport === 'ski' || sport === 'hike') && (m.durationMin >= 60 || m.load >= 65)) ||
+          (sport === 'ride' && (m.durationMin >= 75 || m.load >= 65))
+        ) {
           if (a.date > lastLowerDate || (a.date === lastLowerDate && !lastLowerSource)) {
             lastLowerDate = a.date;
             lastLowerSource = m.sport + (m.durationMin > 0 ? (' ' + m.durationMin + ' min') : '');
           }
-        } else if (t.indexOf('z2') !== -1 || ph === 'F2') {
-          if (a.date > lastZ2Date) lastZ2Date = a.date;
         }
       });
 
@@ -2528,7 +2594,10 @@
       const weight = Math.max(0, toNum(payload.weight));
       const reps = Math.max(1, Math.round(toNum(payload.reps)));
       const isTime = String(payload.metricType || '').toLowerCase() === 'time' || isTimeExercise(cat || payload, null);
-      const e1rm = isTime ? 0 : calcE1RM(weight, reps);
+      const bw = this.getBodyWeightKg();
+      const usesBW = !isTime && isWeightedBodyweightName(exName, resType) && bw > 0;
+      const effW = usesBW ? round1(bw + weight) : weight;
+      const e1rm = isTime ? 0 : calcE1RM(effW, reps);
       const tonnage = isTime ? 0 : calcTonnage(weight, reps);
       const dateStr = payload.date || todayISO();
 
@@ -2650,7 +2719,12 @@
       const catRec = this.getCatalogById(rec.exerciseId);
       const isTimeRec = String(rec.metricType || '').toLowerCase() === 'time' || isTimeExercise(catRec || rec, null);
       rec.metricType = isTimeRec ? 'time' : 'reps';
-      rec.e1rm = isTimeRec ? 0 : calcE1RM(rec.weight, rec.reps);
+      const bwRec = this.getBodyWeightKg();
+      const exNameRec = rec.exerciseName || (catRec ? catRec.name : '') || '';
+      const resTypeRec = rec.resistanceType || (catRec ? catRec.resistanceType : '') || '';
+      const usesBWRec = !isTimeRec && isWeightedBodyweightName(exNameRec, resTypeRec) && bwRec > 0;
+      const effWRec = usesBWRec ? round1(bwRec + rec.weight) : rec.weight;
+      rec.e1rm = isTimeRec ? 0 : calcE1RM(effWRec, rec.reps);
       rec.tonnage = isTimeRec ? 0 : calcTonnage(rec.weight, rec.reps);
 
       this.enqueue({
@@ -2906,9 +2980,10 @@
       const wVal = toOptNum(payload.avgWatts);
       const npVal = toOptNum(payload.npWatts);
       const decVal = toOptNum(payload.decouplingPct);
+      const efPower = (npVal && npVal > 0) ? npVal : ((wVal && wVal > 0) ? wVal : 0);
       const efVal = toOptNum(payload.ef) !== null
         ? round2(toOptNum(payload.ef))
-        : ((wVal && wVal > 0 && hrVal && hrVal > 0) ? round2(wVal / hrVal) : null);
+        : ((efPower > 0 && hrVal && hrVal > 0) ? round2(efPower / hrVal) : null);
 
       const item = {
         id: payload.id || uid('act'),
@@ -3012,7 +3087,7 @@
         const ef = toOptNum(patch.ef);
         rec.ef = ef !== null && ef > 0 ? round2(ef) : null;
       } else if (patch.avgWatts !== undefined || patch.npWatts !== undefined || patch.avgHr !== undefined) {
-        const pWatts = rec.avgWatts > 0 ? rec.avgWatts : (rec.npWatts > 0 ? rec.npWatts : 0);
+        const pWatts = rec.npWatts > 0 ? rec.npWatts : (rec.avgWatts > 0 ? rec.avgWatts : 0);
         if (pWatts > 0 && rec.avgHr > 0) {
           rec.ef = round2(pWatts / rec.avgHr);
         } else {

@@ -193,7 +193,7 @@
         { pct: 45, reps: '8', restSec: 60, tag: 'Dráha', isPape: false },
         { pct: 65, reps: '5', restSec: 90, tag: 'Rychlost', isPape: false },
         { pct: 80, reps: '2–3', restSec: 120, tag: 'Napětí', isPape: false },
-        { pct: 92, reps: '1', restSec: 150, tag: 'PAPE', isPape: true }
+        { pct: 92, reps: '1', restSec: 150, tag: 'Primer / PAPE', isPape: true }
       ];
     } else if (cat === 'B') {
       template = [
@@ -201,7 +201,7 @@
         { pct: 80, reps: '2–3', restSec: 105, tag: 'Napětí', isPape: false }
       ];
       if (includePapeB) {
-        template.push({ pct: 90, reps: '1', restSec: 120, tag: 'PAPE', isPape: true });
+        template.push({ pct: 90, reps: '1', restSec: 120, tag: 'Primer / PAPE', isPape: true });
       }
     } else if (cat === 'C') {
       template = [
@@ -265,7 +265,7 @@
           reps: '1',
           restSec: papeRest,
           restLabel: formatRestLabel(papeRest),
-          tag: 'PAPE',
+          tag: 'Primer / PAPE',
           isPape: true
         });
       }
@@ -331,6 +331,9 @@
     if (!s1 || !s2) return false;
     if (s1.exerciseId && s2.exerciseId && s1.exerciseId !== s2.exerciseId) return false;
     if (s1.setType && s1.setType !== 'Top Set') return false;
+    const hasRir1 = s1.rir !== '' && s1.rir !== null && s1.rir !== undefined && !isNaN(parseFloat(String(s1.rir).replace(',', '.')));
+    const hasRir2 = s2.rir !== '' && s2.rir !== null && s2.rir !== undefined && !isNaN(parseFloat(String(s2.rir).replace(',', '.')));
+    if (hasRir1 && hasRir2 && TOS.toNum(s2.rir) < TOS.toNum(s1.rir)) return false;
     const w1 = s1.effectiveWeight || s1.weight || 0;
     const w2 = s2.effectiveWeight || s2.weight || 0;
     const e1 = s1.e1rm || 0;

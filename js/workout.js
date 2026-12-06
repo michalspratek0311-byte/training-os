@@ -650,23 +650,6 @@
       html += '<button type="button" id="btn-finish-workout" class="btn btn-green btn-block" style="margin-bottom:12px">✓ Dokončit trénink (' + phaseCode + ')</button>';
     }
 
-    const planList = (TOS.state.data.planStrength && TOS.state.data.planStrength[phaseCode]) || [];
-    if (planList.length > 0) {
-      html +=
-        '<div class="card">' +
-          '<details><summary>Referenční šablona z listu ' + phaseCode + ' (' + planList.length + ' vzorů)</summary>' +
-          '<div style="margin-top:8px">' +
-            planList.map(function (p) {
-              return '<div style="padding:7px 0;border-bottom:1px solid var(--border)">' +
-                '<div class="small muted">' + TOS.esc(p.pattern) + ' • ' + TOS.esc(p.sets) + '×' + TOS.esc(p.reps) + ' (' + TOS.esc(p.intensity) + ')</div>' +
-                '<div style="font-weight:600">' + TOS.esc(p.name) + '</div>' +
-                (p.note ? '<div class="small muted" style="margin-top:2px">' + TOS.esc(p.note) + '</div>' : '') +
-              '</div>';
-            }).join('') +
-          '</div></details>' +
-        '</div>';
-    }
-
     return html;
   }
 
@@ -1149,7 +1132,6 @@
             '<span style="min-width:0;flex:1 1 180px">Naposledy: <strong>' + TOS.esc(suggestion.lastLabel) + '</strong> (' + whenTxt + ') → na řadě <strong>F' + (suggestion.nextPhaseIdx + 1) + '</strong></span>' +
             '<div class="row" style="gap:6px;flex-shrink:0">' +
               '<button type="button" class="btn btn-sm btn-primary" id="btn-accept-sug">Přepnout</button>' +
-              '<button type="button" class="btn btn-sm btn-ghost" id="btn-skip-sug" title="Přeskočit F' + (suggestion.nextPhaseIdx + 1) + ' tento týden">Přeskočit →</button>' +
             '</div>' +
           '</div>';
       }
@@ -1383,29 +1365,6 @@
         TOS.save({ uiOnly: true });
         resetScrollNextRender = true;
         renderWorkout(container);
-      });
-    }
-
-    const sugSkipBtn = container.querySelector('#btn-skip-sug');
-    if (sugSkipBtn && suggestion) {
-      sugSkipBtn.addEventListener('click', function () {
-        const sugIdx = suggestion.nextPhaseIdx;
-        const sugCode = 'F' + (sugIdx + 1);
-        TOS.skipPhaseThisWeek(sugCode);
-        const newSug = TOS.getSuggestedNextPhase();
-        TOS.state.ui.currentPhaseIdx = newSug ? newSug.nextPhaseIdx : nextNonSkippedPhaseIdx(sugIdx);
-        TOS.save({ uiOnly: true });
-        resetScrollNextRender = true;
-        renderWorkout(container);
-        TOS.toast('Fáze ' + sugCode + ' přeskočena tento týden', 4500, {
-          label: 'Vrátit',
-          onClick: function () {
-            TOS.unskipPhaseThisWeek(sugCode);
-            TOS.state.ui.currentPhaseIdx = sugIdx;
-            TOS.save({ uiOnly: true });
-            TOS.renderActiveTab();
-          }
-        });
       });
     }
 

@@ -111,11 +111,6 @@
       const meta = TOS.getSportMeta(code);
       return meta && meta.bodyMapCoeffs ? meta.bodyMapCoeffs : null;
     }
-    const hay = (String(act.type || '') + ' ' + String(act.sport || '') + ' ' + String(act.detail || '')).toLowerCase();
-    if (/(swim|plav)/.test(hay)) return { lats: 0.75, front_delts: 0.65, triceps: 0.4 };
-    if (/(run|běh|beh)/.test(hay)) return { calves: 0.9, quads: 0.65, hamstrings: 0.6, glutes: 0.5, tibialis: 0.5 };
-    if (/(hike|ski|turist|lyž|lyz|chůz|chuz|walk)/.test(hay)) return { quads: 0.85, glutes: 0.65, calves: 0.6, hamstrings: 0.45 };
-    if (/(ride|kolo|cycl|zwift|airbike|trenaž|trenaz|z2|vo2|flush|endurance)/.test(hay)) return { quads: 1.0, glutes: 0.45, calves: 0.35 };
     return null;
   }
 
@@ -139,6 +134,8 @@
         label: ZONES[zid].label,
         side: ZONES[zid].side,
         score: 0,
+        strengthScore: 0,
+        enduranceScore: 0,
         directScore: 0,
         directSets: 0,
         indirectSets: 0,
@@ -158,6 +155,7 @@
         const c = coeffs[zid];
         const contrib = c * rw;
         heat[zid].score += contrib;
+        heat[zid].strengthScore += contrib;
         if (c >= 0.75) {
           heat[zid].directSets += 1;
           heat[zid].directScore += contrib;
@@ -196,7 +194,7 @@
           if (!heat[zid]) return;
           const contrib = coeffs[zid] * scale;
           heat[zid].score += contrib;
-          heat[zid].indirectSets += contrib;
+          heat[zid].enduranceScore += contrib;
           heat[zid].hasEnduranceContrib = true;
 
           const key = 'end:' + sportCode + ':' + actLabel;
@@ -210,6 +208,8 @@
 
     Object.keys(heat).forEach(function (zid) {
       heat[zid].score = Math.round(heat[zid].score * 10) / 10;
+      heat[zid].strengthScore = Math.round(heat[zid].strengthScore * 10) / 10;
+      heat[zid].enduranceScore = Math.round(heat[zid].enduranceScore * 10) / 10;
       heat[zid].directScore = Math.round(heat[zid].directScore * 10) / 10;
       heat[zid].indirectSets = Math.round(heat[zid].indirectSets * 10) / 10;
     });
@@ -301,9 +301,16 @@
       parts.push('přímé ' + fmtCZ(z.directScore) + ' (' + z.directSets + ' sér.)');
     }
     if (z.indirectSets > 0) {
-      parts.push((z.hasEnduranceContrib ? 'nepřímé/vytrvalost ' : 'nepřímé ') + fmtCZ(z.indirectSets));
+      parts.push('nepřímé ' + fmtCZ(z.indirectSets));
     }
-    const summary = fmtCZ(z.score) + ' ef. sér.' + (parts.length ? (' • ' + parts.join(' + ')) : '');
+    let summary;
+    if (z.hasEnduranceContrib) {
+      const strVal = z.strengthScore !== undefined ? z.strengthScore : Math.max(0, Math.round((z.score - (z.enduranceScore || 0)) * 10) / 10);
+      const endVal = z.enduranceScore || 0;
+      summary = fmtCZ(strVal) + ' ef. sér. + ' + fmtCZ(endVal) + ' kardio' + (parts.length ? (' • ' + parts.join(' + ')) : '');
+    } else {
+      summary = fmtCZ(z.score) + ' ef. sér.' + (parts.length ? (' • ' + parts.join(' + ')) : '');
+    }
 
     const sportIcons = { ride: '🚴 ', airbike: '🚴 ', run: '🏃 ', hike: '🥾 ', ski: '⛷️ ', swim: '🏊 ', racket: '🏸 ', other: '🏅 ' };
     const listHtml = contribs.map(function (c) {
@@ -344,17 +351,8 @@
 
     let quickChipsHtml = '';
     if (showChips && heatMap) {
-      const chipSeen = {};
-      const activeZids = Object.keys(heatMap)
-        .filter(function (zid) { return heatMap[zid] && heatMap[zid].score > 0; })
-        .sort(function (a, b) { return (heatMap[b].score || 0) - (heatMap[a].score || 0); });
-      const smallZids = ['tibialis', 'adductors', 'forearms', 'calves'];
-      const chipZids = [];
-      activeZids.concat(smallZids).forEach(function (zid) {
-        if (!chipSeen[zid] && heatMap[zid]) {
-          chipSeen[zid] = true;
-          chipZids.push(zid);
-        }
+      const chipZids = ['tibialis', 'adductors', 'forearms', 'calves'].filter(function (zid) {
+        return !!heatMap[zid];
       });
       if (chipZids.length) {
         quickChipsHtml = '<div class="bm-quick-chips">' + chipZids.map(function (zid) {

@@ -1663,6 +1663,10 @@ details[open] > summary::before {
   background: var(--green);
   height: 100%;
 }
+.pol-mid {
+  background: var(--gold);
+  height: 100%;
+}
 .pol-high {
   background: #f97316;
   height: 100%;

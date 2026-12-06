@@ -21,8 +21,14 @@
 
     const dateVal = editAct ? editAct.date : (o.date || TOS.todayISO());
     const durInit = parsed && parsed.durationMin ? parsed.durationMin : (o.durationMin || (phaseInit === 'F7' ? 15 : 60));
-    const wattsInit = parsed && parsed.avgWatts ? parsed.avgWatts : (o.avgWatts || '');
-    const hrInit = parsed && parsed.avgHr ? parsed.avgHr : (o.avgHr || '');
+    const origAvgWatts = (editAct && parsed && parsed.avgWatts) ? parsed.avgWatts : 0;
+    const origAvgHr = (editAct && parsed && parsed.avgHr) ? parsed.avgHr : 0;
+    const origNpWatts = (editAct && parsed && parsed.npWatts) ? parsed.npWatts : 0;
+    const origEf = (editAct && editAct.ef !== undefined && editAct.ef !== null && editAct.ef !== '' && TOS.toNum(editAct.ef) > 0)
+      ? TOS.round2(TOS.toNum(editAct.ef))
+      : null;
+    const wattsInit = origAvgWatts || (o.avgWatts || '');
+    const hrInit = origAvgHr || (o.avgHr || '');
     const noteInit = editAct ? (editAct.note || '') : (o.note || '');
     const detailBase = editAct ? (editAct.detail || '') : (o.detail || (phaseInit === 'F7' ? 'F7 15min dekomprese' : (phaseInit + ' ' + TOS.getSportMeta(sportInit).label)));
     const isKomp = phaseInit === 'F7';
@@ -114,8 +120,16 @@
           ? '<span style="color:var(--gold);font-weight:700">⚠ Tep nad VT1 (' + TOS.state.settings.vt1 + ' t/m)</span>'
           : '';
         if (wantsWatts && w > 0 && hr > 0) {
-          const ef = TOS.round2(w / hr);
-          efEl.innerHTML = 'Aerobní efektivita (EF): <strong>' + ef + ' W/t/m</strong>' + (vt1Warn ? (' • ' + vt1Warn) : '');
+          let ef = TOS.round2(w / hr);
+          let npNote = '';
+          if (editAct && w === origAvgWatts && hr === origAvgHr && origEf !== null) {
+            ef = origEf;
+            if (origNpWatts > 0) npNote = ' (NP ' + origNpWatts + ' W)';
+          } else if (editAct && w === origAvgWatts && origNpWatts > 0) {
+            ef = TOS.round2(origNpWatts / hr);
+            npNote = ' (NP ' + origNpWatts + ' W)';
+          }
+          efEl.innerHTML = 'Aerobní efektivita (EF): <strong>' + ef + ' W/t/m</strong>' + TOS.esc(npNote) + (vt1Warn ? (' • ' + vt1Warn) : '');
         } else if (vt1Warn) {
           efEl.innerHTML = vt1Warn;
         } else if (wantsWatts) {
@@ -189,8 +203,21 @@
           if (loadMatch) parts.push(loadMatch[0]);
         }
         const valueStr = parts.join(' | ');
-        const effW = (wantsWatts && w > 0) ? w : ((wantsWatts && editAct && editAct.npWatts > 0) ? editAct.npWatts : 0);
-        const efVal = (effW > 0 && hr > 0) ? TOS.round2(effW / hr) : null;
+        const wattsChanged = !editAct || (w !== origAvgWatts);
+        const hrChanged = !editAct || (hr !== origAvgHr);
+        let efVal = null;
+        if (wantsWatts) {
+          if (editAct && !wattsChanged && !hrChanged) {
+            efVal = origEf !== null
+              ? origEf
+              : ((origNpWatts > 0 && hr > 0) ? TOS.round2(origNpWatts / hr) : ((w > 0 && hr > 0) ? TOS.round2(w / hr) : null));
+          } else if (editAct && !wattsChanged && origNpWatts > 0) {
+            efVal = hr > 0 ? TOS.round2(origNpWatts / hr) : null;
+          } else {
+            const effW = w > 0 ? w : ((editAct && origNpWatts > 0) ? origNpWatts : 0);
+            efVal = (effW > 0 && hr > 0) ? TOS.round2(effW / hr) : null;
+          }
+        }
         const chosenDate = bodyEl.querySelector('#end-date').value || TOS.todayISO();
 
         const payload = {
@@ -205,7 +232,7 @@
           avgWatts: (wantsWatts && w > 0) ? w : null,
           ef: efVal
         };
-        if (!wantsWatts) {
+        if (!wantsWatts || (editAct && wattsChanged && origNpWatts > 0)) {
           payload.npWatts = null;
         }
 

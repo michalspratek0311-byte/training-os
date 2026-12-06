@@ -5,7 +5,7 @@
   'use strict';
 
   const local = {
-    analyticsSub: 'strength', // strength | endurance | stats | pr | zones
+    analyticsSub: 'strength', // strength | endurance | stats | pr
     gymFilter: 'active',      // 'active' | 'all' | 'free' | '<gymId>'
     selectedMachineKey: '',
     machineSort: 'muscle',    // 'muscle' | 'recent'
@@ -16,10 +16,9 @@
     vo2Scope: 'f4',           // 'f4' | 'all'
     selectedEfIdx: -1,
     efPhaseFilter: 'z2',      // 'z2' (výchozí) | 'vo2' | 'all'
-    efPowerMode: 'avg',       // 'avg' (výchozí) | 'np'
     efMin30: true,            // výchozí zapnuto (jen >= 30 min)
-    endVolMode: 'plan',       // 'plan' (výchozí F2/F4/F5) | 'all' (vč. Extra)
-    endHistFilter: 'all',     // 'all' | 'plan' | 'extra'
+    endScope: 'plan',         // 'plan' (výchozí F2/F4/F5) | 'all' (vč. Extra)
+    endHistOnlyExtra: false,
     selectedHrvIdx: -1,
     selectedTsbIdx: -1,
     selectedWeightIdx: -1,
@@ -215,7 +214,7 @@
 
   /* ==================== INTERAKTIVNÍ SVG GRAF AEROBNÍ EFEKTIVITY (EF = W/HR) ==================== */
 
-  function buildEfSVG(points, selectedIdx, powerMode) {
+  function buildEfSVG(points, selectedIdx) {
     const W = 420;
     const H = 185;
     const padL = 38;
@@ -297,11 +296,9 @@
     const sel = points[activeIdx];
     let tip = '';
     if (sel) {
-      const powerText = powerMode === 'np'
-        ? (sel.npWatts > 0
-          ? ('NP ' + sel.npWatts + ' W' + (sel.avgWatts > 0 ? (' / Avg ' + sel.avgWatts + ' W') : ''))
-          : (sel.avgWatts + ' W (Avg, bez NP)'))
-        : (sel.avgWatts + ' W');
+      const powerText = sel.npWatts > 0
+        ? ('NP ' + sel.npWatts + ' W' + (sel.avgWatts > 0 && sel.avgWatts !== sel.npWatts ? (' / Avg ' + sel.avgWatts + ' W') : ''))
+        : ('Avg ' + sel.avgWatts + ' W');
       const driftText = sel.decouplingPct !== null ? (' • Drift ' + sel.decouplingPct.toFixed(1) + ' %') : '';
       tip = '<div class="chart-tooltip tabular">' +
         '<span><strong>' + TOS.formatDateCZ(sel.date) + '</strong> • ' + TOS.esc(sel.detail || sel.type) + '</span>' +
@@ -529,7 +526,7 @@
 
     const volActs = acts.filter(function (a) {
       if (a.sportCode === 'kompenzace' || String(a.phase || '').toUpperCase() === 'F7') return false;
-      if (local.endVolMode === 'plan' && TOS.isExtraActivity(a)) return false;
+      if (local.endScope === 'plan' && TOS.isExtraActivity(a)) return false;
       return true;
     });
 
@@ -557,7 +554,7 @@
       if (local.efPhaseFilter === 'vo2' && a.bucket !== 'vo2') return false;
       return true;
     }).map(function (a) {
-      return Object.assign({}, a, { efVal: TOS.computeActivityEf(a, local.efPowerMode) });
+      return Object.assign({}, a, { efVal: TOS.computeActivityEf(a) });
     }).filter(function (a) { return a.efVal > 0; });
 
     const latestEf = filteredEf.length ? filteredEf[filteredEf.length - 1].efVal : 0;
@@ -598,7 +595,7 @@
       '<div class="card">' +
         '<div class="row-between" style="margin-bottom:8px">' +
           '<h3 class="card-title">Aerobní efektivita (EF)</h3>' +
-          '<span class="badge badge-green">' + (local.efPowerMode === 'np' ? 'NP / HR' : 'Avg W / HR') + '</span>' +
+          '<span class="badge badge-green">NP / HR</span>' +
         '</div>' +
         '<div class="scroll-strip" style="margin-bottom:6px">' +
           [{ id: 'z2', lbl: 'Z2 (F2)' }, { id: 'vo2', lbl: 'VO2max / Tempo (F4)' }, { id: 'all', lbl: 'Vše s watty' }].map(function (f) {
@@ -606,8 +603,6 @@
           }).join('') +
         '</div>' +
         '<div class="row-wrap" style="margin-bottom:10px">' +
-          '<button type="button" class="chip ' + (local.efPowerMode === 'avg' ? 'active-gold' : '') + '" style="font-size:12px" data-ef-pmode="avg">Avg W / HR</button>' +
-          '<button type="button" class="chip ' + (local.efPowerMode === 'np' ? 'active-gold' : '') + '" style="font-size:12px" data-ef-pmode="np">NP / HR</button>' +
           '<button type="button" class="chip ' + (local.efMin30 ? 'active-gold' : '') + '" style="font-size:12px" id="btn-ef-min30">' + (local.efMin30 ? '✓ ' : '') + 'Jen ≥ 30 min</button>' +
         '</div>' +
         '<div class="grid-3" style="margin-bottom:8px">' +
@@ -620,7 +615,7 @@
           '</div>' +
           '<div class="stat-box"><div class="stat-val" style="color:' + driftColor + '">' + (avgZ2Drift !== null ? (avgZ2Drift.toFixed(1) + ' %') : '—') + '</div><div class="stat-lbl">Ø Drift Z2 (30d)</div></div>' +
         '</div>' +
-        buildEfSVG(filteredEf, local.selectedEfIdx, local.efPowerMode) +
+        buildEfSVG(filteredEf, local.selectedEfIdx) +
       '</div>';
 
     // ===== Karta VO2max stimul (F4) — selektivní metriky z Intervals.icu (Z5_Min, Max_HR, HRRc, Avg_Cadence) =====
@@ -710,6 +705,7 @@
             '<div class="stat-box"><div class="stat-val" style="color:' + (avgZ5 > 0 ? z5Color(avgZ5) : 'var(--text)') + '">' + (z5Samples.length ? (fmt1CZ(avgZ5) + ' min') : '—') + '</div><div class="stat-lbl">Ø Z5+ (posl. 5×)</div></div>' +
             '<div class="stat-box"><div class="stat-val"' + hrrcValStyle + '>' + TOS.esc(hrrcValText) + '</div><div class="stat-lbl">' + TOS.esc(hrrcLblText) + '</div></div>' +
           '</div>' +
+          '<div class="small muted" style="margin-bottom:8px">Pozn.: U intervalů 30/15 může HR Z5+ podhodnocovat čas ve VO2max kvůli pomalejší kinetice tepu.</div>' +
           vo2RowsHtml +
         '</div>';
     }
@@ -729,7 +725,7 @@
       if (b.mins !== a.mins) return b.mins - a.mins;
       return b.count - a.count;
     });
-    const showBreakdown30 = sportBreakdown30.length >= 2 || (local.endVolMode === 'all' && sportBreakdown30.length >= 1);
+    const showBreakdown30 = sportBreakdown30.length >= 2 || (local.endScope === 'all' && sportBreakdown30.length >= 1);
 
     // Přehled objemu vytrvalosti (Plán F2/F4/F5 vs. Vše vč. Extra)
     html +=
@@ -737,8 +733,8 @@
         '<div class="row-between" style="margin-bottom:8px;gap:8px;flex-wrap:wrap">' +
           '<h3 class="card-title">Objem vytrvalosti</h3>' +
           '<div class="row" style="gap:4px">' +
-            '<button type="button" class="chip ' + (local.endVolMode === 'plan' ? 'active' : '') + '" style="font-size:12px" data-end-vmode="plan">Plán (F2/F4/F5)</button>' +
-            '<button type="button" class="chip ' + (local.endVolMode === 'all' ? 'active' : '') + '" style="font-size:12px" data-end-vmode="all">Vše vč. Extra</button>' +
+            '<button type="button" class="chip ' + (local.endScope === 'plan' ? 'active' : '') + '" style="font-size:12px" data-end-scope="plan">Plán (F2/F4/F5)</button>' +
+            '<button type="button" class="chip ' + (local.endScope === 'all' ? 'active' : '') + '" style="font-size:12px" data-end-scope="all">Vše vč. Extra</button>' +
           '</div>' +
         '</div>' +
         '<div class="grid-3">' +
@@ -758,9 +754,10 @@
           : '') +
       '</div>';
 
-    // Týdenní vytrvalostní objem (posledních 8 týdnů) + 28denní Seiler 80/20 polarizace (session-goal) a Load
+    // Týdenní vytrvalostní objem (posledních 8 týdnů) + 3pásmové rozložení intenzity za 28 dní a Load
     const vt1 = TOS.toNum(TOS.state.settings.vt1 || 132);
     let polLowCount = 0;
+    let polMidCount = 0;
     let polHighCount = 0;
     let polLoad28 = 0;
     const wkMap = {};
@@ -769,12 +766,17 @@
       const dAgo = TOS.daysBetween(a.date, today);
       if (dAgo !== null && dAgo >= 0 && dAgo < 28) {
         const dur = a.durationMin || 0;
-        const phUp = String(a.phase || '').toUpperCase();
-        const isHighSession = phUp === 'F4' || a.z5Min >= 2 || (phUp !== 'F5' && a.avgHr > 0 && a.avgHr > (vt1 + 15));
-        if (isHighSession) {
-          polHighCount++;
-        } else if (dur > 0 || a.load > 0) {
-          polLowCount++;
+        if (dur > 0 || a.load > 0) {
+          const phUp = String(a.phase || '').toUpperCase();
+          const isHigh = phUp === 'F4' || a.z5Min >= 2 || (a.avgHr > 0 && a.avgHr > (vt1 + 15));
+          const isMid = !isHigh && a.avgHr > vt1 && a.avgHr <= (vt1 + 15);
+          if (isHigh) {
+            polHighCount++;
+          } else if (isMid) {
+            polMidCount++;
+          } else {
+            polLowCount++;
+          }
         }
         if (a.load > 0) polLoad28 += a.load;
       }
@@ -798,23 +800,47 @@
     }
     const maxMins = weeks.reduce(function (m, w) { return Math.max(m, w.mins); }, 1);
     const hasAnyEndWeekData = weeks.some(function (w) { return w.mins > 0; });
-    const polTotalCount = polLowCount + polHighCount;
-    const polLowPct = polTotalCount > 0 ? Math.round((polLowCount / polTotalCount) * 100) : 0;
-    const polHighPct = polTotalCount > 0 ? (100 - polLowPct) : 0;
+    const polTotalCount = polLowCount + polMidCount + polHighCount;
+    let polLowPct = 0;
+    let polMidPct = 0;
+    let polHighPct = 0;
+    if (polTotalCount > 0) {
+      const buckets = [
+        { c: polLowCount },
+        { c: polMidCount },
+        { c: polHighCount }
+      ];
+      const rawPcts = buckets.map(function (b) { return b.c > 0 ? Math.round((b.c / polTotalCount) * 100) : 0; });
+      const sumP = rawPcts[0] + rawPcts[1] + rawPcts[2];
+      if (sumP !== 100) {
+        let bestI = 0;
+        for (let bi = 1; bi < 3; bi++) {
+          if (buckets[bi].c > buckets[bestI].c) bestI = bi;
+        }
+        rawPcts[bestI] += (100 - sumP);
+      }
+      polLowPct = rawPcts[0];
+      polMidPct = rawPcts[1];
+      polHighPct = rawPcts[2];
+    }
 
     html += '<div class="card"><h3 class="card-title" style="margin-bottom:10px">Týdenní vytrvalostní objem (8 týdnů)</h3>';
     if (polTotalCount > 0) {
       html +=
         '<div class="pol-box">' +
           '<div class="row-between small tabular" style="flex-wrap:wrap;gap:4px">' +
-            '<span class="muted">Polarizace 28 dní (cíl ~80/20)</span>' +
-            '<span><strong style="color:var(--green)">' + polLowPct + ' % Z1–Z2 (' + polLowCount + '×)</strong> • <strong style="color:#f97316">' + polHighPct + ' % Intenzita (' + polHighCount + '×)</strong>' +
+            '<span class="muted">Rozložení intenzity (28 dní)</span>' +
+            '<span>' +
+              '<strong style="color:var(--green)">Z1–Z2 ' + polLowPct + ' % (' + polLowCount + '×)</strong>' +
+              ' • <strong style="color:var(--gold)">Z3 ' + polMidPct + ' % (' + polMidCount + '×)</strong>' +
+              ' • <strong style="color:#f97316">Z4–Z5 ' + polHighPct + ' % (' + polHighCount + '×)</strong>' +
               (polLoad28 > 0 ? (' • Load ' + Math.round(polLoad28)) : '') +
             '</span>' +
           '</div>' +
           '<div class="pol-bar">' +
-            '<div class="pol-low" style="width:' + polLowPct + '%"></div>' +
-            '<div class="pol-high" style="width:' + polHighPct + '%"></div>' +
+            (polLowPct > 0 ? '<div class="pol-low" style="width:' + polLowPct + '%"></div>' : '') +
+            (polMidPct > 0 ? '<div class="pol-mid" style="width:' + polMidPct + '%"></div>' : '') +
+            (polHighPct > 0 ? '<div class="pol-high" style="width:' + polHighPct + '%"></div>' : '') +
           '</div>' +
         '</div>';
     }
@@ -838,22 +864,19 @@
     }
     html += '</div>';
 
-    // Historie aktivit se strukturovanými pilulkami metrik a filtrem Plán / Extra
-    const planCount = acts.filter(function (a) { return !TOS.isExtraActivity(a); }).length;
-    const extraCount = acts.length - planCount;
-    const histActs = acts.filter(function (a) {
-      if (local.endHistFilter === 'plan') return !TOS.isExtraActivity(a);
-      if (local.endHistFilter === 'extra') return TOS.isExtraActivity(a);
-      return true;
-    });
+    // Historie aktivit řízená sjednoceným přepínačem (Plán vs. Vše vč. Extra) + volitelným filtrem Jen Extra
+    const planActs = acts.filter(function (a) { return !TOS.isExtraActivity(a); });
+    const extraCount = acts.length - planActs.length;
+    const histActs = (local.endHistOnlyExtra && extraCount > 0)
+      ? acts.filter(function (a) { return TOS.isExtraActivity(a); })
+      : (local.endScope === 'plan' ? planActs : acts);
 
-    html += '<div class="section-label">Historie aktivit (' + histActs.length + ') — klikni pro úpravu / přiřazení fáze</div>';
-    html +=
-      '<div class="row-wrap" style="margin-bottom:8px">' +
-        [{ id: 'all', lbl: 'Vše (' + acts.length + ')' }, { id: 'plan', lbl: 'Plán (' + planCount + ')' }, { id: 'extra', lbl: 'Extra (' + extraCount + ')' }].map(function (f) {
-          return '<button type="button" class="chip ' + (local.endHistFilter === f.id ? 'active' : '') + '" style="font-size:12px" data-end-hfilt="' + f.id + '">' + f.lbl + '</button>';
-        }).join('') +
-      '</div>';
+    html += '<div class="row-between" style="margin:12px 2px 6px;gap:8px;flex-wrap:wrap">' +
+      '<div class="section-label" style="margin:0">Historie aktivit (' + histActs.length + ') — klikni pro úpravu / přiřazení fáze</div>' +
+      (extraCount > 0
+        ? '<button type="button" id="btn-end-only-extra" class="chip ' + (local.endHistOnlyExtra ? 'active' : '') + '" style="font-size:12px">Jen Extra (' + extraCount + ')</button>'
+        : '') +
+    '</div>';
     html += '<div class="card" style="padding:8px 12px">';
     if (!histActs.length) {
       html += '<div class="small muted">Pro zvolený filtr zatím bez záznamů.</div>';
@@ -879,6 +902,33 @@
       }
     }
     html += '</div>';
+
+    // Sbalený přehled živých Watt/HR zón sjednocený s F4 protokoly
+    const st = TOS.state.settings;
+    const ftp = Math.max(100, Math.round(TOS.toNum(st.ftp || 265)));
+    const map = Math.max(150, Math.round(TOS.toNum(st.map || 360)));
+    const z4TopW = Math.round(ftp * 1.05);
+    const liveZones = [
+      { z: 'Z1 Regenerace', w: '< ' + Math.round(ftp * 0.55) + '\u00A0W', hr: '< ' + Math.round(vt1 * 0.85) + '\u00A0bpm', note: 'Flush & aktivní obnova (F5)' },
+      { z: 'Z2 Základní', w: Math.round(ftp * 0.55) + '–' + Math.round(ftp * 0.75) + '\u00A0W', hr: Math.round(vt1 * 0.85) + '–' + Math.round(vt1) + '\u00A0bpm', note: 'FatMax / stabilní tep pod VT1 (F2)' },
+      { z: 'Z3 Tempo', w: (Math.round(ftp * 0.75) + 1) + '–' + Math.round(ftp * 0.90) + '\u00A0W', hr: (Math.round(vt1) + 1) + '–' + Math.round(vt1 * 1.1) + '\u00A0bpm', note: 'Aerobic tempo' },
+      { z: 'Z4 Práh', w: (Math.round(ftp * 0.90) + 1) + '–' + z4TopW + '\u00A0W', hr: (Math.round(vt1 * 1.1) + 1) + '–' + Math.round(vt1 * 1.21) + '\u00A0bpm', note: 'Laktátový práh' },
+      { z: 'Z5 VO2max', w: (z4TopW + 1) + '–' + map + '\u00A0W', hr: '> ' + Math.round(vt1 * 1.21) + '\u00A0bpm', note: '4×4: 108–114 % FTP (' + Math.round(ftp * 1.08) + '–' + Math.round(ftp * 1.14) + '\u00A0W) • 30/15 & 30/30: 100 % MAP (' + map + '\u00A0W)' }
+    ];
+    html +=
+      '<div class="card">' +
+        '<details>' +
+          '<summary class="small tabular" style="font-weight:700;cursor:pointer">Wattové & tepové zóny • FTP ' + ftp + '\u00A0W • MAP ' + map + '\u00A0W • VT1 ' + Math.round(vt1) + '</summary>' +
+          '<div style="margin-top:8px">' +
+            liveZones.map(function (lz) {
+              return '<div style="padding:7px 0;border-bottom:1px solid var(--border)">' +
+                '<div class="row-between" style="gap:8px;flex-wrap:wrap"><strong class="small">' + TOS.esc(lz.z) + '</strong><span class="small tabular"><strong>' + TOS.esc(lz.w) + '</strong> • <span style="white-space:nowrap">' + TOS.esc(lz.hr) + '</span></span></div>' +
+                '<div class="small muted">' + TOS.esc(lz.note) + '</div>' +
+              '</div>';
+            }).join('') +
+          '</div>' +
+        '</details>' +
+      '</div>';
 
     return html;
   }
@@ -1388,41 +1438,6 @@
       html += '</div></details></div>';
     }
 
-    // 5. Poměr splitů (smysluplný jen v okně 30 dní / Celá historie)
-    if (local.statsWindowDays !== 7) {
-      const splitCounts = {};
-      let totalUnique = 0;
-      scopedLogs.forEach(function (l) {
-        if (!l.isUniqueSession) return;
-        const sp = l.split || 'Ostatní';
-        splitCounts[sp] = (splitCounts[sp] || 0) + 1;
-        totalUnique++;
-      });
-      const splitColors = ['#3b82f6', '#10b981', '#f59e0b', '#a855f7', '#ef4444'];
-      const splitArr = Object.keys(splitCounts).map(function (s, idx) {
-        return { split: s, count: splitCounts[s], color: splitColors[idx % splitColors.length] };
-      }).sort(function (a, b) { return b.count - a.count; });
-
-      html += '<div class="card"><h3 class="card-title" style="margin-bottom:10px">Poměr splitů (' + totalUnique + ' tréninků)</h3>';
-      if (totalUnique > 0) {
-        html += '<div style="display:flex;height:14px;border-radius:999px;overflow:hidden;margin-bottom:10px;background:var(--surface-3)">' +
-          splitArr.map(function (s) {
-            const pct = (s.count / totalUnique) * 100;
-            return '<div style="width:' + pct.toFixed(1) + '%;background:' + s.color + '" title="' + TOS.esc(s.split) + '"></div>';
-          }).join('') +
-        '</div>';
-        html += '<div class="row-wrap">' +
-          splitArr.map(function (s) {
-            const pct = Math.round((s.count / totalUnique) * 100);
-            return '<span class="badge" style="border-color:' + s.color + '"><span style="width:8px;height:8px;border-radius:50%;background:' + s.color + ';display:inline-block"></span> ' + TOS.esc(s.split) + ': ' + s.count + '× (' + pct + ' %)</span>';
-          }).join('') +
-        '</div>';
-      } else {
-        html += '<div class="small muted">Žádné tréninky v tomto období.</div>';
-      }
-      html += '</div>';
-    }
-
     return html;
   }
 
@@ -1681,79 +1696,6 @@
     return html;
   }
 
-  function renderSubZones() {
-    const zones = TOS.state.data.zones || [];
-    const ideas = TOS.state.data.ideas || [];
-    const s = TOS.state.settings;
-
-    const ftp = Math.max(100, Math.round(TOS.toNum(s.ftp || 265)));
-    const map = Math.max(150, Math.round(TOS.toNum(s.map || 360)));
-    const vt1 = Math.max(90, Math.round(TOS.toNum(s.vt1 || 132)));
-    const z4TopW = Math.round(ftp * 1.05);
-    const liveZones = [
-      { z: 'Z1 Regenerace', w: '< ' + Math.round(ftp * 0.55) + '\u00A0W', hr: '< ' + Math.round(vt1 * 0.85) + '\u00A0bpm', note: 'Flush & aktivní obnova (F5)' },
-      { z: 'Z2 Základní', w: Math.round(ftp * 0.55) + '–' + Math.round(ftp * 0.75) + '\u00A0W', hr: Math.round(vt1 * 0.85) + '–' + vt1 + '\u00A0bpm', note: 'FatMax / stabilní tep pod VT1 (F2)' },
-      { z: 'Z3 Tempo', w: (Math.round(ftp * 0.75) + 1) + '–' + Math.round(ftp * 0.90) + '\u00A0W', hr: (vt1 + 1) + '–' + Math.round(vt1 * 1.1) + '\u00A0bpm', note: 'Aerobic tempo' },
-      { z: 'Z4 Práh', w: (Math.round(ftp * 0.90) + 1) + '–' + z4TopW + '\u00A0W', hr: (Math.round(vt1 * 1.1) + 1) + '–' + Math.round(vt1 * 1.21) + '\u00A0bpm', note: 'Laktátový práh' },
-      { z: 'Z5 VO2max', w: (z4TopW + 1) + '–' + Math.round(map * 0.95) + '\u00A0W (intervaly ' + Math.round(map * 0.85) + '–' + Math.round(map * 0.95) + '\u00A0W)', hr: '> ' + Math.round(vt1 * 1.21) + '\u00A0bpm', note: 'Intervaly 4×4 / 30-15 (F4, MAP ' + map + '\u00A0W)' }
-    ];
-
-    let html =
-      '<div class="card">' +
-        '<div class="row-between" style="margin-bottom:8px;flex-wrap:wrap;gap:6px">' +
-          '<h3 class="card-title">Aktuální Wattové & Tepové zóny</h3>' +
-          '<span class="badge badge-blue tabular">FTP ' + ftp + '\u00A0W • MAP ' + map + '\u00A0W • VT1 ' + vt1 + '</span>' +
-        '</div>' +
-        liveZones.map(function (lz) {
-          return '<div style="padding:7px 0;border-bottom:1px solid var(--border)">' +
-            '<div class="row-between" style="gap:8px;flex-wrap:wrap"><strong class="small">' + TOS.esc(lz.z) + '</strong><span class="small tabular"><strong>' + TOS.esc(lz.w) + '</strong> • <span style="white-space:nowrap">' + TOS.esc(lz.hr) + '</span></span></div>' +
-            '<div class="small muted">' + TOS.esc(lz.note) + '</div>' +
-          '</div>';
-        }).join('') +
-      '</div>' +
-      '<div class="card">' +
-        '<details>' +
-          '<summary class="small" style="font-weight:700;cursor:pointer">Referenční tabulka ze Sheetu (Kolo / Běh / Airbike)</summary>' +
-          '<div style="margin-top:8px">';
-
-    if (!zones.length) {
-      html += '<div class="small muted">Zóny se načtou po synchronizaci ze Sheetu.</div>';
-    } else {
-      zones.forEach(function (z) {
-        html +=
-          '<div style="padding:10px 0;border-bottom:1px solid var(--border)">' +
-            '<div class="row-wrap"><span class="badge badge-blue">' + TOS.esc(z.zone) + '</span><strong>' + TOS.esc(z.goal) + '</strong></div>' +
-            '<div class="small" style="margin-top:5px"><strong>Kolo:</strong> ' + TOS.esc(z.cycling) + '</div>' +
-            '<div class="small"><strong>Běh:</strong> ' + TOS.esc(z.running) + ' | <strong>Airbike:</strong> ' + TOS.esc(z.airbike) + '</div>' +
-            (z.rules ? '<div class="small muted" style="margin-top:3px">' + TOS.esc(z.rules) + '</div>' : '') +
-          '</div>';
-      });
-    }
-    html += '</div></details></div>';
-
-    html += '<div class="section-label">Podněty ke zlepšení (' + ideas.length + ')</div><div class="card">';
-    if (!ideas.length) {
-      html += '<div class="small muted">Žádné podněty v tabulce.</div>';
-    } else {
-      ideas.forEach(function (it) {
-        html +=
-          '<div style="padding:10px 0;border-bottom:1px solid var(--border)">' +
-            '<div class="row-wrap">' +
-              '<span class="badge badge-gold">' + TOS.esc(it.priority) + '</span>' +
-              '<span class="badge">' + TOS.esc(it.targetPhase) + '</span>' +
-              '<strong>' + TOS.esc(it.area) + '</strong>' +
-            '</div>' +
-            '<div class="small" style="margin-top:5px">' + TOS.esc(it.recommendation) + '</div>' +
-            (it.trigger ? '<div class="small muted" style="margin-top:3px"><strong>Spouštěč:</strong> ' + TOS.esc(it.trigger) + '</div>' : '') +
-            (it.reason ? '<div class="small muted" style="margin-top:2px"><strong>Důvod:</strong> ' + TOS.esc(it.reason) + '</div>' : '') +
-          '</div>';
-      });
-    }
-    html += '</div>';
-
-    return html;
-  }
-
   /* ==================== HLAVNÍ RENDER ZÁLOŽKY PROGRES ==================== */
 
   function openEditStrengthById(logId) {
@@ -1773,14 +1715,14 @@
   let resetAnalyticsScrollNextRender = false;
 
   function renderAnalytics(container) {
+    if (local.analyticsSub === 'zones') local.analyticsSub = 'endurance';
     const prevScrollY = window.scrollY || window.pageYOffset || 0;
     const allLogs = TOS.getEnrichedLogs();
     const tabs = [
       { id: 'strength', lbl: 'Vývoj síly' },
       { id: 'endurance', lbl: 'Vytrvalost' },
       { id: 'stats', lbl: 'Statistiky' },
-      { id: 'pr', lbl: 'Síň slávy (PR)' },
-      { id: 'zones', lbl: 'Zóny & Podněty' }
+      { id: 'pr', lbl: 'Síň slávy (PR)' }
     ];
 
     let html = '<div class="scroll-strip">' +
@@ -1789,11 +1731,10 @@
       }).join('') +
       '</div>';
 
-    if (local.analyticsSub === 'strength') html += renderSubStrength(allLogs);
-    else if (local.analyticsSub === 'endurance') html += renderSubEndurance();
+    if (local.analyticsSub === 'endurance') html += renderSubEndurance();
     else if (local.analyticsSub === 'stats') html += renderSubStats(allLogs);
     else if (local.analyticsSub === 'pr') html += renderSubPR(allLogs);
-    else html += renderSubZones();
+    else html += renderSubStrength(allLogs);
 
     container.innerHTML = html;
 
@@ -1864,14 +1805,6 @@
     container.querySelectorAll('[data-ef-phase]').forEach(function (btn) {
       btn.addEventListener('click', function () {
         local.efPhaseFilter = btn.dataset.efPhase;
-        local.selectedEfIdx = -1;
-        renderAnalytics(container);
-      });
-    });
-
-    container.querySelectorAll('[data-ef-pmode]').forEach(function (btn) {
-      btn.addEventListener('click', function () {
-        local.efPowerMode = btn.dataset.efPmode;
         local.selectedEfIdx = -1;
         renderAnalytics(container);
       });
@@ -1957,19 +1890,23 @@
       });
     });
 
-    container.querySelectorAll('[data-end-vmode]').forEach(function (btn) {
+    container.querySelectorAll('[data-end-scope]').forEach(function (btn) {
       btn.addEventListener('click', function () {
-        local.endVolMode = btn.dataset.endVmode;
+        local.endScope = btn.dataset.endScope === 'all' ? 'all' : 'plan';
+        local.endHistOnlyExtra = false;
+        local.showAllEndHist = false;
         renderAnalytics(container);
       });
     });
 
-    container.querySelectorAll('[data-end-hfilt]').forEach(function (btn) {
-      btn.addEventListener('click', function () {
-        local.endHistFilter = btn.dataset.endHfilt;
+    const endOnlyExtraBtn = container.querySelector('#btn-end-only-extra');
+    if (endOnlyExtraBtn) {
+      endOnlyExtraBtn.addEventListener('click', function () {
+        local.endHistOnlyExtra = !local.endHistOnlyExtra;
+        local.showAllEndHist = false;
         renderAnalytics(container);
       });
-    });
+    }
 
     container.querySelectorAll('[data-strwin]').forEach(function (btn) {
       btn.addEventListener('click', function () {
@@ -2007,9 +1944,9 @@
     const mKey = ex.machineKey || TOS.computeMachineKey(ex.resistanceType, ex.gymName, ex.name);
     const history = TOS.getEnrichedLogs().filter(function (l) { return l.machineKey === mKey; }).reverse();
     const gyms = TOS.state.data.gyms || [];
-    const muscles = (TOS.MUSCLES || ['Prsa', 'Záda', 'Ramena', 'Biceps', 'Triceps', 'Kvadricepsy', 'Hamstringy', 'Hýždě', 'Adduktory', 'Spodní záda', 'Lýtka', 'Břicho']).slice();
+    const muscles = (TOS.MUSCLES || []).slice();
     if (ex.muscle && muscles.indexOf(ex.muscle) === -1) muscles.unshift(ex.muscle);
-    const patterns = (TOS.PATTERNS || ['Dřepový vzor', 'Kyčelní ohyb', 'Vertikální tah', 'Horizontální tlak', 'Horizontální tah', 'Vertikální tlak', 'Tlakový vzor (ramena)', 'Alternativní tlak', 'Izolace přední', 'Izolace zadní', 'Izolace vršek', 'Biceps', 'Triceps', 'Zadní delty', 'Čistá flexe břicha', 'Spodní břicho / Flexe kyčle', 'Anti-rotace / Anti-extenze', 'Anti-úklon / Boční stabilita', 'Izolace adduktory', 'Izolace hýždí', 'Lýtka', 'Přední strana holeně']).slice();
+    const patterns = (TOS.PATTERNS || []).slice();
     if (ex.pattern && patterns.indexOf(ex.pattern) === -1) patterns.unshift(ex.pattern);
 
     const curMetric = TOS.isTimeExercise(ex) ? 'time' : 'reps';
