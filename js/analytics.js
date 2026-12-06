@@ -1770,7 +1770,17 @@
     TOS.openLogSetModal(ex, { editLog: log, slotId: log.slotId || '' });
   }
 
+  let resetAnalyticsScrollNextRender = false;
+
+  function centerChipHorizontally(chip) {
+    const strip = chip && chip.closest ? chip.closest('.scroll-strip') : null;
+    if (!strip) return;
+    const targetLeft = chip.offsetLeft - (strip.clientWidth - chip.offsetWidth) / 2;
+    strip.scrollLeft = Math.max(0, targetLeft);
+  }
+
   function renderAnalytics(container) {
+    const prevScrollY = window.scrollY || window.pageYOffset || 0;
     const allLogs = TOS.getEnrichedLogs();
     const tabs = [
       { id: 'strength', lbl: 'Vývoj síly' },
@@ -1795,14 +1805,19 @@
     container.innerHTML = html;
 
     const activeSubChip = container.querySelector('.scroll-strip .chip.active-gold[data-asub]');
-    if (activeSubChip && activeSubChip.scrollIntoView) {
-      try { activeSubChip.scrollIntoView({ behavior: 'instant', inline: 'center', block: 'nearest' }); } catch (e) {}
+    if (activeSubChip) centerChipHorizontally(activeSubChip);
+    if (resetAnalyticsScrollNextRender) {
+      resetAnalyticsScrollNextRender = false;
+      window.scrollTo({ top: 0, behavior: 'instant' });
+    } else if (prevScrollY > 0) {
+      window.scrollTo({ top: prevScrollY, behavior: 'instant' });
     }
 
     // Event listenery
     container.querySelectorAll('[data-asub]').forEach(function (btn) {
       btn.addEventListener('click', function () {
         local.analyticsSub = btn.dataset.asub;
+        resetAnalyticsScrollNextRender = true;
         renderAnalytics(container);
       });
     });

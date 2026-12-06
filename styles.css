@@ -1511,6 +1511,28 @@ details[open] > summary::before {
   text-overflow: ellipsis;
   cursor: pointer;
 }
+.done-toggle-head {
+  cursor: pointer;
+}
+.ex-done-collapse-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-height: 36px;
+  margin-top: 10px;
+  padding: 6px 10px;
+  border: none;
+  border-top: 1px solid var(--border);
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.ex-done-collapse-btn:active {
+  background: rgba(255, 255, 255, 0.04);
+}
 .ex-card.superset-a1 {
   border-left: 3px solid var(--purple);
   margin-bottom: 4px;

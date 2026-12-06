@@ -13,6 +13,14 @@
     f4ReducedBlocks: false,
     phaseContextOpen: false
   };
+  let resetScrollNextRender = false;
+
+  function centerChipHorizontally(chip) {
+    const strip = chip && chip.closest ? chip.closest('.scroll-strip') : null;
+    if (!strip) return;
+    const targetLeft = chip.offsetLeft - (strip.clientWidth - chip.offsetWidth) / 2;
+    strip.scrollLeft = Math.max(0, targetLeft);
+  }
   /* ==================== RAMP + PAPE ZAHŘÍVÁNÍ (FÁZE A & FÁZE B) ==================== */
 
   function renderPhaseACardHtml(phaseCode) {
@@ -233,11 +241,13 @@
     }
 
     let html = '<div class="ex-card ' + cardStateCls + (isCompactDone ? ' done-compact' : '') + ssCls + nextUpCls + '">';
+    const doneHeadAttr = isDone ? (' data-done-header-toggle="' + TOS.esc(cardKey) + '"') : '';
+    const doneHeadCls = isDone ? ' done-toggle-head' : '';
 
     if (slot) {
       const presc = (slot.targetSets ? (slot.targetSets + ' × ') : '') + (slot.targetReps || '');
       html +=
-        '<div class="slot-head">' +
+        '<div class="slot-head' + doneHeadCls + '"' + doneHeadAttr + '>' +
           '<div class="row-wrap" style="flex:1">' +
             (supersetInfo ? '<span class="badge badge-ss">' + TOS.esc(supersetInfo.label) + '</span>' : '') +
             (nextUpCls ? '<span class="badge badge-gold">Na řadě →</span>' : '') +
@@ -254,7 +264,7 @@
     }
 
     html +=
-      '<div class="row-between" style="align-items:center;gap:8px">' +
+      '<div class="row-between' + doneHeadCls + '"' + doneHeadAttr + ' style="align-items:center;gap:8px">' +
         '<div style="flex:1;min-width:0">' +
           (!slot ? (
             '<div class="row-wrap" style="margin-bottom:4px">' +
@@ -494,6 +504,10 @@
           '</div>';
       });
       html += '</div>';
+    }
+
+    if (isDone && !isCompactDone) {
+      html += '<button type="button" class="ex-done-collapse-btn" data-toggle-done-card="' + TOS.esc(cardKey) + '">Sbalit hotový cvik ▴</button>';
     }
 
     html += '</div>';
@@ -1105,6 +1119,7 @@
   /* ==================== HLAVNÍ RENDER ZÁLOŽKY DNES ==================== */
 
   function renderWorkout(container) {
+    const prevScrollY = window.scrollY || window.pageYOffset || 0;
     // Uložit případné rozdělané hodnoty inline loggerů před přepisem DOMu (např. po RAMP kliku nebo background auto-syncu)
     container.querySelectorAll('.inline-logger[data-il-dirty="1"]').forEach(function (row) {
       const ck = row.dataset.ilCard;
@@ -1251,10 +1266,14 @@
     TOS.timers.updateIntervalTimerUI();
     TOS.restTimer.syncExternalBar();
 
-    // Odscrollovat aktivní čip fáze F1-F7 do viditelného středu lišty
+    // Odscrollovat aktivní čip fáze F1-F7 vodorovně do středu lišty bez zásahu do vertikálního scrollu
     const activePhaseChip = container.querySelector('.scroll-strip .chip.active[data-phase-idx]');
-    if (activePhaseChip && activePhaseChip.scrollIntoView) {
-      try { activePhaseChip.scrollIntoView({ behavior: 'instant', inline: 'center', block: 'nearest' }); } catch (e) {}
+    if (activePhaseChip) centerChipHorizontally(activePhaseChip);
+    if (resetScrollNextRender) {
+      resetScrollNextRender = false;
+      window.scrollTo({ top: 0, behavior: 'instant' });
+    } else if (prevScrollY > 0) {
+      window.scrollTo({ top: prevScrollY, behavior: 'instant' });
     }
 
     function updateInlinePlatesHint(row) {
@@ -1370,6 +1389,7 @@
       sugBtn.addEventListener('click', function () {
         TOS.state.ui.currentPhaseIdx = suggestion.nextPhaseIdx;
         TOS.save({ uiOnly: true });
+        resetScrollNextRender = true;
         renderWorkout(container);
       });
     }
@@ -1383,6 +1403,7 @@
         const newSug = TOS.getSuggestedNextPhase();
         TOS.state.ui.currentPhaseIdx = newSug ? newSug.nextPhaseIdx : nextNonSkippedPhaseIdx(sugIdx);
         TOS.save({ uiOnly: true });
+        resetScrollNextRender = true;
         renderWorkout(container);
         TOS.toast('Fáze ' + sugCode + ' přeskočena tento týden', 4500, {
           label: 'Vrátit',
@@ -1404,6 +1425,7 @@
         TOS.skipPhaseThisWeek(curCode);
         TOS.state.ui.currentPhaseIdx = nextNonSkippedPhaseIdx(curIdx);
         TOS.save({ uiOnly: true });
+        resetScrollNextRender = true;
         renderWorkout(container);
         TOS.toast('Fáze ' + curCode + ' přeskočena tento týden', 4500, {
           label: 'Vrátit',
@@ -1430,6 +1452,7 @@
       btn.addEventListener('click', function () {
         TOS.state.ui.currentPhaseIdx = parseInt(btn.dataset.phaseIdx, 10);
         TOS.save({ uiOnly: true });
+        resetScrollNextRender = true;
         renderWorkout(container);
       });
     });
@@ -1741,18 +1764,28 @@
       });
     });
 
+    function toggleDoneCardState(ck) {
+      if (!ck) return;
+      const currentlyExpanded = !!(TOS._workoutUI.expandedDoneCards[ck] || TOS._workoutUI.expandedInlineExIds[ck]);
+      if (currentlyExpanded) {
+        delete TOS._workoutUI.expandedDoneCards[ck];
+        delete TOS._workoutUI.expandedInlineExIds[ck];
+      } else {
+        TOS._workoutUI.expandedDoneCards[ck] = true;
+      }
+      renderWorkout(container);
+    }
+
     container.querySelectorAll('[data-toggle-done-card]').forEach(function (el) {
       el.addEventListener('click', function () {
-        const ck = el.dataset.toggleDoneCard;
-        if (!ck) return;
-        const currentlyExpanded = !!(TOS._workoutUI.expandedDoneCards[ck] || TOS._workoutUI.expandedInlineExIds[ck]);
-        if (currentlyExpanded) {
-          delete TOS._workoutUI.expandedDoneCards[ck];
-          delete TOS._workoutUI.expandedInlineExIds[ck];
-        } else {
-          TOS._workoutUI.expandedDoneCards[ck] = true;
-        }
-        renderWorkout(container);
+        toggleDoneCardState(el.dataset.toggleDoneCard);
+      });
+    });
+
+    container.querySelectorAll('[data-done-header-toggle]').forEach(function (el) {
+      el.addEventListener('click', function (e) {
+        if (e.target && e.target.closest('button, input, select, a, label')) return;
+        toggleDoneCardState(el.dataset.doneHeaderToggle);
       });
     });
 
@@ -1874,6 +1907,9 @@
 
         if (cardKey && TOS._workoutUI.expandedInlineExIds[cardKey]) {
           delete TOS._workoutUI.expandedInlineExIds[cardKey];
+        }
+        if (cardKey && TOS._workoutUI.expandedDoneCards[cardKey]) {
+          delete TOS._workoutUI.expandedDoneCards[cardKey];
         }
         if (cardKey && TOS._workoutUI.drafts[cardKey]) {
           delete TOS._workoutUI.drafts[cardKey];

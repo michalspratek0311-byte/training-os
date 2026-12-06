@@ -664,6 +664,7 @@
           const phaseCode = TOS.phaseIdxToCode(TOS.state.ui.currentPhaseIdx);
           const ck = (o.slotId ? o.slotId + '__' : '') + (exercise.id || machineKey);
           if (TOS._workoutUI.expandedInlineExIds[ck]) delete TOS._workoutUI.expandedInlineExIds[ck];
+          if (TOS._workoutUI.expandedDoneCards[ck]) delete TOS._workoutUI.expandedDoneCards[ck];
           if (TOS._workoutUI.drafts[ck]) delete TOS._workoutUI.drafts[ck];
           document.querySelectorAll('.inline-logger[data-il-dirty="1"]').forEach(function (ilEl) {
             if (ilEl.dataset.ilCard === ck) ilEl.removeAttribute('data-il-dirty');
