@@ -1,2 +1,7 @@
 backend/
 training_os_snapshot.txt
+dev/
+training_os_snapshot*.txt
+training-os-backup-*.json
+training-os-*.zip
+Code-v*.js
