@@ -273,6 +273,7 @@
     const machineKey = (editLog && editLog.machineKey)
       ? editLog.machineKey
       : TOS.computeMachineKey(exercise.resistanceType, gymName, exercise.name);
+    const cardKey = (o.slotId ? o.slotId + '__' : '') + (exercise.id || machineKey);
 
     const today = TOS.todayISO();
     const lastTop = TOS.getLastSetForMachine(machineKey, 'Top Set', editLog ? editLog.date : today);
@@ -290,13 +291,23 @@
     let liveRampWeight = null;
     if (!editLog && window.TOSWarmup) {
       const daily = window.TOSWarmup.loadDailyState();
-      const cardKey = (o.slotId ? o.slotId + '__' : '') + (exercise.id || machineKey);
       if (daily.targetWeights && daily.targetWeights[cardKey] !== undefined && daily.targetWeights[cardKey] !== '') {
         liveRampWeight = Math.max(0, TOS.toNum(daily.targetWeights[cardKey]));
       }
     }
 
     const slotObj = o.slotId ? (TOS.state.data.planSlots || []).find(function (sl) { return sl.slotId === o.slotId; }) : null;
+    const slotVariantIds = slotObj ? new Set(TOS.getSlotVariants(slotObj).map(function (v) { return v.id; })) : null;
+    if (slotVariantIds && exercise.id) slotVariantIds.add(exercise.id);
+    const todaySetsCount = !editLog ? (TOS.state.data.strengthLogs || []).filter(function (l) {
+      if (l.date !== today) return false;
+      if (o.slotId) {
+        if (l.slotId) return l.slotId === o.slotId;
+        return !!(l.exerciseId && slotVariantIds && slotVariantIds.has(l.exerciseId));
+      }
+      return l.exerciseId === exercise.id || l.machineKey === machineKey;
+    }).length : 0;
+    const canSkipToday = !editLog && todaySetsCount === 0 && !TOS.isCardCompletedEarly(cardKey);
     const isTime = (editLog && editLog.isTime) || TOS.isTimeExercise(exercise, slotObj);
     const dpTarget = !editLog ? TOS.computeDoubleProgressionTarget(slotObj, exercise, lastTop, TOS.state.ui.readiness) : null;
     const isoDp = isTime ? dpTarget : null;
@@ -454,6 +465,12 @@
         '<button type="button" id="m-save-set" class="btn btn-green btn-block">' + (editLog ? 'Uložit úpravu' : 'Uložit sérii') + '</button>' +
         (editLog ? '<button type="button" id="m-del-set" class="btn btn-danger">Smazat</button>' : '') +
       '</div>';
+    if (canSkipToday) {
+      html +=
+        '<button type="button" id="m-skip-today" class="btn btn-sm btn-ghost btn-block" style="margin-top:8px">' +
+          'Přeskočit tento cvik pro dnešek' +
+        '</button>';
+    }
 
     TOS.openModal(editLog ? ('Upravit sérii — ' + exercise.name) : exercise.name, html, function (bodyEl) {
       let curType = setTypeInit;
@@ -689,12 +706,11 @@
         } else {
           const splitKey = TOS.phaseIdxToSplitKey(TOS.state.ui.currentPhaseIdx) || exercise.split || 'Upper';
           const phaseCode = TOS.phaseIdxToCode(TOS.state.ui.currentPhaseIdx);
-          const ck = (o.slotId ? o.slotId + '__' : '') + (exercise.id || machineKey);
-          if (TOS._workoutUI.expandedInlineExIds[ck]) delete TOS._workoutUI.expandedInlineExIds[ck];
-          if (TOS._workoutUI.expandedDoneCards[ck]) delete TOS._workoutUI.expandedDoneCards[ck];
-          if (TOS._workoutUI.drafts[ck]) delete TOS._workoutUI.drafts[ck];
+          if (TOS._workoutUI.expandedInlineExIds[cardKey]) delete TOS._workoutUI.expandedInlineExIds[cardKey];
+          if (TOS._workoutUI.expandedDoneCards[cardKey]) delete TOS._workoutUI.expandedDoneCards[cardKey];
+          if (TOS._workoutUI.drafts[cardKey]) delete TOS._workoutUI.drafts[cardKey];
           document.querySelectorAll('.inline-logger[data-il-dirty="1"]').forEach(function (ilEl) {
-            if (ilEl.dataset.ilCard === ck) ilEl.removeAttribute('data-il-dirty');
+            if (ilEl.dataset.ilCard === cardKey) ilEl.removeAttribute('data-il-dirty');
           });
           const savedRec = TOS.logSet({
             date: TOS.todayISO(),
@@ -736,6 +752,21 @@
           TOS.closeModal();
           TOS.renderActiveTab();
           TOS.toast('Supersérie spárována');
+        });
+      }
+
+      const skipTodayBtn = bodyEl.querySelector('#m-skip-today');
+      if (skipTodayBtn && canSkipToday) {
+        skipTodayBtn.addEventListener('click', function () {
+          TOS.setCardCompletedEarly(cardKey, true);
+          delete TOS._workoutUI.expandedDoneCards[cardKey];
+          delete TOS._workoutUI.expandedInlineExIds[cardKey];
+          if (o.slotId && TOS._workoutUI && TOS._workoutUI.nextUpSlotId === o.slotId) {
+            TOS._workoutUI.nextUpSlotId = '';
+          }
+          TOS.closeModal();
+          TOS.renderActiveTab();
+          TOS.toast('Cvik přeskočen pro dnešek');
         });
       }
 
@@ -1289,7 +1320,7 @@
             : 'Dnes udržena výkonnost na úrovni minulého tréninku bez váhového či opakovacího posunu.') +
         '</span></div>';
 
-    // Přehled odcvičených cviků a sérií (s jednotkami kg×op. vs. s, mikro-šipkami a PR dne vs. All-time PR)
+    // Přehled odcvičených cviků a sérií (s jednotkami kg×op. vs. s, mikro-šipkami a PR dne)
     const exGroups = [];
     const exGroupMap = {};
     sessionLogs.forEach(function (l) {
@@ -1316,12 +1347,14 @@
                 const wArr = s.weightUp ? ('<span class="prog-arrow prog-weight">↑ +' + String(s.deltaWeight).replace('.', ',') + ' kg</span>') : '';
                 const rArr = s.repsUp ? ('<span class="prog-arrow prog-reps">↑ +' + s.deltaReps + unit + '</span>') : '';
                 let prBadge = '';
-                if (mode === 'history') {
-                  if (s.isPR && s.isAllTimeBest) prBadge = '<span class="badge badge-gold" title="PR dne & absolutní rekord">★ PR dne</span>';
-                  else if (s.isPR) prBadge = '<span class="badge badge-gold" title="Chronologické PR dosažené v tento den">PR dne</span>';
-                  else if (s.isAllTimeBest) prBadge = '<span class="badge" style="border-color:var(--gold);color:var(--gold)" title="Dosavadní absolutní rekord">★ Rekord</span>';
-                } else if (s.isPR) {
-                  prBadge = '<span class="badge badge-gold">PR</span>';
+                if (s.isPR) {
+                  if (mode === 'history') {
+                    prBadge = s.isAllTimeBest
+                      ? '<span class="badge badge-gold" title="PR dne & absolutní rekord">★ PR dne</span>'
+                      : '<span class="badge badge-gold" title="Chronologické PR dosažené v tento den">PR dne</span>';
+                  } else {
+                    prBadge = '<span class="badge badge-gold">PR</span>';
+                  }
                 }
                 return '<div class="row-between small tabular" style="padding:2px 0;gap:6px">' +
                   '<div class="row-wrap" style="gap:5px">' +

@@ -261,6 +261,7 @@ button, input, select, textarea {
 
 /* ===== Horizontální přepínače (pills) ===== */
 .scroll-strip {
+  position: relative;
   display: flex;
   gap: 6px;
   overflow-x: auto;
@@ -1549,6 +1550,33 @@ details[open] > summary::before {
 }
 .ex-done-collapse-btn:active {
   background: rgba(255, 255, 255, 0.04);
+}
+.btn-finish-early {
+  border-color: rgba(16, 185, 129, 0.45);
+  color: #34d399;
+  white-space: nowrap;
+}
+.btn-finish-early:active {
+  background: var(--green-soft);
+}
+.ex-done-unfinish-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-height: 36px;
+  margin-top: 8px;
+  padding: 6px 10px;
+  border: 1px dashed rgba(245, 158, 11, 0.4);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--gold);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.ex-done-unfinish-btn:active {
+  background: var(--gold-soft);
 }
 .ex-card.superset-a1 {
   border-left: 3px solid var(--purple);

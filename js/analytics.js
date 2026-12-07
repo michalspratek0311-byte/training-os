@@ -1662,7 +1662,7 @@
                 '<div class="small muted tabular">' + TOS.esc(s.setType) + ' • ' + TOS.esc(s.perfText) + (s.e1rm ? (' • 1RM ' + s.e1rm + ' kg') : '') + '</div>' +
               '</div>' +
               '<div class="row">' +
-                (s.isAllTimeBest ? '<span class="badge badge-gold">PR</span>' : '') +
+                (s.isPR ? '<span class="badge badge-gold">PR</span>' : '') +
                 (s.isProgress ? '<span class="badge badge-green">↑</span>' : '') +
                 '<span class="small muted">✎</span>' +
               '</div>' +

@@ -253,6 +253,8 @@
         activeSlotChoicesDate: todayISO(),
         extraExercisesByPhase: {}, // { 'F1': ['EX_12'], ... } denní ad-hoc cviky
         extraExercisesDate: todayISO(),
+        completedEarlyCards: {}, // { [cardKey]: true } denní cíleně ukončené/přeskočené cviky
+        completedEarlyDate: todayISO(),
         supersetOverrides: {}, // { 'F3:F3_03+F3_04': true | false }
         skippedPhases: {},     // { '2026-W49': ['F4'] } lokálně přeskočené fáze v aktuálním týdnu
         sessionTimes: {},      // { [isoDate]: { firstAt: ms, lastAt: ms } }
@@ -522,6 +524,9 @@
     if (!normalized.ui.extraExercisesByPhase || typeof normalized.ui.extraExercisesByPhase !== 'object') {
       normalized.ui.extraExercisesByPhase = {};
     }
+    if (!normalized.ui.completedEarlyCards || typeof normalized.ui.completedEarlyCards !== 'object') {
+      normalized.ui.completedEarlyCards = {};
+    }
     if (!normalized.settings.exerciseRestSec || typeof normalized.settings.exerciseRestSec !== 'object') {
       normalized.settings.exerciseRestSec = {};
     }
@@ -579,6 +584,10 @@
     if (normalized.ui.extraExercisesDate !== today) {
       normalized.ui.extraExercisesByPhase = {};
       normalized.ui.extraExercisesDate = today;
+    }
+    if (normalized.ui.completedEarlyDate !== today) {
+      normalized.ui.completedEarlyCards = {};
+      normalized.ui.completedEarlyDate = today;
     }
     return normalized;
   }
@@ -735,7 +744,8 @@
   function centerChipHorizontally(chip) {
     const strip = chip && chip.closest ? chip.closest('.scroll-strip') : null;
     if (!strip) return;
-    const targetLeft = chip.offsetLeft - (strip.clientWidth - chip.offsetWidth) / 2;
+    const chipLeft = chip.offsetLeft - (chip.offsetParent === strip ? 0 : strip.offsetLeft);
+    const targetLeft = chipLeft - (strip.clientWidth - chip.offsetWidth) / 2;
     strip.scrollLeft = Math.max(0, targetLeft);
   }
 
@@ -1338,6 +1348,32 @@
         this.state.ui.extraExercisesByPhase = {};
         this.state.ui.extraExercisesDate = today;
       }
+      if (this.state.ui.completedEarlyDate !== today) {
+        this.state.ui.completedEarlyCards = {};
+        this.state.ui.completedEarlyDate = today;
+      }
+    },
+
+    isCardCompletedEarly: function (cardKey) {
+      if (!cardKey) return false;
+      const ui = this.state && this.state.ui;
+      if (!ui || ui.completedEarlyDate !== todayISO()) return false;
+      return !!(ui.completedEarlyCards && ui.completedEarlyCards[cardKey] === true);
+    },
+
+    setCardCompletedEarly: function (cardKey, flag) {
+      if (!cardKey) return;
+      const today = todayISO();
+      if (!this.state.ui.completedEarlyCards || typeof this.state.ui.completedEarlyCards !== 'object' || this.state.ui.completedEarlyDate !== today) {
+        this.state.ui.completedEarlyCards = {};
+      }
+      this.state.ui.completedEarlyDate = today;
+      if (flag) {
+        this.state.ui.completedEarlyCards[cardKey] = true;
+      } else {
+        delete this.state.ui.completedEarlyCards[cardKey];
+      }
+      this.save({ uiOnly: true });
     },
 
     syncReadinessFromWellness: function () {

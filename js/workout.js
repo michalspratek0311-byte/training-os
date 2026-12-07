@@ -211,7 +211,9 @@
       : TOS.parseTargetSetsCount(ex.targetSetsReps);
     const doneSets = exTodaySets.length;
     const exDoneSets = exSpecificTodaySets.length;
-    const isDone = doneSets >= targetSets;
+    const isEarlyDone = doneSets < targetSets && TOS.isCardCompletedEarly(cardKey);
+    const isDone = doneSets >= targetSets || isEarlyDone;
+    const canFinishEarly = doneSets > 0 && doneSets < targetSets && !isEarlyDone;
     const isExpandedInline = !!TOS._workoutUI.expandedInlineExIds[cardKey];
     const isDoneExpanded = isDone && (!!TOS._workoutUI.expandedDoneCards[cardKey] || isExpandedInline);
     const isCompactDone = isDone && !isDoneExpanded;
@@ -248,8 +250,8 @@
             (presc.trim() ? '<span class="badge">' + TOS.esc(presc.trim()) + '</span>' : '') +
             (slot.targetRir ? '<span class="badge">' + TOS.esc(slot.targetRir) + '</span>' : '') +
             gymBadgeHtml +
-            (doneSets > 0
-              ? '<span class="badge ' + (doneSets >= targetSets ? 'badge-green' : 'badge-blue') + '">' + doneSets + '/' + targetSets + (doneSets >= targetSets ? ' ✓' : '') + '</span>'
+            ((doneSets > 0 || isEarlyDone)
+              ? '<span class="badge ' + (isDone ? 'badge-green' : 'badge-blue') + '">' + doneSets + '/' + targetSets + (isDone ? ' ✓' : '') + '</span>'
               : '') +
           '</div>' +
           ssBtnHtml +
@@ -265,8 +267,8 @@
               gymBadgeHtml +
               (ex.targetSetsReps ? '<span class="badge">' + TOS.esc(ex.targetSetsReps) + '</span>' : '') +
               (ex.targetRir ? '<span class="badge">' + TOS.esc(ex.targetRir) + '</span>' : '') +
-              (doneSets > 0
-                ? '<span class="badge ' + (doneSets >= targetSets ? 'badge-green' : 'badge-blue') + '">' + doneSets + '/' + targetSets + (doneSets >= targetSets ? ' ✓' : '') + '</span>'
+              ((doneSets > 0 || isEarlyDone)
+                ? '<span class="badge ' + (isDone ? 'badge-green' : 'badge-blue') + '">' + doneSets + '/' + targetSets + (isDone ? ' ✓' : '') + '</span>'
                 : '') +
             '</div>'
           ) : '') +
@@ -286,6 +288,9 @@
         '</div>' +
         (!showInline ? (
           '<div class="row" style="flex:0 0 auto;gap:4px">' +
+            (canFinishEarly
+              ? '<button type="button" class="btn btn-sm btn-ghost btn-finish-early" data-finish-early="' + TOS.esc(cardKey) + '"' + slotAttr + ' title="Ukončit cvik s dosavadními sériemi">✓ Hotovo</button>'
+              : '') +
             (isDone
               ? '<button type="button" class="btn btn-sm btn-ghost" data-toggle-done-card="' + TOS.esc(cardKey) + '" aria-label="' + (isCompactDone ? 'Rozbalit hotový cvik' : 'Sbalit hotový cvik') + '" title="' + (isCompactDone ? 'Rozbalit detaily' : 'Sbalit kartu') + '" style="padding:4px 8px">' + (isCompactDone ? '▾' : '▴') + '</button>'
               : '') +
@@ -299,7 +304,11 @@
           '<div class="row" style="flex:0 0 auto">' +
             '<button type="button" class="btn btn-sm btn-ghost" data-toggle-done-card="' + TOS.esc(cardKey) + '" title="Sbalit hotový cvik" style="padding:4px 8px">▴</button>' +
           '</div>'
-        ) : '')) +
+        ) : (canFinishEarly ? (
+          '<div class="row" style="flex:0 0 auto">' +
+            '<button type="button" class="btn btn-sm btn-ghost btn-finish-early" data-finish-early="' + TOS.esc(cardKey) + '"' + slotAttr + ' title="Ukončit cvik s dosavadními sériemi">✓ Hotovo</button>' +
+          '</div>'
+        ) : ''))) +
       '</div>';
 
     if (isCompactDone) {
@@ -309,7 +318,9 @@
           const kgTxt = s.weight <= 0 ? 'BW' : ((s.usesBW || s.isTime) ? ('+' + s.weight) : String(s.weight));
           return tag + ' ' + kgTxt + (s.weight > 0 ? ' kg' : '') + ' × ' + s.reps + (s.isTime ? ' s' : '');
         });
-        html += '<div class="ex-done-summary small muted tabular" data-toggle-done-card="' + TOS.esc(cardKey) + '">✓ ' + TOS.esc(sumParts.join('  •  ')) + '</div>';
+        html += '<div class="ex-done-summary small muted tabular" data-toggle-done-card="' + TOS.esc(cardKey) + '">✓ ' + TOS.esc(sumParts.join('  •  ')) + (isEarlyDone ? ' <span class="muted" style="font-weight:500">• ukončeno</span>' : '') + '</div>';
+      } else if (isEarlyDone) {
+        html += '<div class="ex-done-summary small muted tabular" data-toggle-done-card="' + TOS.esc(cardKey) + '">✓ Přeskočeno dnes</div>';
       }
       return html + '</div>';
     }
@@ -500,6 +511,9 @@
     }
 
     if (isDone && !isCompactDone) {
+      if (isEarlyDone) {
+        html += '<button type="button" class="ex-done-unfinish-btn" data-unfinish-early="' + TOS.esc(cardKey) + '">↺ Zrušit předčasné ukončení</button>';
+      }
       html += '<button type="button" class="ex-done-collapse-btn" data-toggle-done-card="' + TOS.esc(cardKey) + '">Sbalit hotový cvik ▴</button>';
     }
 
@@ -1161,9 +1175,6 @@
       const todayTonnage = todayLogs.reduce(function (acc, l) { return acc + (l.tonnage || 0); }, 0);
       const todayUniquePRs = new Set(todayLogs.filter(function (l) { return l.isPR; }).map(function (l) { return l.machineKey; })).size;
       const totalPlannedEx = useSlots ? planSlots.length : splitExercises.length;
-      const totalPlannedSets = useSlots
-        ? planSlots.reduce(function (acc, sl) { return acc + (TOS.parseTargetSetsCount(sl.targetSets) || 2); }, 0)
-        : splitExercises.reduce(function (acc, ex) { return acc + (TOS.parseTargetSetsCount(ex.targetSetsReps) || 2); }, 0);
       const setsByKey = {};
       todayLogs.forEach(function (l) {
         if (l.slotId) {
@@ -1173,20 +1184,38 @@
           setsByKey[k] = (setsByKey[k] || 0) + 1;
         }
       });
-      const doneExCount = useSlots
-        ? planSlots.filter(function (sl) {
-            const t = TOS.parseTargetSetsCount(sl.targetSets) || 2;
-            const activeExId = TOS.getActiveExerciseIdForSlot(sl);
-            const doneCnt = (setsByKey[sl.slotId] || 0) > 0
-              ? (setsByKey[sl.slotId] || 0)
-              : (TOS.getSlotVariants(sl).reduce(function (sum, v) { return sum + (setsByKey[v.id] || 0); }, 0) || (setsByKey[activeExId] || 0));
-            return doneCnt >= t;
-          }).length
-        : splitExercises.filter(function (ex) {
-            const t = TOS.parseTargetSetsCount(ex.targetSetsReps) || 2;
-            return (setsByKey[ex.id] || 0) >= t;
-          }).length;
-      const progPct = totalPlannedSets > 0 ? Math.min(100, Math.round((todayLogs.length / totalPlannedSets) * 100)) : 0;
+      let totalPlannedSets = 0;
+      let doneExCount = 0;
+      if (useSlots) {
+        planSlots.forEach(function (sl) {
+          const t = TOS.parseTargetSetsCount(sl.targetSets) || 2;
+          const activeExId = TOS.getActiveExerciseIdForSlot(sl);
+          const variants = TOS.getSlotVariants(sl);
+          const exId = activeExId || (variants[0] && variants[0].id) || sl.defaultExerciseId || sl.slotId;
+          const ck = sl.slotId + '__' + exId;
+          const doneCnt = (setsByKey[sl.slotId] || 0) > 0
+            ? (setsByKey[sl.slotId] || 0)
+            : (variants.reduce(function (sum, v) { return sum + (setsByKey[v.id] || 0); }, 0) || (setsByKey[activeExId] || 0));
+          const isEarlyDone = doneCnt < t && TOS.isCardCompletedEarly(ck);
+          if (doneCnt >= t || isEarlyDone) doneExCount++;
+          totalPlannedSets += isEarlyDone ? doneCnt : t;
+        });
+      } else {
+        const activeGym = TOS.getActiveGym();
+        splitExercises.forEach(function (ex) {
+          const t = TOS.parseTargetSetsCount(ex.targetSetsReps) || 2;
+          const gymName = ex.resistanceType === 'Volna_Vaha' ? '' : (ex.gymName || (activeGym ? activeGym.name : ''));
+          const mKey = TOS.computeMachineKey(ex.resistanceType, gymName, ex.name);
+          const ck = ex.id || mKey;
+          const doneCnt = setsByKey[ex.id] || setsByKey[mKey] || 0;
+          const isEarlyDone = doneCnt < t && TOS.isCardCompletedEarly(ck);
+          if (doneCnt >= t || isEarlyDone) doneExCount++;
+          totalPlannedSets += isEarlyDone ? doneCnt : t;
+        });
+      }
+      const progPct = totalPlannedSets > 0
+        ? Math.min(100, Math.round((todayLogs.length / totalPlannedSets) * 100))
+        : (totalPlannedEx > 0 && doneExCount >= totalPlannedEx ? 100 : 0);
       const liveDurMin = todayLogs.length > 0 ? TOS.getSessionDurationMin(today, true) : 0;
 
       if (totalPlannedEx > 0 || todayLogs.length > 0) {
@@ -1737,6 +1766,33 @@
       el.addEventListener('click', function (e) {
         if (e.target && e.target.closest('button, input, select, a, label')) return;
         toggleDoneCardState(el.dataset.doneHeaderToggle);
+      });
+    });
+
+    container.querySelectorAll('[data-finish-early]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        const ck = btn.dataset.finishEarly;
+        if (!ck) return;
+        TOS.setCardCompletedEarly(ck, true);
+        delete TOS._workoutUI.expandedDoneCards[ck];
+        delete TOS._workoutUI.expandedInlineExIds[ck];
+        if (btn.dataset.slotId && TOS._workoutUI.nextUpSlotId === btn.dataset.slotId) {
+          TOS._workoutUI.nextUpSlotId = '';
+        }
+        renderWorkout(container);
+        TOS.toast('Cvik označen jako hotový ✓');
+      });
+    });
+
+    container.querySelectorAll('[data-unfinish-early]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        const ck = btn.dataset.unfinishEarly;
+        if (!ck) return;
+        TOS.setCardCompletedEarly(ck, false);
+        delete TOS._workoutUI.expandedDoneCards[ck];
+        delete TOS._workoutUI.expandedInlineExIds[ck];
+        renderWorkout(container);
+        TOS.toast('Předčasné ukončení zrušeno');
       });
     });
 
