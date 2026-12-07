@@ -1048,10 +1048,25 @@
   const restTimer = {
     endTime: 0,
     intervalId: null,
+    readyTimeoutId: null,
+    isReadyState: false,
     label: 'PAUZA',
     isWarmup: false,
     _externalProvider: null, // pro zobrazení běžícího F4/F7 časovače při přepnutí záložky
+    clearReadyState: function () {
+      if (this.readyTimeoutId) {
+        clearTimeout(this.readyTimeoutId);
+        this.readyTimeoutId = null;
+      }
+      this.isReadyState = false;
+      const el = document.getElementById('floating-timer');
+      if (el) {
+        el.classList.remove('timer-ending');
+        el.classList.remove('timer-ready');
+      }
+    },
     start: function (seconds, label, opts) {
+      this.clearReadyState();
       const secs = Math.max(5, parseInt(seconds, 10) || 120);
       audio.unlock();
       this.label = label || 'PAUZA';
@@ -1077,22 +1092,49 @@
     },
     tick: function () {
       const remMs = this.endTime - Date.now();
+      const el = document.getElementById('floating-timer');
       const timeEl = document.getElementById('ft-time');
       if (remMs <= 0) {
+        if (this.intervalId) {
+          clearInterval(this.intervalId);
+          this.intervalId = null;
+        }
         const wasWarmup = !!this.isWarmup;
-        this.stop();
+        this.endTime = 0;
+        this.isWarmup = false;
+        wakeLock.release('restTimer');
         audio.chime();
         audio.speak(wasWarmup ? 'Zahřátí hotovo.' : 'Pauza skončila, další série.');
         if (navigator.vibrate) navigator.vibrate([200, 100, 200]);
         toast(wasWarmup ? 'Zahřátí / mobilita hotovo — můžeš na další!' : 'Pauza skončila — jdeme na další sérii!');
+        if (this._externalProvider && this._externalProvider.isActive()) {
+          this.syncExternalBar();
+          return;
+        }
+        if (el) {
+          const lbl = document.getElementById('ft-label');
+          if (lbl) lbl.textContent = wasWarmup ? 'ZAHŘÁTÍ HOTOVO' : 'PAUZA SKONČILA';
+          if (timeEl) timeEl.textContent = 'JDI NA TO!';
+          el.classList.remove('hidden', 'ft-interval-mode', 'timer-ending');
+          el.classList.add('timer-ready');
+          document.body.classList.add('has-floating-timer');
+          this.isReadyState = true;
+          this.readyTimeoutId = setTimeout(() => {
+            this.stop();
+          }, 5000);
+        } else {
+          document.body.classList.remove('has-floating-timer');
+        }
         return;
       }
       const totalSec = Math.ceil(remMs / 1000);
       const mm = String(Math.floor(totalSec / 60)).padStart(2, '0');
       const ss = String(totalSec % 60).padStart(2, '0');
       if (timeEl) timeEl.textContent = mm + ':' + ss;
+      if (el) el.classList.toggle('timer-ending', totalSec <= 10 && totalSec > 0);
     },
     stop: function () {
+      this.clearReadyState();
       if (this.intervalId) {
         clearInterval(this.intervalId);
         this.intervalId = null;
@@ -1112,7 +1154,7 @@
       this._externalProvider = provider;
     },
     syncExternalBar: function () {
-      if (this.endTime > 0) return; // pauzovač má přednost, pokud běží
+      if (this.endTime > 0 || this.isReadyState) return; // pauzovač má přednost, pokud běží nebo zobrazuje JDI NA TO!
       const el = document.getElementById('floating-timer');
       const lbl = document.getElementById('ft-label');
       const timeEl = document.getElementById('ft-time');
@@ -1272,7 +1314,7 @@
     _flushPendingDeletes: [],
     _cancelPendingDeletes: [],
     _pauseAutoPullUntil: 0,
-    _workoutUI: { nextUpSlotId: '', drafts: {}, expandedInlineExIds: {}, expandedDoneCards: {} },
+    _workoutUI: { nextUpSlotId: '', drafts: {}, expandedInlineExIds: {}, expandedDoneCards: {}, hideDoneCards: false },
 
     // Konstanty (jediný zdroj pravdy)
     MUSCLES: MUSCLES,
@@ -3708,10 +3750,14 @@
         TOS.syncAll(false);
       });
 
-      // Plovoucí pauzovač (i návrat do běžícího intervalového časovače)
+      // Plovoucí pauzovač (i návrat do běžícího intervalového časovače nebo zavření JDI NA TO!)
       const ftBar = document.getElementById('floating-timer');
       if (ftBar) {
         ftBar.addEventListener('click', function (e) {
+          if (restTimer.isReadyState) {
+            restTimer.stop();
+            return;
+          }
           if (e.target.closest('button')) return;
           if (ftBar.classList.contains('ft-interval-mode') && restTimer._externalProvider) {
             restTimer._externalProvider.focusTimer();
@@ -3737,7 +3783,7 @@
       }
       const stopBtn = document.getElementById('ft-stop');
       if (stopBtn) stopBtn.addEventListener('click', function () {
-        if (restTimer.endTime > 0) {
+        if (restTimer.endTime > 0 || restTimer.isReadyState) {
           restTimer.stop();
         } else if (restTimer._externalProvider && restTimer._externalProvider.isActive()) {
           restTimer._externalProvider.stop();

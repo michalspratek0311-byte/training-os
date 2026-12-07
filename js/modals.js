@@ -448,9 +448,9 @@
 
     if (!editLog) {
       html +=
-        '<label class="row small" style="margin-bottom:12px;cursor:pointer">' +
+        '<label class="row small" style="margin-bottom:10px;cursor:pointer">' +
           '<input id="m-start-rest" type="checkbox" checked style="width:18px;height:18px">' +
-          '<span>Po uložení spustit pauzovač (' + TOS.timers.formatMMSS(defaultRest) + ')</span>' +
+          '<span id="m-start-rest-lbl">Po uložení spustit pauzovač (' + TOS.timers.formatMMSS(defaultRest) + ')</span>' +
         '</label>';
       if (ssPairCandidate) {
         html +=
@@ -458,6 +458,29 @@
             '⛓ Spárovat supersérii s dalším slotem (' + TOS.esc(ssPairCandidate.slotName || ssPairCandidate.slotId) + ')' +
           '</button>';
       }
+    }
+
+    if (exercise && exercise.id) {
+      const customRestMap = (TOS.state.settings && TOS.state.settings.exerciseRestSec) || {};
+      const curCustomRest = TOS.toNum(customRestMap[exercise.id]) > 0 ? Math.round(TOS.toNum(customRestMap[exercise.id])) : 0;
+      const restOpts = [
+        { sec: 0, lbl: 'Auto' },
+        { sec: 60, lbl: '60\u00A0s' },
+        { sec: 90, lbl: '90\u00A0s' },
+        { sec: 120, lbl: '2:00' },
+        { sec: 150, lbl: '2:30' },
+        { sec: 180, lbl: '3:00' }
+      ];
+      html +=
+        '<div class="field">' +
+          '<label>Vlastní pauza cviku:</label>' +
+          '<div class="ex-rest-chips">' +
+            restOpts.map(function (ro) {
+              const isAct = ro.sec === curCustomRest;
+              return '<button type="button" class="chip' + (isAct ? ' active' : '') + '" data-ex-rest="' + ro.sec + '">' + ro.lbl + '</button>';
+            }).join('') +
+          '</div>' +
+        '</div>';
     }
 
     html +=
@@ -767,6 +790,22 @@
           TOS.closeModal();
           TOS.renderActiveTab();
           TOS.toast('Cvik přeskočen pro dnešek');
+        });
+      }
+
+      if (exercise && exercise.id) {
+        bodyEl.querySelectorAll('[data-ex-rest]').forEach(function (chipBtn) {
+          chipBtn.addEventListener('click', function () {
+            const sec = parseInt(chipBtn.dataset.exRest, 10) || 0;
+            TOS.setRestForExercise(exercise.id, sec);
+            bodyEl.querySelectorAll('[data-ex-rest]').forEach(function (b) {
+              b.classList.toggle('active', parseInt(b.dataset.exRest, 10) === sec);
+            });
+            const restLbl = bodyEl.querySelector('#m-start-rest-lbl');
+            if (restLbl) {
+              restLbl.textContent = 'Po uložení spustit pauzovač (' + TOS.timers.formatMMSS(TOS.getRestForExercise(exercise)) + ')';
+            }
+          });
         });
       }
 

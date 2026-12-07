@@ -533,10 +533,122 @@
       }
     }
 
+    let restLabel = 'PAUZA • ' + ex.name;
+    if (phaseCode && splitKey) {
+      const today = TOS.todayISO();
+      const todayLogs = (TOS.state.data.strengthLogs || []).filter(function (l) {
+        return l.date === today && (!splitKey || !l.split || l.split === splitKey);
+      });
+      const activeGym = TOS.getActiveGym();
+      const planSlots = TOS.getPlanSlotsForPhase(phaseCode);
+      const plannedItems = [];
+
+      if (planSlots.length > 0) {
+        const claimed = new Set();
+        planSlots.forEach(function (slot) {
+          const activeExId = TOS.getActiveExerciseIdForSlot(slot);
+          const variants = TOS.getSlotVariants(slot);
+          const slotEx = TOS.getCatalogById(activeExId) || variants[0] || {
+            id: activeExId || slot.defaultExerciseId || slot.slotId,
+            name: slot.slotName || slot.slotId,
+            resistanceType: 'Stroj/Kladka'
+          };
+          const variantIds = new Set(variants.map(function (v) { return v.id; }));
+          if (slotEx.id) variantIds.add(slotEx.id);
+
+          const slotTodaySets = todayLogs.filter(function (l) {
+            if (claimed.has(l.id)) return false;
+            if (l.slotId) {
+              if (l.slotId === slot.slotId) {
+                claimed.add(l.id);
+                return true;
+              }
+              return false;
+            }
+            if (l.exerciseId && variantIds.has(l.exerciseId)) {
+              claimed.add(l.id);
+              return true;
+            }
+            return false;
+          });
+
+          const gymName = slotEx.resistanceType === 'Volna_Vaha' ? '' : (slotEx.gymName || (activeGym ? activeGym.name : ''));
+          const mKey = TOS.computeMachineKey(slotEx.resistanceType, gymName, slotEx.name);
+          const cardKey = slot.slotId + '__' + (slotEx.id || mKey);
+          const targetSets = TOS.toNum(slot.targetSets) > 0
+            ? Math.max(1, Math.round(TOS.toNum(slot.targetSets)))
+            : TOS.parseTargetSetsCount(slotEx.targetSetsReps);
+          const doneSets = slotTodaySets.length;
+          const isDone = doneSets >= targetSets || (doneSets < targetSets && TOS.isCardCompletedEarly(cardKey));
+          const isCurrent = slotId
+            ? (slot.slotId === slotId)
+            : !!(ex && (slotEx.id === ex.id || variantIds.has(ex.id)));
+          plannedItems.push({
+            exName: slotEx.name || slot.slotName || slot.slotId,
+            isDone: isDone,
+            isCurrent: isCurrent
+          });
+        });
+      } else {
+        const exercises = TOS.getExercisesForSplit(splitKey);
+        const exGymName = ex.resistanceType === 'Volna_Vaha' ? '' : (ex.gymName || (activeGym ? activeGym.name : ''));
+        const exMKey = TOS.computeMachineKey(ex.resistanceType, exGymName, ex.name);
+        exercises.forEach(function (itemEx) {
+          const gymName = itemEx.resistanceType === 'Volna_Vaha' ? '' : (itemEx.gymName || (activeGym ? activeGym.name : ''));
+          const mKey = TOS.computeMachineKey(itemEx.resistanceType, gymName, itemEx.name);
+          const cardKey = itemEx.id || mKey;
+          const exSets = todayLogs.filter(function (l) { return l.exerciseId === itemEx.id || l.machineKey === mKey; });
+          const targetSets = TOS.parseTargetSetsCount(itemEx.targetSetsReps);
+          const doneSets = exSets.length;
+          const isDone = doneSets >= targetSets || (doneSets < targetSets && TOS.isCardCompletedEarly(cardKey));
+          const isCurrent = !!(ex && (itemEx.id === ex.id || mKey === exMKey));
+          plannedItems.push({
+            exName: itemEx.name,
+            isDone: isDone,
+            isCurrent: isCurrent
+          });
+        });
+      }
+
+      const currentIdx = plannedItems.findIndex(function (it) { return it.isCurrent; });
+      const currentItem = currentIdx >= 0 ? plannedItems[currentIdx] : null;
+      const currentFinished = !!(currentItem && currentItem.isDone);
+      const remaining = plannedItems.filter(function (it) { return !it.isDone; });
+
+      if (currentFinished && plannedItems.length > 0 && remaining.length === 0) {
+        TOS.restTimer.stop();
+        TOS.renderActiveTab();
+        TOS.toast((isNewPR ? '🏆 NOVÉ PR! ' : '') + 'Poslední cvik hotový — ' + savedMsg, 6500, {
+          label: 'Dokončit trénink',
+          onClick: function () {
+            if (typeof TOS.openFinishWorkoutModal === 'function') {
+              TOS.openFinishWorkoutModal(phaseCode, splitKey, TOS.state.ui.currentPhaseIdx);
+            }
+          }
+        });
+        return;
+      }
+      if (currentFinished && remaining.length > 0) {
+        let nextItem = null;
+        if (currentIdx >= 0) {
+          for (let k = currentIdx + 1; k < plannedItems.length; k++) {
+            if (!plannedItems[k].isDone) {
+              nextItem = plannedItems[k];
+              break;
+            }
+          }
+        }
+        if (!nextItem) nextItem = remaining[0];
+        if (nextItem && nextItem.exName) {
+          restLabel = 'DALŠÍ: ' + nextItem.exName;
+        }
+      }
+    }
+
     TOS.renderActiveTab();
     TOS.toast(finalMsg, undoAction ? 4500 : 2800, undoAction);
     if (startRestFlag) {
-      TOS.restTimer.start(TOS.getRestForExercise(ex), 'PAUZA • ' + ex.name);
+      TOS.restTimer.start(TOS.getRestForExercise(ex), restLabel);
     }
   }
 
