@@ -221,7 +221,7 @@
     { phase: 'Fáze 4', unit: 'Intenzita', focus: 'VO2max Intervaly (primárně Kolo / Trenažér)', context: 'Nohy odpočívaly 72 hodin. Varianty 4A 30/15, 4B 4×4, 4C Hard-Start, 4D 30/30.' },
     { phase: 'Fáze 5', unit: 'Vytrvalost', focus: 'Kolo – Active Flush (Z1/Z2)', context: 'Aktivní regenerace po VO2max a podpora aerobního objemu.' },
     { phase: 'Fáze 6', unit: 'Síla', focus: 'Full Body B', context: 'Druhý silový stimul s důrazem na zadní řetězec. Při únavě po F4/F5 ubrat RDL.' },
-    { phase: 'Fáze 7', unit: 'Kompenzace', focus: 'Volno + 15min kompenzační protokol', context: 'Úplné volno, regenerace CNS a dekomprese páteře.' }
+    { phase: 'Fáze 7', unit: 'Kompenzace', focus: 'Volno + 18–20min celotělový kompenzační protokol', context: 'Úplné volno, regenerace CNS, kloubní hygiena a dekomprese páteře. McGill Big 3 vždy odděleně přes den (10:00–17:00) nebo PŘED kompenzací.' }
   ];
 
   function createDefaultState() {
@@ -1314,7 +1314,7 @@
     _flushPendingDeletes: [],
     _cancelPendingDeletes: [],
     _pauseAutoPullUntil: 0,
-    _workoutUI: { nextUpSlotId: '', drafts: {}, expandedInlineExIds: {}, expandedDoneCards: {}, hideDoneCards: false },
+    _workoutUI: { nextUpSlotId: '', drafts: {}, expandedInlineExIds: {}, expandedDoneCards: {}, hideDoneCards: false, f7Mode: 'full' },
 
     // Konstanty (jediný zdroj pravdy)
     MUSCLES: MUSCLES,

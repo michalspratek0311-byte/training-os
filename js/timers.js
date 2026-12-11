@@ -13,20 +13,197 @@
     stepIdx: 0,
     stepEndTime: 0,
     pausedRemMs: 0,
+    startedAt: 0,
+    pausedAt: 0,
+    pausedTotalMs: 0,
     lastBeepSec: -1,
     protocolLabel: '',
     finishModalOpts: null
   };
-  const F7_PROTOCOL = [
-    { name: 'Pasivní vis na hrazdě / dekomprese', sec: 120, cue: 'Uvolni ramena a pánev, dlouhý výdech. Krátké úseky po 30 sekundách.' },
-    { name: 'Protažení kyčelních flexorů (Psoas) — Levá', sec: 90, cue: 'Podsazená pánev, aktivní hýždě, bez prohýbání v bedrech.' },
-    { name: 'Protažení kyčelních flexorů (Psoas) — Pravá', sec: 90, cue: 'Podsazená pánev, aktivní hýždě, plynulý nosní dech.' },
-    { name: '90/90 mobilita kyčlí (přetáčení)', sec: 180, cue: 'Pomalá kontrolovaná rotace kyčlí ze strany na stranu.' },
-    { name: 'Hrudní rotace Open Book — Levá', sec: 90, cue: 'Kolena pevně u země, otevírej hrudník s výdechem.' },
-    { name: 'Hrudní rotace Open Book — Pravá', sec: 90, cue: 'Sleduj rukou očima, dýchej do spodních žeber.' },
-    { name: 'Uvolnění hamstringů a lýtek', sec: 120, cue: 'Jemné protažení bez bolesti po excentrickém RDL.' },
-    { name: '90/90 brániční dýchání na zádech', sec: 120, cue: 'Nohy na židli/lavičce, nádech 4 sekundy nosem, výdech 6 až 8 sekund.' }
+
+  const F7_STEPS_META = [
+    {
+      stepNum: 1,
+      title: 'Kloubní hygiena (CARs)',
+      fullDose: 'Krk 40\u00A0s • Zápěstí 45\u00A0s • Ramena L/P 35\u00A0s',
+      expressDose: 'Krk 35\u00A0s • Zápěstí 40\u00A0s • Ramena L/P 30\u00A0s',
+      skippedInExpress: false,
+      biomechanics: 'Pomalé kontrolované kloubní rotace (CARs) bez švihu stimulují mechanoreceptory kloubního pouzdra, zvyšují produkci synoviální tekutiny a mapují aktuální rozsah pohybu po tréninku.'
+    },
+    {
+      stepNum: 2,
+      title: 'Páteřní flossing',
+      fullDose: 'Cat-Camel 80\u00A0s (8–10 cyklů)',
+      expressDose: 'Cat-Camel 65\u00A0s (8 cyklů)',
+      skippedInExpress: false,
+      biomechanics: 'Segmentální flexe a extenze páteře bez zátěže hydratuje meziobratlové ploténky a uvolňuje paravertebrální svalstvo po těžkých tazích a dřepech.'
+    },
+    {
+      stepNum: 3,
+      title: 'Hrudník, laty a flexe ramene',
+      fullDose: 'Butcher\'s Block 2×30\u00A0s (+10\u00A0s) • Thread the Needle L/P 45\u00A0s',
+      expressDose: 'Butcher\'s Block 1×30\u00A0s • Thread the Needle L/P 35\u00A0s',
+      skippedInExpress: false,
+      biomechanics: 'Protažení latissimu a dlouhé hlavy tricepsu obnovuje plnou flexi ramene nad hlavu; rotace hrudní páteře v Thread the Needle snižuje kompenzační přetížení beder.'
+    },
+    {
+      stepNum: 4,
+      title: 'Otevření hrudníku a lopatky',
+      fullDose: 'Wall Slides 2×45\u00A0s (+15\u00A0s pauza)',
+      expressDose: 'Vynecháno v Expresní verzi',
+      skippedInExpress: true,
+      biomechanics: 'Wall Slides aktivují dolní trapéz a pilovitý sval (serratus anterior) při zadním náklonu lopatky bez prohýbání v bedrech; alternativa Pec Stretch otevírá přední řetězec.'
+    },
+    {
+      stepNum: 5,
+      title: 'Kyčle – flexory (PNF)',
+      fullDose: '3 cykly/strana (8\u00A0s tlak + 12\u00A0s posun) + 10\u00A0s přechod',
+      expressDose: '2 cykly/strana (8\u00A0s tlak + 12\u00A0s posun) + 10\u00A0s přechod',
+      skippedInExpress: false,
+      biomechanics: 'Izometrická kontrakce ohýbačů kyčle (tlak kolene a nártu do země) s následným aktivním zatnutím hýždě využívá reciproční inhibici k bezpečnému uvolnění iliopsoasu.'
+    },
+    {
+      stepNum: 6,
+      title: 'Kyčle – rotace a adduktory',
+      fullDose: '90/90 55\u00A0s • IR Lift-offs L/P 30\u00A0s • Rock-backs L/P 40\u00A0s',
+      expressDose: '90/90 45\u00A0s • IR Lift-offs L/P 25\u00A0s • Rock-backs L/P 35\u00A0s',
+      skippedInExpress: false,
+      biomechanics: 'Aktivní přetáčení 90/90 a zvedání kotníku (IR Lift-offs) budují kontrolu vnitřní rotace kyčle v koncovém rozsahu; Adductor Rock-backs uvolňují přitahovače po dřepech a kole.'
+    },
+    {
+      stepNum: 7,
+      title: 'Kotník a zadní řetězec',
+      fullDose: 'Dorsiflexe L/P 45\u00A0s • ASLR L/P 35\u00A0s',
+      expressDose: 'Dorsiflexe L/P 35\u00A0s • ASLR L/P 30\u00A0s',
+      skippedInExpress: false,
+      biomechanics: 'Zatížená dorziflexe kotníku chrání kolena při dřepu a běhu; aktivní zvednutí natažené nohy (ASLR) s neutrálními bedry učí oddělit pohyb kyčle od flexe bederní páteře.'
+    },
+    {
+      stepNum: 8,
+      title: 'Dekomprese & CNS reset',
+      fullDose: 'Asistovaný vis 40\u00A0s • Přesun 15\u00A0s • Brániční dech 140\u00A0s',
+      expressDose: 'Asistovaný vis 35\u00A0s • Přesun 10\u00A0s • Brániční dech 120\u00A0s',
+      skippedInExpress: false,
+      biomechanics: 'Asistovaný vis s lehkou oporou špiček odlehčuje bederní obratle bez obranné křeče latů; prodloužený výdech (7–8\u00A0s) v pozici 90/90 aktivuje bloudivý nerv a přepíná CNS do parasympatiku.'
+    }
   ];
+
+  const F7_STEP_TITLES = {};
+  F7_STEPS_META.forEach(function (m) { F7_STEP_TITLES[m.stepNum] = m.title; });
+
+  function buildF7Phases(mode) {
+    const isExpress = mode === 'express';
+    const phases = [];
+    function add(stepNum, name, sec, cue, type) {
+      phases.push({
+        kind: 'f7',
+        type: type || 'work',
+        stepNum: stepNum,
+        stepTitle: F7_STEP_TITLES[stepNum] || '',
+        name: name,
+        sec: sec,
+        cue: cue
+      });
+    }
+
+    // Krok 1 — Kloubní hygiena (CARs)
+    add(1, 'Krk CARs', isExpress ? 35 : 40, '3 pomalé kruhy na každý směr, bez švihu.', 'work');
+    add(1, 'Zápěstí CARs + flexory na čtyřech', isExpress ? 40 : 45, '5 kruhů + jemné protažení flexorů předloktí.', 'work');
+    add(1, 'Ramena CARs — Levá', isExpress ? 30 : 35, '3 pomalé kruhy v plném rozsahu, trup pevný.', 'work');
+    add(1, 'Ramena CARs — Pravá', isExpress ? 30 : 35, '3 pomalé kruhy v plném rozsahu, trup pevný.', 'work');
+
+    // Krok 2 — Páteřní flossing
+    add(2, 'Pomalý Cat-Camel', isExpress ? 65 : 80, isExpress
+      ? '8 plynulých segmentálních cyklů s dechem, nikdy do bolesti.'
+      : '8–10 plynulých segmentálních cyklů s dechem, nikdy do bolesti.', 'work');
+
+    // Krok 3 — Hrudník, laty a flexe ramene
+    if (isExpress) {
+      add(3, "Butcher's Block", 30, 'Lokty na lavici/gauči, tyč v rukou, propad hrudníku.', 'work');
+    } else {
+      add(3, "Butcher's Block — 1. série", 30, 'Lokty na lavici/gauči, tyč v rukou, propad hrudníku.', 'work');
+      add(3, 'Uvolnění', 10, 'Krátké vyvěšení ramen před 2. sérií.', 'rest');
+      add(3, "Butcher's Block — 2. série", 30, 'Hrudní extenze, laty a dlouhá hlava tricepsu.', 'work');
+    }
+    add(3, 'Thread the Needle — Levá', isExpress ? 35 : 45, '6–8 op., 2s pauza v rotaci hrudní páteře.', 'work');
+    add(3, 'Thread the Needle — Pravá', isExpress ? 35 : 45, '6–8 op., 2s pauza v rotaci hrudní páteře.', 'work');
+
+    // Krok 4 — Otevření hrudníku a lopatky (v expresní verzi vynechán)
+    if (!isExpress) {
+      add(4, 'Wall Slides — 1. série', 45, '8 pomalých op., záda a zápěstí u zdi bez prohnutí beder (nebo Pec Stretch L 45 s).', 'work');
+      add(4, 'Pauza / změna strany', 15, 'Uvolnění paží.', 'rest');
+      add(4, 'Wall Slides — 2. série', 45, '8 pomalých op., aktivní dolní trapéz a serratus (nebo Pec Stretch P 45 s).', 'work');
+    }
+
+    // Krok 5 — Kyčle – flexory (PNF)
+    const pnfCycles = isExpress ? 2 : 3;
+    for (let c = 1; c <= pnfCycles; c++) {
+      add(5, 'PNF Levá — Tlak (' + c + '/' + pnfCycles + ')', 8, 'Tlak zadního kolene a nártu do země, ruka nad hlavou.', 'work');
+      add(5, 'PNF Levá — Posun (' + c + '/' + pnfCycles + ')', 12, 'Zatni hýždi a plynule posuň pánev vpřed.', 'work');
+    }
+    add(5, 'Přechod na pravou', 10, 'Výměna nohou do kleku.', 'rest');
+    for (let c = 1; c <= pnfCycles; c++) {
+      add(5, 'PNF Pravá — Tlak (' + c + '/' + pnfCycles + ')', 8, 'Tlak zadního kolene a nártu do země, ruka nad hlavou.', 'work');
+      add(5, 'PNF Pravá — Posun (' + c + '/' + pnfCycles + ')', 12, 'Zatni hýždi a plynule posuň pánev vpřed.', 'work');
+    }
+
+    // Krok 6 — Kyčle – rotace a adduktory
+    add(6, 'Aktivní 90/90 Switches', isExpress ? 45 : 55, '8 pomalých kontrolovaných překlopení kyčlí.', 'work');
+    add(6, 'Hip IR Lift-offs — Levá', isExpress ? 25 : 30, '5× 3s zvednutí zadního kotníku bez záklonu trupu.', 'work');
+    add(6, 'Hip IR Lift-offs — Pravá', isExpress ? 25 : 30, '5× 3s zvednutí zadního kotníku bez záklonu trupu.', 'work');
+    add(6, 'Adductor Rock-backs — Levá', isExpress ? 35 : 40, '8–10 plynulých zhoupnutí v kyčli.', 'work');
+    add(6, 'Adductor Rock-backs — Pravá', isExpress ? 35 : 40, '8–10 plynulých zhoupnutí v kyčli.', 'work');
+
+    // Krok 7 — Kotník a zadní řetězec
+    add(7, 'Loaded Ankle Dorsiflexion — Levá', isExpress ? 35 : 45, 'Koleno přes 2. prst, pata na zemi, opora o palec.', 'work');
+    add(7, 'Loaded Ankle Dorsiflexion — Pravá', isExpress ? 35 : 45, 'Koleno přes 2. prst, pata na zemi, opora o palec.', 'work');
+    add(7, 'Active Straight Leg Raise — Levá', isExpress ? 30 : 35, '8 pomalých zvednutí s popruhem, 2s výdrž, neutrální bedra.', 'work');
+    add(7, 'Active Straight Leg Raise — Pravá', isExpress ? 30 : 35, '8 pomalých zvednutí s popruhem, 2s výdrž, neutrální bedra.', 'work');
+
+    // Krok 8 — Dekomprese & CNS reset
+    add(8, 'Asistovaný pasivní vis', isExpress ? 35 : 40, 'Špičky lehce na zemi — povol bedra bez reflexního stažení latů.', 'work');
+    add(8, 'Přesun na podložku 90/90', isExpress ? 10 : 15, 'Leh na záda, nohy opřené do 90/90.', 'prep');
+    add(8, 'Brániční dech 90/90', isExpress ? 120 : 140, '4\u00A0s nádech nosem do 360° žeber • 7–8\u00A0s výdech', 'breath');
+
+    return phases;
+  }
+
+  function sumPhaseSec(phases) {
+    return phases.reduce(function (acc, p) { return acc + (p.sec || 0); }, 0);
+  }
+
+  const fullF7Phases = buildF7Phases('full');
+  const expressF7Phases = buildF7Phases('express');
+
+  const F7_PROTOCOLS = {
+    full: {
+      mode: 'full',
+      label: 'Plná',
+      shortLabel: 'Plná (19:40)',
+      detail: 'F7 Kompenzace (Plná 18–20 min)',
+      durationMin: 20,
+      totalSec: sumPhaseSec(fullF7Phases),
+      pnfCycles: 3,
+      phases: fullF7Phases
+    },
+    express: {
+      mode: 'express',
+      label: 'Expresní',
+      shortLabel: 'Expresní (14:10)',
+      detail: 'F7 Kompenzace (Expresní 12–15 min)',
+      durationMin: 14,
+      totalSec: sumPhaseSec(expressF7Phases),
+      pnfCycles: 2,
+      phases: expressF7Phases
+    }
+  };
+
+  // Zpětně kompatibilní alias na plnou verzi
+  const F7_PROTOCOL = F7_PROTOCOLS.full;
+
+  function getF7Protocol(mode) {
+    return mode === 'express' ? F7_PROTOCOLS.express : F7_PROTOCOLS.full;
+  }
 
   function buildF4Protocols(ftp, map, opts) {
     const o = opts || {};
@@ -182,6 +359,9 @@
     iv.paused = false;
     iv.stepEndTime = 0;
     iv.pausedRemMs = 0;
+    iv.startedAt = 0;
+    iv.pausedAt = 0;
+    iv.pausedTotalMs = 0;
     iv.ownerPhase = '';
     TOS.wakeLock.release('intervalTimer');
     TOS.restTimer.syncExternalBar();
@@ -190,7 +370,18 @@
 
   function finishIntervalTimer() {
     const label = iv.protocolLabel;
-    const modalOpts = iv.finishModalOpts;
+    const ownerPhase = iv.ownerPhase;
+    const startedAt = iv.startedAt;
+    const pausedAt = iv.pausedAt;
+    const pausedTotalMs = iv.pausedTotalMs;
+    const modalOpts = iv.finishModalOpts ? Object.assign({}, iv.finishModalOpts) : null;
+    if (ownerPhase === 'F7' && modalOpts && startedAt > 0) {
+      const effectiveEnd = pausedAt > 0 ? pausedAt : Date.now();
+      const elapsedSec = Math.round((effectiveEnd - startedAt - pausedTotalMs) / 1000);
+      if (elapsedSec >= 60) {
+        modalOpts.durationMin = Math.max(1, Math.round(elapsedSec / 60));
+      }
+    }
     stopIntervalTimer(true);
     TOS.audio.chime();
     TOS.audio.speak('Protokol dokončen, výborná práce.');
@@ -241,11 +432,16 @@
   function togglePauseIntervalTimer() {
     if (!iv.running) return;
     if (iv.paused) {
+      if (iv.pausedAt > 0) {
+        iv.pausedTotalMs += Math.max(0, Date.now() - iv.pausedAt);
+        iv.pausedAt = 0;
+      }
       iv.paused = false;
       iv.stepEndTime = Date.now() + Math.max(1000, iv.pausedRemMs);
       TOS.wakeLock.acquire('intervalTimer');
     } else {
       iv.pausedRemMs = Math.max(0, iv.stepEndTime - Date.now());
+      iv.pausedAt = Date.now();
       iv.paused = true;
       TOS.wakeLock.release('intervalTimer');
     }
@@ -291,6 +487,9 @@
     iv.ownerPhase = ownerPhase || '';
     iv.stepEndTime = Date.now() + (steps[0].sec || 1) * 1000;
     iv.pausedRemMs = 0;
+    iv.startedAt = Date.now();
+    iv.pausedAt = 0;
+    iv.pausedTotalMs = 0;
     iv.lastBeepSec = -1;
     iv.running = true;
     iv.paused = false;
@@ -322,8 +521,19 @@
       TOS.audio.beep(700, 160, 'sine', 0.16);
       TOS.audio.speak(step.name);
     } else if (step.kind === 'f7') {
-      TOS.audio.beep(740, 180, 'sine', 0.18);
-      TOS.audio.speak(step.name);
+      if (step.type === 'rest') {
+        TOS.audio.beep(520, 160, 'sine', 0.16);
+        TOS.audio.speak(step.name);
+      } else if (step.type === 'prep') {
+        TOS.audio.beep(660, 160, 'sine', 0.16);
+        TOS.audio.speak(step.name);
+      } else if (step.type === 'breath') {
+        TOS.audio.beep(480, 220, 'sine', 0.16);
+        TOS.audio.speak(step.name + '. Čtyři sekundy nádech nosem, sedm až osm sekund výdech.');
+      } else {
+        TOS.audio.beep(740, 180, 'sine', 0.18);
+        TOS.audio.speak(step.name);
+      }
     } else {
       TOS.audio.beep(700, 140, 'sine', 0.15);
     }
@@ -341,7 +551,15 @@
     const next = iv.steps[iv.stepIdx + 1];
     const remSec = Math.ceil(getIvRemainingMs() / 1000);
     const pct = step && step.sec ? Math.min(100, Math.max(0, Math.round(((step.sec - remSec) / step.sec) * 100))) : 0;
-    const badgeCls = step.kind === 'work' ? 'badge-red' : (step.kind === 'rest' || step.kind === 'blockRest' ? 'badge-green' : 'badge-blue');
+    const isF7 = !!(step && (step.kind === 'f7' || step.stepNum));
+    let badgeCls = 'badge-blue';
+    if (isF7) {
+      badgeCls = step.type === 'rest'
+        ? 'badge-green'
+        : (step.type === 'prep' ? 'badge-gold' : (step.type === 'breath' ? 'badge-purple' : 'badge-blue'));
+    } else {
+      badgeCls = step.kind === 'work' ? 'badge-red' : (step.kind === 'rest' || step.kind === 'blockRest' ? 'badge-green' : 'badge-blue');
+    }
 
     let totalRemSec = remSec;
     for (let i = iv.stepIdx + 1; i < iv.steps.length; i++) {
@@ -357,6 +575,7 @@
             '<span id="iv-step-meta" class="small muted tabular"></span>' +
           '</div>' +
           '<div id="iv-proto-title" class="small muted" style="text-align:center;margin-top:4px;font-weight:600"></div>' +
+          '<div id="iv-subphase-disp" class="iv-subphase" style="display:none"></div>' +
           '<div id="iv-time-disp" class="timer-display"></div>' +
           '<div id="iv-cue-disp" class="small" style="text-align:center;margin-bottom:10px;font-weight:600"></div>' +
           '<div class="progress-track" style="margin-bottom:10px"><div id="iv-prog-fill" class="progress-fill"></div></div>' +
@@ -391,22 +610,51 @@
     const badgeEl = box.querySelector('#iv-step-badge');
     const metaEl = box.querySelector('#iv-step-meta');
     const protoTitleEl = box.querySelector('#iv-proto-title');
+    const subphaseEl = box.querySelector('#iv-subphase-disp');
     const timeEl = box.querySelector('#iv-time-disp');
     const cueEl = box.querySelector('#iv-cue-disp');
     const fillEl = box.querySelector('#iv-prog-fill');
     const nextEl = box.querySelector('#iv-next-disp');
     const pauseEl = box.querySelector('#iv-pause');
 
-    if (badgeEl) { badgeEl.className = 'badge ' + badgeCls; badgeEl.textContent = step.name || ''; }
-    if (metaEl) metaEl.textContent = 'Krok ' + (iv.stepIdx + 1) + '/' + iv.steps.length + ' • Zbývá ' + formatMMSS(totalRemSec);
-    if (protoTitleEl) protoTitleEl.textContent = iv.protocolLabel || '';
+    if (badgeEl) {
+      badgeEl.className = 'badge ' + badgeCls;
+      badgeEl.textContent = isF7 ? ('F7 • Krok ' + step.stepNum + '/8') : (step.name || '');
+    }
+    if (metaEl) {
+      metaEl.textContent = (isF7 ? 'Fáze ' : 'Krok ') + (iv.stepIdx + 1) + '/' + iv.steps.length + ' • Zbývá ' + formatMMSS(totalRemSec);
+    }
+    if (protoTitleEl) {
+      protoTitleEl.textContent = isF7
+        ? ('Krok ' + step.stepNum + '/8 • ' + (step.stepTitle || ''))
+        : (iv.protocolLabel || '');
+      protoTitleEl.style.color = isF7 ? 'var(--text-muted)' : '';
+    }
+    if (subphaseEl) {
+      if (isF7) {
+        subphaseEl.style.display = '';
+        subphaseEl.textContent = step.name || '';
+      } else {
+        subphaseEl.style.display = 'none';
+        subphaseEl.textContent = '';
+      }
+    }
     if (timeEl) {
       timeEl.textContent = formatMMSS(remSec);
-      timeEl.style.color = step.kind === 'work'
-        ? 'var(--red)'
-        : ((step.kind === 'rest' || step.kind === 'blockRest') ? 'var(--green)' : 'var(--accent)');
+      if (isF7) {
+        timeEl.style.color = step.type === 'rest'
+          ? 'var(--green)'
+          : (step.type === 'prep' ? 'var(--gold)' : (step.type === 'breath' ? 'var(--purple)' : 'var(--accent)'));
+      } else {
+        timeEl.style.color = step.kind === 'work'
+          ? 'var(--red)'
+          : ((step.kind === 'rest' || step.kind === 'blockRest') ? 'var(--green)' : 'var(--accent)');
+      }
     }
-    if (cueEl) cueEl.textContent = step.target || step.cue || '';
+    if (cueEl) {
+      cueEl.textContent = step.target || step.cue || '';
+      cueEl.className = (isF7 && step.type === 'breath') ? 'small iv-cue-breath' : 'small';
+    }
     if (fillEl) fillEl.style.width = pct + '%';
     if (nextEl) {
       nextEl.textContent = next ? ('Následuje: ' + next.name + ' (' + formatMMSS(next.sec) + ')') : '';
@@ -652,11 +900,27 @@
     }
   }
 
+  function getIntervalTimerState() {
+    return {
+      running: iv.running,
+      paused: iv.paused,
+      ownerPhase: iv.ownerPhase,
+      stepIdx: iv.stepIdx,
+      totalSteps: iv.steps.length,
+      protocolLabel: iv.protocolLabel
+    };
+  }
+
   TOS.timers = {
+    F7_PROTOCOLS: F7_PROTOCOLS,
     F7_PROTOCOL: F7_PROTOCOL,
+    F7_STEPS_META: F7_STEPS_META,
+    getF7Protocol: getF7Protocol,
     buildF4Protocols: buildF4Protocols,
     formatMMSS: formatMMSS,
     startIntervalTimer: startIntervalTimer,
+    stopIntervalTimer: stopIntervalTimer,
+    getIntervalTimerState: getIntervalTimerState,
     updateIntervalTimerUI: updateIntervalTimerUI,
     triggerRestOrSuperset: triggerRestOrSuperset
   };

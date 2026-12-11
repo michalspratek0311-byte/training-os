@@ -14,7 +14,21 @@
     phaseContextOpen: false
   };
   let resetScrollNextRender = false;
+  let f7ModeSwitchArmed = '';
+  let f7ModeSwitchArmTimer = null;
   const RIR_CYCLE = { '1': '0', '0': '2', '2': '3', '3': '1' };
+
+  function resetF7ModeArming() {
+    if (f7ModeSwitchArmTimer) {
+      clearTimeout(f7ModeSwitchArmTimer);
+      f7ModeSwitchArmTimer = null;
+    }
+    f7ModeSwitchArmed = '';
+    document.querySelectorAll('[data-f7-mode]').forEach(function (btn) {
+      btn.classList.remove('active-gold');
+      if (btn.dataset.f7Label) btn.textContent = btn.dataset.f7Label;
+    });
+  }
 
   function normalizeInlineRir(val) {
     const raw = val !== undefined && val !== null ? String(val).trim() : '';
@@ -1034,23 +1048,75 @@
 
   function renderF7Phase() {
     const doneToday = hasTodayPhaseActivity('F7', 'Kompenzace');
+    const f7Mode = (TOS._workoutUI && TOS._workoutUI.f7Mode === 'express') ? 'express' : 'full';
+    const proto = TOS.timers.getF7Protocol(f7Mode);
+    const stepSecMap = {};
+    (proto.phases || []).forEach(function (ph) {
+      stepSecMap[ph.stepNum] = (stepSecMap[ph.stepNum] || 0) + (ph.sec || 0);
+    });
+    const big3DoneToday = (TOS.state.data.big3Dates || []).indexOf(TOS.todayISO()) !== -1;
+
+    const stepsHtml = TOS.timers.F7_STEPS_META.map(function (st) {
+      if (f7Mode === 'express' && st.skippedInExpress) {
+        return '<div class="f7-step-item f7-step-skipped">' +
+          '<div class="row" style="align-items:flex-start;gap:8px;min-width:0">' +
+            '<span class="f7-step-num tabular">' + st.stepNum + '</span>' +
+            '<div style="min-width:0">' +
+              '<div class="f7-step-title">' + TOS.esc(st.title) + '</div>' +
+              '<div class="small muted">Vynecháno v Expresní verzi</div>' +
+            '</div>' +
+          '</div>' +
+          '<span class="badge" style="flex:0 0 auto">Vynecháno</span>' +
+        '</div>';
+      }
+      const dose = f7Mode === 'express' ? st.expressDose : st.fullDose;
+      const sec = stepSecMap[st.stepNum] || 0;
+      return '<div class="f7-step-item">' +
+        '<div class="row" style="align-items:flex-start;gap:8px;min-width:0">' +
+          '<span class="f7-step-num tabular">' + st.stepNum + '</span>' +
+          '<div style="min-width:0">' +
+            '<div class="f7-step-title">' + TOS.esc(st.title) + '</div>' +
+            '<div class="small muted">' + TOS.esc(dose) + '</div>' +
+          '</div>' +
+        '</div>' +
+        '<span class="small muted tabular" style="flex:0 0 auto;white-space:nowrap;font-weight:700">' + TOS.timers.formatMMSS(sec) + '</span>' +
+      '</div>';
+    }).join('');
+
+    const bioHtml = TOS.timers.F7_STEPS_META.map(function (st) {
+      const skippedNote = (f7Mode === 'express' && st.skippedInExpress) ? ' <span class="muted">(v Expresní vynecháno)</span>' : '';
+      return '<div><strong>' + st.stepNum + '. ' + TOS.esc(st.title) + ':</strong>' + skippedNote + ' ' + TOS.esc(st.biomechanics) + '</div>';
+    }).join('');
+
     return (
       '<div id="iv-timer-box"></div>' +
       '<div class="card">' +
-        '<div class="row-between" style="margin-bottom:6px">' +
-          '<h3 class="card-title">F7 — 15min dekompresní protokol</h3>' +
-          (doneToday ? '<span class="badge badge-green">Dnes splněno ✓</span>' : '') +
+        '<div class="row-between" style="margin-bottom:10px">' +
+          '<h3 class="card-title">F7 — Celotělová kompenzace</h3>' +
+          '<div class="row" style="gap:6px;flex-shrink:0">' +
+            '<span class="badge badge-blue tabular">' + TOS.timers.formatMMSS(proto.totalSec) + '</span>' +
+            (doneToday ? '<span class="badge badge-green">Dnes splněno ✓</span>' : '') +
+          '</div>' +
         '</div>' +
-        '<p class="small muted" style="margin-top:0">Kompenzace páteře a kyčlí po excentrickém RDL z F6. Spusť vedený časovač s českým hlasem.</p>' +
-        '<div style="margin-bottom:12px">' +
-          TOS.timers.F7_PROTOCOL.map(function (st, i) {
-            return '<div class="set-row"><span>' + (i + 1) + '. ' + TOS.esc(st.name) + '</span><span class="small muted tabular">' + TOS.timers.formatMMSS(st.sec) + '</span></div>';
-          }).join('') +
+        '<div class="f7-mode-row">' +
+          '<button type="button" class="chip ' + (f7Mode === 'full' ? 'active' : '') + '" data-f7-mode="full" data-f7-label="Plná (19:40)">Plná (19:40)</button>' +
+          '<button type="button" class="chip ' + (f7Mode === 'express' ? 'active' : '') + '" data-f7-mode="express" data-f7-label="Expresní (14:10)">Expresní (14:10)</button>' +
         '</div>' +
+        (big3DoneToday
+          ? '<div class="f7-big3-banner f7-big3-ok">✓ McGill Big 3 dnes hotovo — připraveno na kompenzaci.</div>'
+          : '<div class="f7-big3-banner f7-big3-warn">Pořadí: McGill Big 3 dělej odděleně přes den (10:00–17:00) nebo PŘED kompenzací — nikdy až po ní.</div>') +
         '<div class="grid-2">' +
-          '<button type="button" id="btn-start-f7" class="btn btn-primary">Spustit 15min protokol</button>' +
-          '<button type="button" id="btn-log-endurance" class="btn ' + (doneToday ? 'btn-ghost' : 'btn-green') + '">' + (doneToday ? '+ Zapsat znovu' : 'Zapsat splněnou F7') + '</button>' +
+          '<button type="button" id="btn-start-f7" class="btn btn-primary">▶ Spustit (' + TOS.timers.formatMMSS(proto.totalSec) + ')</button>' +
+          '<button type="button" id="btn-quick-log-f7" class="btn ' + (doneToday ? 'btn-ghost' : 'btn-green') + '">' + (doneToday ? '+ Zapsat znovu (' : '✓ Zapsat F7 (') + proto.durationMin + '\u00A0min)</button>' +
         '</div>' +
+        (f7Mode === 'express'
+          ? '<div class="f7-express-note small muted">Expresní verze: vynechány Wall Slides (krok 4), PNF zkráceno na 2 cykly.</div>'
+          : '') +
+        '<div class="f7-steps-list">' + stepsHtml + '</div>' +
+        '<details class="f7-bio-details">' +
+          '<summary>Biomechanika a zásady kroků 1–8</summary>' +
+          '<div class="f7-bio-list">' + bioHtml + '</div>' +
+        '</details>' +
         renderTodayPhaseActivities('F7', 'Kompenzace') +
         renderUnassignedActivitiesForPhase('F7') +
       '</div>'
@@ -1229,6 +1295,7 @@
   /* ==================== HLAVNÍ RENDER ZÁLOŽKY DNES ==================== */
 
   function renderWorkout(container) {
+    resetF7ModeArming();
     const prevScrollY = window.scrollY || window.pageYOffset || 0;
     // Uložit případné rozdělané hodnoty inline loggerů před přepisem DOMu (např. po RAMP kliku nebo background auto-syncu)
     container.querySelectorAll('.inline-logger[data-il-dirty="1"]').forEach(function (row) {
@@ -2290,17 +2357,76 @@
       });
     }
 
+    container.querySelectorAll('[data-f7-mode]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        const targetMode = btn.dataset.f7Mode === 'express' ? 'express' : 'full';
+        const curMode = (TOS._workoutUI && TOS._workoutUI.f7Mode === 'express') ? 'express' : 'full';
+        if (targetMode === curMode) return;
+
+        const tState = typeof TOS.timers.getIntervalTimerState === 'function' ? TOS.timers.getIntervalTimerState() : null;
+        const f7Running = !!(tState && tState.running && tState.ownerPhase === 'F7');
+        if (f7Running) {
+          if (f7ModeSwitchArmed !== targetMode) {
+            resetF7ModeArming();
+            f7ModeSwitchArmed = targetMode;
+            btn.textContent = targetMode === 'express' ? 'Potvrdit Expresní?' : 'Potvrdit Plnou?';
+            btn.classList.add('active-gold');
+            f7ModeSwitchArmTimer = setTimeout(resetF7ModeArming, 3500);
+            TOS.toast('Časovač F7 běží — klepni znovu pro přepnutí režimu', 3000);
+            return;
+          }
+          resetF7ModeArming();
+          if (typeof TOS.timers.stopIntervalTimer === 'function') {
+            TOS.timers.stopIntervalTimer(false);
+          }
+          TOS._workoutUI.f7Mode = targetMode;
+          renderWorkout(container);
+          TOS.toast('Přepnuto na režim: ' + TOS.timers.getF7Protocol(targetMode).shortLabel);
+          return;
+        }
+
+        TOS._workoutUI.f7Mode = targetMode;
+        renderWorkout(container);
+      });
+    });
+
     const startF7 = container.querySelector('#btn-start-f7');
     if (startF7) {
       startF7.addEventListener('click', function () {
-        const steps = TOS.timers.F7_PROTOCOL.map(function (st) {
-          return { kind: 'f7', name: st.name, sec: st.sec, cue: st.cue };
-        });
-        TOS.timers.startIntervalTimer(steps, 'F7 15min dekomprese', 'F7', {
+        const curMode = (TOS._workoutUI && TOS._workoutUI.f7Mode === 'express') ? 'express' : 'full';
+        const proto = TOS.timers.getF7Protocol(curMode);
+        TOS.timers.startIntervalTimer(proto.phases.slice(), proto.detail, 'F7', {
           phase: 'F7',
           sportCode: 'kompenzace',
-          detail: 'F7 15min dekomprese',
-          durationMin: 15
+          detail: proto.detail,
+          durationMin: proto.durationMin
+        });
+      });
+    }
+
+    const quickLogF7 = container.querySelector('#btn-quick-log-f7');
+    if (quickLogF7) {
+      quickLogF7.addEventListener('click', function () {
+        const curMode = (TOS._workoutUI && TOS._workoutUI.f7Mode === 'express') ? 'express' : 'full';
+        const proto = TOS.timers.getF7Protocol(curMode);
+        const saved = TOS.logActivity({
+          date: TOS.todayISO(),
+          phase: 'F7',
+          type: 'kompenzace',
+          detail: proto.detail,
+          value: proto.durationMin + ' min',
+          note: '',
+          durationMin: proto.durationMin,
+          avgHr: null,
+          avgWatts: null,
+          ef: null
+        });
+        TOS.toast('Zapsáno: ' + proto.detail + ' (' + proto.durationMin + ' min)', 4500, {
+          label: 'Zpět',
+          onClick: function () {
+            if (saved && saved.id) TOS.deleteActivity(saved.id, saved.date, saved.type);
+            TOS.toast('Zápis F7 zrušen');
+          }
         });
       });
     }
@@ -2343,11 +2469,13 @@
             avgWatts: Math.round(ftp * 0.58) + adj
           });
         } else {
+          const curMode = (TOS._workoutUI && TOS._workoutUI.f7Mode === 'express') ? 'express' : 'full';
+          const proto = TOS.timers.getF7Protocol(curMode);
           TOS.openEnduranceLogModal({
             phase: 'F7',
             sportCode: 'kompenzace',
-            detail: 'F7 15min dekomprese',
-            durationMin: 15
+            detail: proto.detail,
+            durationMin: proto.durationMin
           });
         }
       });

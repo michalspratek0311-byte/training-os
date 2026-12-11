@@ -1875,6 +1875,133 @@ details[open] > summary::before {
   border-radius: 999px;
 }
 
+/* ===== Fáze 7: 8krokový kompenzační protokol ===== */
+.f7-mode-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.f7-mode-row .chip {
+  width: 100%;
+  min-height: 38px;
+  text-align: center;
+  white-space: nowrap;
+}
+.f7-big3-banner {
+  padding: 8px 10px;
+  border-radius: 8px;
+  font-size: 12px;
+  line-height: 1.4;
+  margin-bottom: 10px;
+  border-left: 3px solid var(--border);
+}
+.f7-big3-warn {
+  background: var(--surface-2);
+  border-left-color: var(--gold);
+  color: var(--text-muted);
+}
+.f7-big3-ok {
+  background: rgba(16, 185, 129, 0.1);
+  border-left-color: var(--green);
+  color: #6ee7b7;
+  font-weight: 600;
+}
+.f7-express-note {
+  margin: 10px 0 6px;
+  padding: 6px 9px;
+  border-radius: 8px;
+  background: var(--surface-2);
+  border: 1px dashed var(--border);
+}
+.f7-steps-list {
+  margin-top: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.f7-step-item {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 9px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+}
+.f7-step-skipped {
+  opacity: 0.55;
+  border-style: dashed;
+}
+.f7-step-skipped .f7-step-title {
+  text-decoration: line-through;
+}
+.f7-step-num {
+  flex: 0 0 auto;
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  color: var(--accent);
+  font-size: 11.5px;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-top: 1px;
+}
+.f7-step-title {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--text);
+  line-height: 1.3;
+}
+.f7-bio-details {
+  margin-top: 10px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--surface-2);
+  padding: 0 10px;
+}
+.f7-bio-details > summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 38px;
+  padding: 6px 0;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+.f7-bio-list {
+  padding: 6px 0 10px;
+  border-top: 1px solid var(--border);
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text-muted);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.iv-subphase {
+  text-align: center;
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--text);
+  margin-top: 2px;
+}
+.iv-cue-breath {
+  padding: 8px 12px;
+  border-radius: 9px;
+  background: var(--purple-soft);
+  border: 1px solid rgba(168, 85, 247, 0.45);
+  color: #e9d5ff;
+  font-size: 13.5px;
+  font-weight: 700;
+}
+
 /* ===== Boot Loading Screen ===== */
 #boot-splash.hide {
   opacity: 0;
