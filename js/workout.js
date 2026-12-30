@@ -258,14 +258,13 @@
     const cardKey = (slot ? slot.slotId + '__' : '') + (ex.id || mKey);
     const plateau = TOS.detectExercisePlateau(mKey);
 
-    const targetSets = slot && TOS.toNum(slot.targetSets) > 0
-      ? Math.max(1, Math.round(TOS.toNum(slot.targetSets)))
-      : TOS.parseTargetSetsCount(ex.targetSetsReps);
+    const targetSets = TOS.resolveEffectiveTargetSets(slot, ex, TOS.state.ui.readiness);
     const doneSets = exTodaySets.length;
     const exDoneSets = exSpecificTodaySets.length;
-    const isEarlyDone = doneSets < targetSets && TOS.isCardCompletedEarly(cardKey);
-    const isDone = doneSets >= targetSets || isEarlyDone;
-    const canFinishEarly = doneSets > 0 && doneSets < targetSets && !isEarlyDone;
+    const isOptionalSkippedByFatigue = targetSets === 0 && doneSets === 0;
+    const isEarlyDone = targetSets > 0 && doneSets < targetSets && TOS.isCardCompletedEarly(cardKey);
+    const isDone = (targetSets === 0) || doneSets >= targetSets || isEarlyDone;
+    const canFinishEarly = doneSets > 0 && targetSets > 0 && doneSets < targetSets && !isEarlyDone;
     const isExpandedInline = !!TOS._workoutUI.expandedInlineExIds[cardKey];
     const isDoneExpanded = isDone && (!!TOS._workoutUI.expandedDoneCards[cardKey] || isExpandedInline);
     const isCompactDone = isDone && !isDoneExpanded;
@@ -304,8 +303,8 @@
             (slot.targetRir ? '<span class="badge">' + TOS.esc(slot.targetRir) + '</span>' : '') +
             gymBadgeHtml +
             ((doneSets > 0 || isEarlyDone)
-              ? '<span class="badge ' + (isDone ? 'badge-green' : 'badge-blue') + '">' + doneSets + '/' + targetSets + (isDone ? ' ✓' : '') + '</span>'
-              : '') +
+              ? '<span class="badge ' + (isDone ? 'badge-green' : 'badge-blue') + '">' + doneSets + '/' + Math.max(doneSets, targetSets) + (isDone ? ' ✓' : '') + '</span>'
+              : (isOptionalSkippedByFatigue ? '<span class="badge badge-gold">Volitelné</span>' : '')) +
           '</div>' +
           ssBtnHtml +
         '</div>';
@@ -321,8 +320,8 @@
               (ex.targetSetsReps ? '<span class="badge">' + TOS.esc(ex.targetSetsReps) + '</span>' : '') +
               (ex.targetRir ? '<span class="badge">' + TOS.esc(ex.targetRir) + '</span>' : '') +
               ((doneSets > 0 || isEarlyDone)
-                ? '<span class="badge ' + (isDone ? 'badge-green' : 'badge-blue') + '">' + doneSets + '/' + targetSets + (isDone ? ' ✓' : '') + '</span>'
-                : '') +
+                ? '<span class="badge ' + (isDone ? 'badge-green' : 'badge-blue') + '">' + doneSets + '/' + Math.max(doneSets, targetSets) + (isDone ? ' ✓' : '') + '</span>'
+                : (isOptionalSkippedByFatigue ? '<span class="badge badge-gold">Volitelné</span>' : '')) +
             '</div>'
           ) : '') +
           '<div class="row-wrap" style="gap:6px">' +
@@ -372,6 +371,8 @@
           return tag + ' ' + kgTxt + (s.weight > 0 ? ' kg' : '') + ' × ' + s.reps + (s.isTime ? ' s' : '');
         });
         html += '<div class="ex-done-summary small muted tabular" data-toggle-done-card="' + TOS.esc(cardKey) + '">✓ ' + TOS.esc(sumParts.join('  •  ')) + (isEarlyDone ? ' <span class="muted" style="font-weight:500">• ukončeno</span>' : '') + '</div>';
+      } else if (isOptionalSkippedByFatigue) {
+        html += '<div class="ex-done-summary small muted tabular" data-toggle-done-card="' + TOS.esc(cardKey) + '">✓ Volitelné (únava — lze přeskočit)</div>';
       } else if (isEarlyDone) {
         html += '<div class="ex-done-summary small muted tabular" data-toggle-done-card="' + TOS.esc(cardKey) + '">✓ Přeskočeno dnes</div>';
       }
@@ -681,11 +682,9 @@
         const gymName = ex.resistanceType === 'Volna_Vaha' ? '' : (ex.gymName || (activeGym ? activeGym.name : ''));
         const mKey = TOS.computeMachineKey(ex.resistanceType, gymName, ex.name);
         const cardKey = slot.slotId + '__' + (ex.id || mKey);
-        const targetSets = TOS.toNum(slot.targetSets) > 0
-          ? Math.max(1, Math.round(TOS.toNum(slot.targetSets)))
-          : TOS.parseTargetSetsCount(ex.targetSetsReps);
+        const targetSets = TOS.resolveEffectiveTargetSets(slot, ex, readiness);
         const doneSets = slotTodaySets.length;
-        const isDone = doneSets >= targetSets || (doneSets < targetSets && TOS.isCardCompletedEarly(cardKey));
+        const isDone = targetSets === 0 || doneSets >= targetSets || (doneSets < targetSets && TOS.isCardCompletedEarly(cardKey));
         const isExpanded = !!(TOS._workoutUI.expandedInlineExIds[cardKey] || TOS._workoutUI.expandedDoneCards[cardKey]);
         totalCardCount++;
         if (isDone) doneCardCount++;
@@ -727,9 +726,9 @@
             return !claimedLogIds.has(l.id) && (l.exerciseId === ex.id || l.machineKey === mKey);
           });
           const cardKey = ex.id || mKey;
-          const targetSets = TOS.parseTargetSetsCount(ex.targetSetsReps);
+          const targetSets = TOS.resolveEffectiveTargetSets(null, ex, readiness);
           const doneSets = exSets.length;
-          const isDone = doneSets >= targetSets || (doneSets < targetSets && TOS.isCardCompletedEarly(cardKey));
+          const isDone = targetSets === 0 || doneSets >= targetSets || (doneSets < targetSets && TOS.isCardCompletedEarly(cardKey));
           const isExpanded = !!(TOS._workoutUI.expandedInlineExIds[cardKey] || TOS._workoutUI.expandedDoneCards[cardKey]);
           totalCardCount++;
           if (isDone) doneCardCount++;
@@ -771,9 +770,9 @@
           const mKey = TOS.computeMachineKey(ex.resistanceType, gymName, ex.name);
           const exTodaySets = todayLogs.filter(function (l) { return l.exerciseId === ex.id || l.machineKey === mKey; });
           const cardKey = ex.id || mKey;
-          const targetSets = TOS.parseTargetSetsCount(ex.targetSetsReps);
+          const targetSets = TOS.resolveEffectiveTargetSets(null, ex, readiness);
           const doneSets = exTodaySets.length;
-          const isDone = doneSets >= targetSets || (doneSets < targetSets && TOS.isCardCompletedEarly(cardKey));
+          const isDone = targetSets === 0 || doneSets >= targetSets || (doneSets < targetSets && TOS.isCardCompletedEarly(cardKey));
           const isExpanded = !!(TOS._workoutUI.expandedInlineExIds[cardKey] || TOS._workoutUI.expandedDoneCards[cardKey]);
           totalCardCount++;
           if (isDone) doneCardCount++;
@@ -1490,29 +1489,30 @@
       let doneExCount = 0;
       if (useSlots) {
         planSlots.forEach(function (sl) {
-          const t = TOS.parseTargetSetsCount(sl.targetSets) || 2;
           const activeExId = TOS.getActiveExerciseIdForSlot(sl);
           const variants = TOS.getSlotVariants(sl);
           const exId = activeExId || (variants[0] && variants[0].id) || sl.defaultExerciseId || sl.slotId;
+          const exObj = TOS.getCatalogById(exId) || variants[0] || null;
+          const t = TOS.resolveEffectiveTargetSets(sl, exObj, TOS.state.ui.readiness);
           const ck = sl.slotId + '__' + exId;
           const doneCnt = (setsByKey[sl.slotId] || 0) > 0
             ? (setsByKey[sl.slotId] || 0)
             : (variants.reduce(function (sum, v) { return sum + (setsByKey[v.id] || 0); }, 0) || (setsByKey[activeExId] || 0));
-          const isEarlyDone = doneCnt < t && TOS.isCardCompletedEarly(ck);
-          if (doneCnt >= t || isEarlyDone) doneExCount++;
-          totalPlannedSets += isEarlyDone ? doneCnt : t;
+          const isEarlyDone = t > 0 && doneCnt < t && TOS.isCardCompletedEarly(ck);
+          if (t === 0 || doneCnt >= t || isEarlyDone) doneExCount++;
+          totalPlannedSets += (t === 0 || isEarlyDone) ? doneCnt : t;
         });
       } else {
         const activeGym = TOS.getActiveGym();
         splitExercises.forEach(function (ex) {
-          const t = TOS.parseTargetSetsCount(ex.targetSetsReps) || 2;
+          const t = TOS.resolveEffectiveTargetSets(null, ex, TOS.state.ui.readiness);
           const gymName = ex.resistanceType === 'Volna_Vaha' ? '' : (ex.gymName || (activeGym ? activeGym.name : ''));
           const mKey = TOS.computeMachineKey(ex.resistanceType, gymName, ex.name);
           const ck = ex.id || mKey;
           const doneCnt = setsByKey[ex.id] || setsByKey[mKey] || 0;
-          const isEarlyDone = doneCnt < t && TOS.isCardCompletedEarly(ck);
-          if (doneCnt >= t || isEarlyDone) doneExCount++;
-          totalPlannedSets += isEarlyDone ? doneCnt : t;
+          const isEarlyDone = t > 0 && doneCnt < t && TOS.isCardCompletedEarly(ck);
+          if (t === 0 || doneCnt >= t || isEarlyDone) doneExCount++;
+          totalPlannedSets += (t === 0 || isEarlyDone) ? doneCnt : t;
         });
       }
       const progPct = totalPlannedSets > 0

@@ -765,10 +765,11 @@
           return l.slotId ? l.slotId === ss.partnerSlotId : (l.exerciseId && partnerIds.has(l.exerciseId));
         }).length;
 
-        const partnerTargetSets = partnerSlot && TOS.toNum(partnerSlot.targetSets) > 0
-          ? Math.max(1, Math.round(TOS.toNum(partnerSlot.targetSets)))
+        const partnerEx = partnerSlot ? (TOS.getCatalogById(partnerActiveId) || null) : null;
+        const partnerTargetSets = partnerSlot
+          ? TOS.resolveEffectiveTargetSets(partnerSlot, partnerEx, TOS.state.ui.readiness)
           : 99;
-        if (partnerSets < mySets && partnerSets < partnerTargetSets) {
+        if (partnerTargetSets > 0 && partnerSets < mySets && partnerSets < partnerTargetSets) {
           const partnerInfo = ssMap[ss.partnerSlotId];
           const partnerLbl = partnerInfo
             ? String(partnerInfo.label || '').replace(/^SS\s*•\s*/i, '')
@@ -823,11 +824,9 @@
           const gymName = slotEx.resistanceType === 'Volna_Vaha' ? '' : (slotEx.gymName || (activeGym ? activeGym.name : ''));
           const mKey = TOS.computeMachineKey(slotEx.resistanceType, gymName, slotEx.name);
           const cardKey = slot.slotId + '__' + (slotEx.id || mKey);
-          const targetSets = TOS.toNum(slot.targetSets) > 0
-            ? Math.max(1, Math.round(TOS.toNum(slot.targetSets)))
-            : TOS.parseTargetSetsCount(slotEx.targetSetsReps);
+          const targetSets = TOS.resolveEffectiveTargetSets(slot, slotEx, TOS.state.ui.readiness);
           const doneSets = slotTodaySets.length;
-          const isDone = doneSets >= targetSets || (doneSets < targetSets && TOS.isCardCompletedEarly(cardKey));
+          const isDone = targetSets === 0 || doneSets >= targetSets || (doneSets < targetSets && TOS.isCardCompletedEarly(cardKey));
           const isCurrent = slotId
             ? (slot.slotId === slotId)
             : !!(ex && (slotEx.id === ex.id || variantIds.has(ex.id)));
@@ -846,9 +845,9 @@
           const mKey = TOS.computeMachineKey(itemEx.resistanceType, gymName, itemEx.name);
           const cardKey = itemEx.id || mKey;
           const exSets = todayLogs.filter(function (l) { return l.exerciseId === itemEx.id || l.machineKey === mKey; });
-          const targetSets = TOS.parseTargetSetsCount(itemEx.targetSetsReps);
+          const targetSets = TOS.resolveEffectiveTargetSets(null, itemEx, TOS.state.ui.readiness);
           const doneSets = exSets.length;
-          const isDone = doneSets >= targetSets || (doneSets < targetSets && TOS.isCardCompletedEarly(cardKey));
+          const isDone = targetSets === 0 || doneSets >= targetSets || (doneSets < targetSets && TOS.isCardCompletedEarly(cardKey));
           const isCurrent = !!(ex && (itemEx.id === ex.id || mKey === exMKey));
           plannedItems.push({
             exName: itemEx.name,

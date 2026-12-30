@@ -2032,6 +2032,15 @@
       '<div class="field"><label>Vlastní pauza (s) <span class="muted">(lokálně pro tento cvik)</span></label>' +
         '<input id="ed-rest" class="input tabular" type="number" min="0" step="5" value="' + TOS.esc((TOS.state.settings.exerciseRestSec || {})[ex.id] || '') + '" placeholder="Výchozí (' + (((ex.cnsPriority !== undefined ? ex.cnsPriority : 99) <= 7) ? (TOS.state.settings.restCompound || 150) : (TOS.state.settings.restIso || 75)) + ' s)">' +
       '</div>' +
+      '<div class="field"><label>Krok zátěže (DP & ±) <span class="muted">(lokálně pro tento cvik)</span></label>' +
+        '<div class="ex-rest-chips">' +
+          [{ val: 0, lbl: 'Auto' }, { val: 1.25, lbl: '1,25\u00A0kg' }, { val: 2.5, lbl: '2,5\u00A0kg' }, { val: 5, lbl: '5\u00A0kg' }].map(function (so) {
+            const curStep = TOS.toNum(((TOS.state.settings.exerciseWeightStep || {})[ex.id]) || 0);
+            const isAct = Math.abs(so.val - curStep) < 0.001;
+            return '<button type="button" class="chip' + (isAct ? ' active' : '') + '" data-ed-wstep="' + so.val + '" style="min-height:36px">' + so.lbl + '</button>';
+          }).join('') +
+        '</div>' +
+      '</div>' +
       '<div class="field"><label>Biomechanická poznámka</label><textarea id="ed-bio" class="textarea">' + TOS.esc(ex.biomechanics || '') + '</textarea></div>' +
       '<div class="field"><label>Bezpečnostní protokol</label><input id="ed-safe" class="input" value="' + TOS.esc(ex.safetyProtocol || '') + '"></div>' +
       '<button type="button" id="ed-save" class="btn btn-green btn-block" style="margin-bottom:8px">Uložit změny do katalogu</button>' +
@@ -2050,9 +2059,19 @@
 
     TOS.openModal(ex.name, html, function (bodyEl) {
       let chosenMetric = curMetric;
+      let chosenWeightStep = TOS.toNum(((TOS.state.settings.exerciseWeightStep || {})[ex.id]) || 0);
       const resSel = bodyEl.querySelector('#ed-res');
       const gymWrap = bodyEl.querySelector('#ed-gym-wrap');
       const srLbl = bodyEl.querySelector('#ed-sr-lbl');
+
+      bodyEl.querySelectorAll('[data-ed-wstep]').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          chosenWeightStep = parseFloat(btn.dataset.edWstep) || 0;
+          bodyEl.querySelectorAll('[data-ed-wstep]').forEach(function (b) {
+            b.classList.toggle('active', Math.abs((parseFloat(b.dataset.edWstep) || 0) - chosenWeightStep) < 0.001);
+          });
+        });
+      });
 
       resSel.addEventListener('change', function () {
         gymWrap.style.display = resSel.value === 'Volna_Vaha' ? 'none' : 'block';
@@ -2105,6 +2124,7 @@
         const restIn = bodyEl.querySelector('#ed-rest');
         const rawRest = restIn ? Number(restIn.value) : 0;
         if (restIn) TOS.setRestForExercise(ex.id, restIn.value);
+        if (typeof TOS.setWeightStepForExercise === 'function') TOS.setWeightStepForExercise(ex.id, chosenWeightStep);
         TOS.closeModal();
         if (rawRest > 0 && rawRest < 15) {
           TOS.toast('Katalog aktualizován (pauza navýšena na min. 15 s)');

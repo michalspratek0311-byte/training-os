@@ -61,17 +61,28 @@
         if (!itemUid || seenUids.has(itemUid)) return;
         seenUids.add(itemUid);
         const exIds = uniqueNonEmptyStrings_(it.exerciseIds);
-        items.push({
+        const rngSource = it.targetSetsRaw ||
+          ((it.targetSetsMin && it.targetSetsMax) ? (it.targetSetsMin + '–' + it.targetSetsMax) : it.targetSets);
+        const rng = parseTargetSetsRange_(rngSource);
+        const ssGroup = String(it.supersetGroup || '').trim().toUpperCase().slice(0, 4);
+        const normItem = {
           uid: itemUid,
           sourceSlotId: it.sourceSlotId ? String(it.sourceSlotId).trim() : null,
           slotName: String(it.slotName || '').trim(),
           exerciseIds: exIds,
-          targetSets: Math.max(1, Math.min(20, Math.round(toNum(it.targetSets) || 2))),
+          targetSets: rng.max,
           targetReps: String(it.targetReps || '').trim(),
           targetRir: String(it.targetRir || '').trim(),
           note: String(it.note || '').trim(),
           onlyGymId: String(it.onlyGymId || '').trim()
-        });
+        };
+        if (rng.min !== rng.max) {
+          normItem.targetSetsRaw = rng.raw;
+          normItem.targetSetsMin = rng.min;
+          normItem.targetSetsMax = rng.max;
+        }
+        if (ssGroup) normItem.supersetGroup = ssGroup;
+        items.push(normItem);
       });
 
       const gymOverrides = {};
@@ -407,7 +418,8 @@
         restCompound: 150,
         restIso: 75,
         trainingSplits: null,
-        exerciseRestSec: {} // lokální vlastní pauza per exerciseId (mimo SYNCED_SETTING_KEYS)
+        exerciseRestSec: {}, // lokální vlastní pauza per exerciseId (mimo SYNCED_SETTING_KEYS)
+        exerciseWeightStep: {} // lokální vlastní krok zátěže (kg) per exerciseId (mimo SYNCED_SETTING_KEYS)
       },
       ui: {
         activeTab: 'workout',
@@ -703,6 +715,9 @@
     if (!normalized.settings.exerciseRestSec || typeof normalized.settings.exerciseRestSec !== 'object') {
       normalized.settings.exerciseRestSec = {};
     }
+    if (!normalized.settings.exerciseWeightStep || typeof normalized.settings.exerciseWeightStep !== 'object') {
+      normalized.settings.exerciseWeightStep = {};
+    }
     if (normalized.settings.trainingSplits !== null && normalized.settings.trainingSplits !== undefined) {
       normalized.settings.trainingSplits = normalizeTrainingSplits_(normalized.settings.trainingSplits);
     } else {
@@ -888,6 +903,19 @@
     return round1(w * (1 + effReps / 30));
   }
 
+  function calcProgressScore(weight, reps) {
+    const w = Math.max(0, toNum(weight));
+    const r = Math.max(0, toNum(reps));
+    if (w <= 0 || r <= 0) return 0;
+    if (r === 1) return round2(w);
+    const effReps = r <= 15 ? r : (15 + (r - 15) * 0.5);
+    return round2(w * (1 + effReps / 30));
+  }
+
+  function hasPendingUnsentOutbox_(outbox) {
+    return Array.isArray(outbox) && outbox.some(function (it) { return !!(it && !it._lastError); });
+  }
+
   function calcTonnage(weight, reps) {
     return round2(Math.max(0, toNum(weight)) * Math.max(0, toNum(reps)));
   }
@@ -941,6 +969,21 @@
     if (w <= 0) return 0;
     const step = w < 25 ? 1.25 : 2.5;
     return Math.max(0, Math.round((w * 0.85) / step) * step);
+  }
+
+  function parseTargetSetsRange_(targetSetsReps) {
+    const raw = String(targetSetsReps === null || targetSetsReps === undefined ? '' : targetSetsReps).trim();
+    if (!raw) return { min: 2, max: 2, raw: '2' };
+    const mRange = raw.match(/^\s*(\d+)\s*[–\-]\s*(\d+)(?:\s*(?:[×xX*]|sér).*)?$/i);
+    if (mRange) {
+      const a = Math.max(1, Math.min(20, parseInt(mRange[1], 10)));
+      const b = Math.max(1, Math.min(20, parseInt(mRange[2], 10)));
+      const min = Math.min(a, b);
+      const max = Math.max(a, b);
+      return { min: min, max: max, raw: min === max ? String(min) : (min + '–' + max) };
+    }
+    const n = Math.max(1, Math.min(20, parseTargetSetsCount(raw)));
+    return { min: n, max: n, raw: String(n) };
   }
 
   function parseTargetSetsCount(targetSetsReps) {
@@ -1522,6 +1565,38 @@
 
     // Utility
     esc: esc,
+    calcProgressScore: calcProgressScore,
+    parseTargetSetsRange: parseTargetSetsRange_,
+    resolveEffectiveTargetSets: function (slot, ex, readiness) {
+      let rng;
+      if (slot && toNum(slot.targetSetsMin) > 0 && toNum(slot.targetSetsMax) > 0) {
+        const mn = Math.max(1, Math.min(20, Math.round(toNum(slot.targetSetsMin))));
+        const mx = Math.max(mn, Math.min(20, Math.round(toNum(slot.targetSetsMax))));
+        rng = { min: mn, max: mx };
+      } else if (slot && (slot.targetSetsRaw || slot.targetSets)) {
+        rng = parseTargetSetsRange_(slot.targetSetsRaw || slot.targetSets);
+      } else if (ex && ex.targetSetsReps) {
+        rng = parseTargetSetsRange_(ex.targetSetsReps);
+      } else {
+        rng = { min: 2, max: 2 };
+      }
+      const cnsPriority = (ex && ex.cnsPriority !== undefined)
+        ? ex.cnsPriority
+        : getCnsPriority((ex && ex.pattern) || (slot && slot.slotName) || '');
+      const isCompound = cnsPriority <= 7;
+      const rd = String(readiness || (this.state && this.state.ui && this.state.ui.readiness) || 'full').trim().toLowerCase();
+      if (rd === 'mild') {
+        return isCompound ? rng.min : 1;
+      }
+      if (rd === 'high') {
+        if (isCompound) return Math.min(2, Math.max(1, rng.min - 1));
+        if (rng.max === 1 && (cnsPriority >= 18 || /voliteln/i.test(String((slot && slot.note) || '')))) {
+          return 0;
+        }
+        return 1;
+      }
+      return rng.max;
+    },
     dateToISO: dateToISO,
     todayISO: todayISO,
     shiftDateISO: shiftDateISO,
@@ -1740,6 +1815,9 @@
       const prevRirRaw = lastTop.rir !== undefined && lastTop.rir !== '' ? parseInt(String(lastTop.rir), 10) : NaN;
       const overshotFailure = !isNaN(prevRirRaw) && prevRirRaw < targetRirNum;
 
+      const step = this.getWeightStepForExercise(ex, prevW);
+      const stepLbl = String(step).replace('.', ',');
+
       if (isTimeBased) {
         if (readiness === 'high' || readiness === 'mild') {
           const holdRir = readiness === 'high' ? '2' : targetRir;
@@ -1752,13 +1830,13 @@
           };
         }
         if (prevR >= maxReps && maxReps > minReps) {
-          const nextW = round2(prevW + 2.5);
+          const nextW = round2(prevW + step);
           return {
             weight: nextW,
             reps: minReps,
             rir: targetRir,
             mode: 'weight',
-            label: '+' + nextW + ' kg × ' + minReps + ' s (+2,5 kg)'
+            label: '+' + nextW + ' kg × ' + minReps + ' s (+' + stepLbl + ' kg)'
           };
         }
         const nextSec = prevR + 5;
@@ -1772,8 +1850,7 @@
       }
 
       if (readiness === 'high') {
-        const step = prevW < 25 ? 1.25 : 2.5;
-        const reducedW = prevW >= 10 ? Math.max(0, Math.round((prevW * 0.95) / step) * step) : 0;
+        const reducedW = prevW >= 10 ? Math.max(0, round2(Math.round((prevW * 0.95) / step) * step)) : 0;
         if (prevW >= 10 && reducedW > 0 && reducedW < prevW) {
           const autoReps = Math.max(minReps, prevR - 1);
           return {
@@ -1809,11 +1886,11 @@
       if (prevW <= 0) {
         if (prevR >= maxReps && isWeightedBodyweightName(ex && ex.name, ex && ex.resistanceType)) {
           return {
-            weight: 2.5,
+            weight: step,
             reps: minReps,
             rir: targetRir,
             mode: 'weight',
-            label: '+2,5 kg × ' + minReps + ' op. (přidat zátěž)'
+            label: '+' + stepLbl + ' kg × ' + minReps + ' op. (přidat zátěž)'
           };
         }
         const nextR = prevR + 1;
@@ -1827,14 +1904,13 @@
       }
 
       if (prevR >= maxReps) {
-        const step = prevW < 25 ? 1.25 : 2.5;
         const nextW = round2(prevW + step);
         return {
           weight: nextW,
           reps: minReps,
           rir: targetRir,
           mode: 'weight',
-          label: nextW + ' kg × ' + minReps + ' (+' + step + ' kg)'
+          label: nextW + ' kg × ' + minReps + ' (+' + stepLbl + ' kg)'
         };
       }
 
@@ -2043,17 +2119,24 @@
           if (Array.isArray(sl.alternativeIds)) {
             sl.alternativeIds.forEach(function (id) { if (id) rawEx.push(id); });
           }
-          return {
+          const rng = parseTargetSetsRange_(sl.targetSets);
+          const itemObj = {
             uid: String(sl.slotId).trim(),
             sourceSlotId: String(sl.slotId).trim(),
             slotName: String(sl.slotName || sl.slotId).trim(),
             exerciseIds: uniqueNonEmptyStrings_(rawEx),
-            targetSets: Math.max(1, parseTargetSetsCount(sl.targetSets)),
+            targetSets: rng.max,
             targetReps: String(sl.targetReps || '').trim(),
             targetRir: String(sl.targetRir || '').trim(),
             note: String(sl.note || '').trim(),
             onlyGymId: ''
           };
+          if (rng.min !== rng.max) {
+            itemObj.targetSetsRaw = rng.raw;
+            itemObj.targetSetsMin = rng.min;
+            itemObj.targetSetsMax = rng.max;
+          }
+          return itemObj;
         });
         phaseMap[ph] = meta.id;
         splits[meta.id] = {
@@ -2282,18 +2365,22 @@
         const it = entry.item;
         const orig = it.sourceSlotId ? origBySlotId[it.sourceSlotId] : null;
         const exIds = Array.isArray(it.exerciseIds) ? it.exerciseIds : [];
+        const rng = parseTargetSetsRange_(it.targetSetsRaw || ((it.targetSetsMin && it.targetSetsMax) ? (it.targetSetsMin + '–' + it.targetSetsMax) : it.targetSets));
         return {
           slotId: it.uid,
           sourceSlotId: it.sourceSlotId || null,
           phase: target,
           order: idx + 1,
           slotName: it.slotName || it.uid,
-          targetSets: String(Math.max(1, Math.round(toNum(it.targetSets) || 2))),
+          targetSets: rng.raw,
+          targetSetsMin: rng.min,
+          targetSetsMax: rng.max,
           targetReps: String(it.targetReps || ''),
           targetRir: String(it.targetRir || ''),
           defaultExerciseId: exIds[0] || '',
           alternativeIds: exIds.length > 1 ? exIds.slice(1) : [],
           note: (it.note !== undefined && it.note !== null) ? String(it.note) : (orig ? String(orig.note || '') : ''),
+          supersetGroup: String(it.supersetGroup || '').trim().toUpperCase(),
           onlyGymId: String(it.onlyGymId || ''),
           _isCustomSplitItem: true,
           _isHiddenInGym: false
@@ -2324,17 +2411,21 @@
         return hiddenSet.has(it.uid);
       }).map(function (it) {
         const exIds = Array.isArray(it.exerciseIds) ? it.exerciseIds : [];
+        const rng = parseTargetSetsRange_(it.targetSetsRaw || ((it.targetSetsMin && it.targetSetsMax) ? (it.targetSetsMin + '–' + it.targetSetsMax) : it.targetSets));
         return {
           slotId: it.uid,
           sourceSlotId: it.sourceSlotId || null,
           phase: target,
           slotName: it.slotName || it.uid,
-          targetSets: String(Math.max(1, Math.round(toNum(it.targetSets) || 2))),
+          targetSets: rng.raw,
+          targetSetsMin: rng.min,
+          targetSetsMax: rng.max,
           targetReps: String(it.targetReps || ''),
           targetRir: String(it.targetRir || ''),
           defaultExerciseId: exIds[0] || '',
           alternativeIds: exIds.length > 1 ? exIds.slice(1) : [],
           note: String(it.note || ''),
+          supersetGroup: String(it.supersetGroup || '').trim().toUpperCase(),
           onlyGymId: String(it.onlyGymId || ''),
           _isHiddenInGym: true
         };
@@ -2357,7 +2448,7 @@
         const sp = ts.splits[sid];
         const items = Array.isArray(sp.items) ? sp.items : [];
         const totalSets = items.reduce(function (sum, it) {
-          return sum + Math.max(1, Math.round(toNum(it && it.targetSets) || 2));
+          return sum + Math.max(1, Math.round(toNum((it && (it.targetSetsMax || it.targetSets)) || 2)));
         }, 0);
         return {
           id: sp.id || sid,
@@ -2390,17 +2481,26 @@
       const src = (copyFromSplitId && next.splits[copyFromSplitId]) ? next.splits[copyFromSplitId] : null;
       const items = (src && Array.isArray(src.items))
         ? src.items.map(function (it) {
-            return {
+            const rng = parseTargetSetsRange_(it.targetSetsRaw || ((it.targetSetsMin && it.targetSetsMax) ? (it.targetSetsMin + '–' + it.targetSetsMax) : it.targetSets));
+            const ssGroup = String(it.supersetGroup || '').trim().toUpperCase().slice(0, 4);
+            const copy = {
               uid: uid('it'),
               sourceSlotId: null,
               slotName: String(it.slotName || '').trim(),
               exerciseIds: uniqueNonEmptyStrings_(it.exerciseIds),
-              targetSets: Math.max(1, Math.min(20, Math.round(toNum(it.targetSets) || 2))),
+              targetSets: rng.max,
               targetReps: String(it.targetReps || '').trim(),
               targetRir: String(it.targetRir || '').trim(),
               note: String(it.note || '').trim(),
               onlyGymId: String(it.onlyGymId || '').trim()
             };
+            if (rng.min !== rng.max) {
+              copy.targetSetsRaw = rng.raw;
+              copy.targetSetsMin = rng.min;
+              copy.targetSetsMax = rng.max;
+            }
+            if (ssGroup) copy.supersetGroup = ssGroup;
+            return copy;
           })
         : [];
       next.splits[newId] = {
@@ -2505,17 +2605,25 @@
       const d = itemData || {};
       const newUid = uid('it');
       const onlyGym = (scope === 'gym' && gymId) ? String(gymId) : String(d.onlyGymId || '').trim();
+      const rng = parseTargetSetsRange_(d.targetSetsRaw || ((d.targetSetsMin && d.targetSetsMax) ? (d.targetSetsMin + '–' + d.targetSetsMax) : d.targetSets));
+      const ssGroup = String(d.supersetGroup || '').trim().toUpperCase().slice(0, 4);
       const newItem = {
         uid: newUid,
         sourceSlotId: null,
         slotName: String(d.slotName || 'Nový slot').trim(),
         exerciseIds: uniqueNonEmptyStrings_(d.exerciseIds),
-        targetSets: Math.max(1, Math.min(20, Math.round(toNum(d.targetSets) || 2))),
+        targetSets: rng.max,
         targetReps: String(d.targetReps || '').trim(),
         targetRir: String(d.targetRir || '').trim(),
         note: String(d.note || '').trim(),
         onlyGymId: onlyGym
       };
+      if (rng.min !== rng.max) {
+        newItem.targetSetsRaw = rng.raw;
+        newItem.targetSetsMin = rng.min;
+        newItem.targetSetsMax = rng.max;
+      }
+      if (ssGroup) newItem.supersetGroup = ssGroup;
       sp.items.push(newItem);
       if (onlyGym && sp.gymOverrides[onlyGym] && Array.isArray(sp.gymOverrides[onlyGym].order) && sp.gymOverrides[onlyGym].order.length > 0) {
         sp.gymOverrides[onlyGym].order.push(newUid);
@@ -2531,10 +2639,27 @@
       const item = sp.items.find(function (it) { return it && it.uid === itemUid; });
       if (!item) return false;
       if (patch.slotName !== undefined) item.slotName = String(patch.slotName || '').trim() || item.slotName;
-      if (patch.targetSets !== undefined) item.targetSets = Math.max(1, Math.min(20, Math.round(toNum(patch.targetSets) || 2)));
+      if (patch.targetSets !== undefined || patch.targetSetsRaw !== undefined) {
+        const rng = parseTargetSetsRange_(patch.targetSetsRaw !== undefined ? patch.targetSetsRaw : patch.targetSets);
+        item.targetSets = rng.max;
+        if (rng.min !== rng.max) {
+          item.targetSetsRaw = rng.raw;
+          item.targetSetsMin = rng.min;
+          item.targetSetsMax = rng.max;
+        } else {
+          delete item.targetSetsRaw;
+          delete item.targetSetsMin;
+          delete item.targetSetsMax;
+        }
+      }
       if (patch.targetReps !== undefined) item.targetReps = String(patch.targetReps || '').trim();
       if (patch.targetRir !== undefined) item.targetRir = String(patch.targetRir || '').trim();
       if (patch.note !== undefined) item.note = String(patch.note || '').trim();
+      if (patch.supersetGroup !== undefined) {
+        const ssGroup = String(patch.supersetGroup || '').trim().toUpperCase().slice(0, 4);
+        if (ssGroup) item.supersetGroup = ssGroup;
+        else delete item.supersetGroup;
+      }
       if (patch.onlyGymId !== undefined) item.onlyGymId = String(patch.onlyGymId || '').trim();
       if (Array.isArray(patch.exerciseIds)) {
         const cleanEx = uniqueNonEmptyStrings_(patch.exerciseIds);
@@ -3023,7 +3148,7 @@
         const effWeight = isTime ? w : (usesBW ? round1(dayBw + w) : w);
         const e1rm = (isTime || isPureBW) ? 0 : calcE1RM(effWeight, r);
         const tonnageVal = isTime ? 0 : calcTonnage(w, r);
-        const score = isTime ? (r * (1 + w * 0.02)) : (isPureBW ? r : e1rm);
+        const score = isTime ? (r * (1 + w * 0.02)) : (isPureBW ? r : calcProgressScore(effWeight, r));
 
         // Uzavřít předchozí den při přechodu na nové datum
         if (currentDayDate[pairKey] && currentDayDate[pairKey] !== l.date) {
@@ -3200,6 +3325,33 @@
       this.save({ uiOnly: true });
     },
 
+    getWeightStepForExercise: function (ex, refWeight) {
+      const s = this.state.settings || {};
+      const map = s.exerciseWeightStep || {};
+      if (ex && ex.id && toNum(map[ex.id]) >= 0.25) {
+        return round2(toNum(map[ex.id]));
+      }
+      const w = toNum(refWeight);
+      if (w > 0 && w <= 12.5 && (!ex || ex.resistanceType !== 'Volna_Vaha' || isDumbbellOrKbName(ex.name))) {
+        return 1.25;
+      }
+      return 2.5;
+    },
+
+    setWeightStepForExercise: function (exId, step) {
+      if (!exId) return;
+      if (!this.state.settings.exerciseWeightStep || typeof this.state.settings.exerciseWeightStep !== 'object') {
+        this.state.settings.exerciseWeightStep = {};
+      }
+      const n = round2(toNum(step));
+      if (n >= 0.25) {
+        this.state.settings.exerciseWeightStep[exId] = n;
+      } else {
+        delete this.state.settings.exerciseWeightStep[exId];
+      }
+      this.save({ uiOnly: true });
+    },
+
     getSupersetMapForPhase: function (phaseCode, planSlots) {
       const map = {};
       if (!phaseCode || !Array.isArray(planSlots) || planSlots.length < 2) return map;
@@ -3221,15 +3373,19 @@
 
         const key = phaseCode + ':' + a.slotId + '+' + b.slotId;
         const ov = overrides[key];
-        const autoMatch = !blockedByPrevUnpair[a.slotId] && hasSsNote(a.note) && hasSsNote(b.note);
+        const grpA = String(a.supersetGroup || '').trim().toUpperCase();
+        const grpB = String(b.supersetGroup || '').trim().toUpperCase();
+        const explicitMatch = !!(grpA && grpB && grpA === grpB);
+        const fallbackMatch = !grpA && !grpB && hasSsNote(a.note) && hasSsNote(b.note);
+        const autoMatch = !blockedByPrevUnpair[a.slotId] && (explicitMatch || fallbackMatch);
         if (ov === false) {
           blockedByPrevUnpair[b.slotId] = true;
         }
         const isPaired = ov === true || (ov !== false && autoMatch);
 
         if (isPaired) {
-          const letter = letters[pairIdx % letters.length];
-          pairIdx++;
+          const letter = explicitMatch ? grpA : letters[pairIdx % letters.length];
+          if (!explicitMatch) pairIdx++;
           map[a.slotId] = { role: 'A1', label: 'SS • ' + letter + '1', pairKey: key, partnerSlotId: b.slotId, partnerIdx: i + 1 };
           map[b.slotId] = { role: 'A2', label: 'SS • ' + letter + '2', pairKey: key, partnerSlotId: a.slotId, partnerIdx: i };
           i++; // přeskočit partnera, aby se neřetězil do dalšího páru
@@ -3277,7 +3433,7 @@
         const rirNum = hasRir ? Math.max(0, Math.min(3, Math.round(parsedRir))) : 0;
         const rawScore = l.score;
         const rirScore = (hasRir && !l.isTime)
-          ? (l.effectiveWeight > 0 ? calcE1RM(l.effectiveWeight, l.reps + rirNum) : (l.reps + rirNum))
+          ? (l.effectiveWeight > 0 ? calcProgressScore(l.effectiveWeight, l.reps + rirNum) : (l.reps + rirNum))
           : rawScore;
         const cur = dailyBest[l.date];
         const cmpVal = (cur && cur.hasRir && hasRir) ? rirScore : rawScore;
@@ -4125,6 +4281,13 @@
         });
         this.state.settings.exerciseRestSec = nextRestMap;
       }
+      if (this.state.settings && this.state.settings.exerciseWeightStep && typeof this.state.settings.exerciseWeightStep === 'object') {
+        const nextStepMap = {};
+        Object.keys(this.state.settings.exerciseWeightStep).forEach((k) => {
+          nextStepMap[remap(k)] = this.state.settings.exerciseWeightStep[k];
+        });
+        this.state.settings.exerciseWeightStep = nextStepMap;
+      }
       if (this.state.settings && this.state.settings.trainingSplits) {
         remapTrainingSplitsObject_(this.state.settings.trainingSplits, remap);
       }
@@ -4294,8 +4457,8 @@
       if (this._pulling || this._syncing || this._pendingUndoDeletes > 0 || (this._syncingIntervals && !allowDuringIntervals)) {
         return { ok: false, busy: true };
       }
-      // Nikdy nepřepisovat lokální data, pokud čekají neodeslané položky ve frontě
-      if (this.state.outbox.length > 0) {
+      // Nikdy nepřepisovat lokální data, pokud čekají neodeslané (neselhané) položky ve frontě
+      if (hasPendingUnsentOutbox_(this.state.outbox)) {
         if (!silent) toast('Ve frontě čekají neodeslané změny — nejdřív odešli frontu.');
         return { ok: false, pendingOutbox: true };
       }
@@ -4312,8 +4475,8 @@
         if (json.status !== 'ok') throw new Error(json.message || 'API nevrátilo status ok');
 
         // Pokud mezitím uživatel za běhu fetch něco zapsal, nepřepisuj lokální stav
-        if (this.state.outbox.length > 0 || this._mutationSeq !== seqAtStart || this._pendingUndoDeletes > 0) {
-          this.state.ui.syncStatus = this.state.outbox.length > 0 ? 'pending' : this.state.ui.syncStatus;
+        if (hasPendingUnsentOutbox_(this.state.outbox) || this._mutationSeq !== seqAtStart || this._pendingUndoDeletes > 0) {
+          this.state.ui.syncStatus = hasPendingUnsentOutbox_(this.state.outbox) ? 'pending' : this.state.ui.syncStatus;
           this.save();
           return { ok: true, deferredOverwrite: true };
         }
@@ -4356,7 +4519,9 @@
         }
 
         this.state.ui.lastSyncAt = new Date().toISOString();
-        this.state.ui.syncStatus = this.state.outbox.length ? 'pending' : 'online';
+        const hasUnsentAfterPull = hasPendingUnsentOutbox_(this.state.outbox);
+        const hasFailedAfterPull = this.state.outbox.some(function (it) { return !!(it && it._lastError); });
+        this.state.ui.syncStatus = hasUnsentAfterPull ? 'pending' : (hasFailedAfterPull ? 'error' : 'online');
         this.save();
         const activeEl = document.activeElement;
         const isEditingInput = !!(activeEl && (activeEl.tagName === 'INPUT' || activeEl.tagName === 'TEXTAREA' || activeEl.tagName === 'SELECT'));
@@ -4375,8 +4540,8 @@
         return { ok: false, error: err.message };
       } finally {
         this._pulling = false;
-        if (this.state.outbox.length > 0 && navigator.onLine && !this._syncing && !this._syncingIntervals) {
-          setTimeout(() => { this.pushOutbox(true); }, 0);
+        if (hasPendingUnsentOutbox_(this.state.outbox) && navigator.onLine && !this._syncing && !this._syncingIntervals) {
+          setTimeout(() => { this.pushOutbox(true, { skipFailed: true }); }, 0);
         }
       }
     },
@@ -4386,9 +4551,9 @@
         if (!silent) toast('Synchronizace už probíhá...');
         return { ok: false, busy: true };
       }
-      if (this.state.outbox.length > 0) {
-        const pushRes = await this.pushOutbox(true);
-        if (!pushRes.ok) {
+      if (hasPendingUnsentOutbox_(this.state.outbox)) {
+        const pushRes = await this.pushOutbox(true, { skipFailed: true });
+        if (!pushRes.ok && !pushRes.partial) {
           if (!silent) {
             toast(pushRes.busy ? 'Synchronizace už probíhá...' : ('Nepodařilo se odeslat frontu: ' + (pushRes.error || 'offline')), 3500);
           }
@@ -4396,8 +4561,8 @@
         }
       }
       const pullRes = await this.pullFromServer(silent);
-      if (this.state.outbox.length > 0) {
-        await this.pushOutbox(true);
+      if (hasPendingUnsentOutbox_(this.state.outbox)) {
+        await this.pushOutbox(true, { skipFailed: true });
       }
       return pullRes;
     },
@@ -4461,10 +4626,10 @@
         if (this._pendingUndoDeletes > 0 && this._flushPendingDeletes && this._flushPendingDeletes.length) {
           this._flushPendingDeletes.slice().forEach(function (fn) { try { fn(); } catch (e) {} });
         }
-        // Nejprve odeslat čekající lokální změny, aby je import z Intervals.icu nepřepsal
-        if (this.state.outbox.length > 0) {
-          const prePush = await this.pushOutbox(true, { allowDuringIntervals: true });
-          if (!prePush.ok) {
+        // Nejprve odeslat čekající (neselhané) lokální změny, aby je import z Intervals.icu nepřepsal
+        if (hasPendingUnsentOutbox_(this.state.outbox)) {
+          const prePush = await this.pushOutbox(true, { allowDuringIntervals: true, skipFailed: true });
+          if (!prePush.ok && !prePush.partial) {
             toast('Nejdřív se musí odeslat čekající fronta.', 3200);
             return prePush;
           }

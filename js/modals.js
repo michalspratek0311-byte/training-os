@@ -310,6 +310,7 @@
     const canSkipToday = !editLog && todaySetsCount === 0 && !TOS.isCardCompletedEarly(cardKey);
     const isTime = (editLog && editLog.isTime) || TOS.isTimeExercise(exercise, slotObj);
     const dpTarget = !editLog ? TOS.computeDoubleProgressionTarget(slotObj, exercise, lastTop, TOS.state.ui.readiness) : null;
+    const initWeightStep = TOS.getWeightStepForExercise(exercise, (lastTop && lastTop.weight) || 0);
     const isoDp = isTime ? dpTarget : null;
     const isoTargetSec = isTime ? (isoDp ? isoDp.reps : (lastTop ? lastTop.reps : 0)) : 0;
 
@@ -387,9 +388,9 @@
         '<div class="field">' +
           '<label>Váha (kg) <span class="muted">(0 = vlastní váha)</span></label>' +
           '<div class="stepper">' +
-            '<button type="button" data-step-w="-2.5">−</button>' +
-            '<input id="m-weight" class="input tabular" type="number" step="0.5" min="0" value="' + initVals.weight + '">' +
-            '<button type="button" data-step-w="2.5">+</button>' +
+            '<button type="button" data-step-w="-' + initWeightStep + '">−</button>' +
+            '<input id="m-weight" class="input tabular" type="number" step="0.25" min="0" value="' + initVals.weight + '">' +
+            '<button type="button" data-step-w="' + initWeightStep + '">+</button>' +
           '</div>' +
         '</div>' +
         '<div class="field">' +
@@ -478,6 +479,24 @@
             restOpts.map(function (ro) {
               const isAct = ro.sec === curCustomRest;
               return '<button type="button" class="chip' + (isAct ? ' active' : '') + '" data-ex-rest="' + ro.sec + '">' + ro.lbl + '</button>';
+            }).join('') +
+          '</div>' +
+        '</div>';
+      const customStepMap = (TOS.state.settings && TOS.state.settings.exerciseWeightStep) || {};
+      const curCustomStep = TOS.toNum(customStepMap[exercise.id]) >= 0.25 ? TOS.round2(TOS.toNum(customStepMap[exercise.id])) : 0;
+      const stepOpts = [
+        { val: 0, lbl: 'Auto' },
+        { val: 1.25, lbl: '1,25\u00A0kg' },
+        { val: 2.5, lbl: '2,5\u00A0kg' },
+        { val: 5, lbl: '5\u00A0kg' }
+      ];
+      html +=
+        '<div class="field">' +
+          '<label>Krok zátěže (DP & ±):</label>' +
+          '<div class="ex-rest-chips">' +
+            stepOpts.map(function (so) {
+              const isAct = Math.abs(so.val - curCustomStep) < 0.001;
+              return '<button type="button" class="chip' + (isAct ? ' active' : '') + '" data-ex-wstep="' + so.val + '">' + so.lbl + '</button>';
             }).join('') +
           '</div>' +
         '</div>';
@@ -683,7 +702,7 @@
 
       bodyEl.querySelectorAll('[data-step-w]').forEach(function (btn) {
         btn.addEventListener('click', function () {
-          const next = Math.max(0, Math.round((TOS.toNum(wIn.value) + parseFloat(btn.dataset.stepW)) * 10) / 10);
+          const next = Math.max(0, TOS.round2(TOS.toNum(wIn.value) + parseFloat(btn.dataset.stepW)));
           wIn.value = next;
           refreshLiveCalc();
         });
@@ -805,6 +824,22 @@
             if (restLbl) {
               restLbl.textContent = 'Po uložení spustit pauzovač (' + TOS.timers.formatMMSS(TOS.getRestForExercise(exercise)) + ')';
             }
+          });
+        });
+        bodyEl.querySelectorAll('[data-ex-wstep]').forEach(function (chipBtn) {
+          chipBtn.addEventListener('click', function () {
+            const val = parseFloat(chipBtn.dataset.exWstep) || 0;
+            TOS.setWeightStepForExercise(exercise.id, val);
+            bodyEl.querySelectorAll('[data-ex-wstep]').forEach(function (b) {
+              b.classList.toggle('active', Math.abs((parseFloat(b.dataset.exWstep) || 0) - val) < 0.001);
+            });
+            const effStep = TOS.getWeightStepForExercise(exercise, TOS.toNum(wIn.value));
+            const stepBtns = bodyEl.querySelectorAll('[data-step-w]');
+            if (stepBtns.length >= 2) {
+              stepBtns[0].dataset.stepW = String(-effStep);
+              stepBtns[1].dataset.stepW = String(effStep);
+            }
+            TOS.toast(val > 0 ? ('Krok zátěže: ' + String(val).replace('.', ',') + ' kg') : 'Krok zátěže: Auto');
           });
         });
       }
@@ -1706,7 +1741,9 @@
     const gyms = TOS.state.data.gyms || [];
     const activeGymId = TOS.state.ui.activeGymId || '';
     let localExIds = Array.isArray(item.exerciseIds) ? item.exerciseIds.slice() : [];
-    const initSets = Math.max(1, Math.min(20, Math.round(TOS.toNum(item.targetSets) || 2)));
+    const initSetsRng = TOS.parseTargetSetsRange(item.targetSetsRaw || ((item.targetSetsMin && item.targetSetsMax) ? (item.targetSetsMin + '–' + item.targetSetsMax) : item.targetSets));
+    const initSetsRaw = initSetsRng.raw;
+    const initSsGroup = String(item.supersetGroup || '').trim().toUpperCase();
 
     const gymOptionsHtml =
       '<option value="" ' + (!item.onlyGymId ? 'selected' : '') + '>Všechna fitka</option>' +
@@ -1717,20 +1754,28 @@
     const html =
       (onCancel ? '<button type="button" id="se-back" class="btn btn-sm btn-ghost" style="min-height:36px;margin-bottom:8px">← Zpět do splitu</button>' : '') +
       '<div class="field"><label>Název slotu</label><input id="se-slot-name" class="input" value="' + TOS.esc(item.slotName || '') + '" placeholder="Např. Dřepový vzor"></div>' +
-      '<div class="field"><label>Cílové série</label>' +
+      '<div class="field"><label>Cílové série <span class="muted">(číslo nebo rozsah, např. 2–3)</span></label>' +
         '<div class="row" style="gap:6px;flex-wrap:wrap">' +
-          [1, 2, 3, 4, 5].map(function (n) {
-            return '<button type="button" class="btn btn-sm ' + (initSets === n ? 'btn-primary' : '') + '" data-se-sets-btn="' + n + '" style="min-width:38px;min-height:38px">' + n + '</button>';
+          ['1', '2', '2–3', '3', '4'].map(function (val) {
+            return '<button type="button" class="btn btn-sm ' + (initSetsRaw === val ? 'btn-primary' : '') + '" data-se-sets-btn="' + val + '" style="min-width:40px;min-height:38px">' + val + '</button>';
           }).join('') +
-          '<input id="se-sets" type="number" inputmode="numeric" min="1" max="20" class="input tabular" style="width:68px;min-height:38px;text-align:center" value="' + initSets + '">' +
+          '<input id="se-sets" type="text" class="input tabular" style="width:76px;min-height:38px;text-align:center" value="' + TOS.esc(initSetsRaw) + '" placeholder="2–3">' +
         '</div>' +
       '</div>' +
       '<div class="grid-2">' +
         '<div class="field"><label>Opakování / čas</label><input id="se-reps" class="input" value="' + TOS.esc(item.targetReps || '') + '" placeholder="5–8 nebo 45 s"></div>' +
         '<div class="field"><label>Cílové RIR</label><input id="se-rir" class="input" value="' + TOS.esc(item.targetRir || '') + '" placeholder="RIR 1–2"></div>' +
       '</div>' +
-      '<div class="field"><label>Poznámka slotu</label><input id="se-note" class="input" value="' + TOS.esc(item.note || '') + '" placeholder="Např. Supersérie A, pauza, tempo..."></div>' +
-      '<div class="field"><label>Dostupnost v posilovnách</label><select id="se-only-gym" class="select">' + gymOptionsHtml + '</select></div>' +
+      '<div class="grid-2">' +
+        '<div class="field"><label>Supersérie skupina</label><select id="se-ss-group" class="select">' +
+          '<option value="" ' + (!initSsGroup ? 'selected' : '') + '>Bez supersérie</option>' +
+          ['A', 'B', 'C', 'D'].map(function (g) {
+            return '<option value="' + g + '" ' + (initSsGroup === g ? 'selected' : '') + '>Skupina ' + g + '</option>';
+          }).join('') +
+        '</select></div>' +
+        '<div class="field"><label>Dostupnost</label><select id="se-only-gym" class="select">' + gymOptionsHtml + '</select></div>' +
+      '</div>' +
+      '<div class="field"><label>Poznámka slotu</label><input id="se-note" class="input" value="' + TOS.esc(item.note || '') + '" placeholder="Pauza, tempo, technický tip..."></div>' +
       '<div class="field" style="border-top:1px solid var(--border);padding-top:10px">' +
         '<label>Varianty cviku (první = výchozí)</label>' +
         '<div id="se-var-list" style="display:flex;flex-direction:column;gap:6px;margin-bottom:8px"></div>' +
@@ -1747,9 +1792,9 @@
       const varCandEl = bodyEl.querySelector('#se-var-candidates');
 
       function syncSetsBtns() {
-        const cur = Math.max(1, Math.min(20, Math.round(TOS.toNum(setsIn.value) || 2)));
+        const curRaw = TOS.parseTargetSetsRange(setsIn.value).raw;
         bodyEl.querySelectorAll('[data-se-sets-btn]').forEach(function (b) {
-          b.className = 'btn btn-sm ' + (parseInt(b.dataset.seSetsBtn, 10) === cur ? 'btn-primary' : '');
+          b.className = 'btn btn-sm ' + (b.dataset.seSetsBtn === curRaw ? 'btn-primary' : '');
         });
       }
       bodyEl.querySelectorAll('[data-se-sets-btn]').forEach(function (b) {
@@ -1843,11 +1888,15 @@
 
       bodyEl.querySelector('#se-var-new-ex').addEventListener('click', function () {
         // Zachovat dosavadní úpravy formuláře, aby se při vytvoření nového cviku neztratily
+        const ssGroupEl = bodyEl.querySelector('#se-ss-group');
+        const setsRng = TOS.parseTargetSetsRange(setsIn.value);
         const snapshotPatch = {
           slotName: bodyEl.querySelector('#se-slot-name').value.trim(),
-          targetSets: Math.max(1, Math.min(20, Math.round(TOS.toNum(setsIn.value) || 2))),
+          targetSets: setsRng.max,
+          targetSetsRaw: setsRng.raw,
           targetReps: bodyEl.querySelector('#se-reps').value.trim(),
           targetRir: bodyEl.querySelector('#se-rir').value.trim(),
+          supersetGroup: ssGroupEl ? ssGroupEl.value : '',
           note: bodyEl.querySelector('#se-note').value.trim(),
           onlyGymId: bodyEl.querySelector('#se-only-gym').value,
           exerciseIds: localExIds
@@ -1871,11 +1920,15 @@
 
       bodyEl.querySelector('#se-save').addEventListener('click', function () {
         if (!localExIds.length) return TOS.toast('Slot musí mít alespoň jeden cvik.');
+        const ssGroupEl = bodyEl.querySelector('#se-ss-group');
+        const setsRng = TOS.parseTargetSetsRange(setsIn.value);
         const ok = TOS.updateDraftSplitItem(draft, phaseOrSplitId, itemUid, {
           slotName: bodyEl.querySelector('#se-slot-name').value.trim(),
-          targetSets: Math.max(1, Math.min(20, Math.round(TOS.toNum(setsIn.value) || 2))),
+          targetSets: setsRng.max,
+          targetSetsRaw: setsRng.raw,
           targetReps: bodyEl.querySelector('#se-reps').value.trim(),
           targetRir: bodyEl.querySelector('#se-rir').value.trim(),
+          supersetGroup: ssGroupEl ? ssGroupEl.value : '',
           note: bodyEl.querySelector('#se-note').value.trim(),
           onlyGymId: bodyEl.querySelector('#se-only-gym').value,
           exerciseIds: localExIds
