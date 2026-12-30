@@ -296,7 +296,7 @@
       }
     }
 
-    const slotObj = o.slotId ? (TOS.state.data.planSlots || []).find(function (sl) { return sl.slotId === o.slotId; }) : null;
+    const slotObj = o.slotId ? TOS.getSlotById(o.slotId) : null;
     const slotVariantIds = slotObj ? new Set(TOS.getSlotVariants(slotObj).map(function (v) { return v.id; })) : null;
     if (slotVariantIds && exercise.id) slotVariantIds.add(exercise.id);
     const todaySetsCount = !editLog ? (TOS.state.data.strengthLogs || []).filter(function (l) {
@@ -1552,6 +1552,302 @@
     });
   }
 
+  /* ==================== MODÁLY PRO ÚPRAVU SPLITŮ (REŽIM ✎ UPRAVIT) ==================== */
+
+  function parseDefaultRepsFromExercise_(ex) {
+    if (!ex) return '8–10';
+    const raw = String(ex.targetSetsReps || '').trim();
+    const m = raw.match(/[×xX*]\s*(.+)$/);
+    if (m && m[1].trim()) return m[1].trim();
+    return TOS.isTimeExercise(ex, null) ? '45 s' : '8–10';
+  }
+
+  function openAddSplitItemModal(phaseCode, opts) {
+    const o = opts || {};
+    const draft = o.draft;
+    const scope = o.scope === 'gym' ? 'gym' : 'all';
+    const gymId = o.gymId || TOS.state.ui.activeGymId || '';
+    const onAdded = typeof o.onAdded === 'function' ? o.onAdded : function () {};
+    const splitKey = phaseCode === 'F1' ? 'Full Body (A)' : (phaseCode === 'F3' ? 'Upper' : (phaseCode === 'F6' ? 'Full Body (B)' : ''));
+    const gym = gymId ? TOS.getGymById(gymId) : null;
+
+    const allCatalog = (TOS.state.data.catalog || []).filter(function (c) { return !c.archived; }).slice().sort(function (a, b) {
+      const aIn = TOS.isExerciseAvailableInGym(a, gymId) ? 0 : 1;
+      const bIn = TOS.isExerciseAvailableInGym(b, gymId) ? 0 : 1;
+      if (aIn !== bIn) return aIn - bIn;
+      return String(a.name || '').localeCompare(String(b.name || ''), 'cs');
+    });
+
+    const scopeNote = (scope === 'gym' && gym)
+      ? ('Nový cvik bude viditelný jen ve fitku <strong>' + TOS.esc(gym.name) + '</strong>.')
+      : 'Nový cvik se přidá globálně pro všechna fitka.';
+
+    const html =
+      '<div class="small muted" style="margin-bottom:8px">' + scopeNote + '</div>' +
+      '<div class="field"><input id="split-add-search" class="input" placeholder="Hledat cvik v katalogu..."></div>' +
+      '<div id="split-add-list" style="max-height:50vh;overflow-y:auto;display:flex;flex-direction:column;gap:6px"></div>' +
+      '<div style="border-top:1px solid var(--border);margin-top:12px;padding-top:10px">' +
+        '<button type="button" id="btn-split-add-new-ex" class="btn btn-primary btn-block">+ Vytvořit úplně nový cvik</button>' +
+      '</div>';
+
+    TOS.openModal('Přidat cvik do fáze ' + phaseCode, html, function (bodyEl) {
+      const listEl = bodyEl.querySelector('#split-add-list');
+      const searchEl = bodyEl.querySelector('#split-add-search');
+
+      function pickExercise(ex) {
+        if (!ex || !draft) return;
+        const item = TOS.addDraftSplitItem(draft, phaseCode, {
+          slotName: ex.pattern || ex.name,
+          exerciseIds: [ex.id],
+          targetSets: Math.max(1, TOS.parseTargetSetsCount(ex.targetSetsReps)),
+          targetReps: parseDefaultRepsFromExercise_(ex),
+          targetRir: ex.targetRir || 'RIR 1',
+          note: ''
+        }, scope, gymId);
+        TOS.closeModal();
+        if (item) {
+          onAdded(item);
+          TOS.toast('Přidáno do splitu: ' + ex.name);
+        }
+      }
+
+      function renderList(q) {
+        const ql = (q || '').trim().toLowerCase();
+        const filtered = allCatalog.filter(function (ex) {
+          return !ql ||
+            String(ex.name || '').toLowerCase().indexOf(ql) !== -1 ||
+            String(ex.muscle || '').toLowerCase().indexOf(ql) !== -1 ||
+            String(ex.pattern || '').toLowerCase().indexOf(ql) !== -1 ||
+            String(ex.gymName || '').toLowerCase().indexOf(ql) !== -1;
+        });
+        listEl.innerHTML = filtered.slice(0, 50).map(function (ex) {
+          const inGym = TOS.isExerciseAvailableInGym(ex, gymId);
+          return '<button type="button" class="btn btn-sm" data-split-pick-ex="' + TOS.esc(ex.id) + '" style="justify-content:space-between;text-align:left;min-height:40px;' + (!inGym ? 'opacity:0.75' : '') + '">' +
+            '<span style="min-width:0;overflow:hidden;text-overflow:ellipsis"><strong>' + TOS.esc(ex.name) + '</strong> <span class="muted">(' + TOS.esc(ex.muscle || ex.pattern || '') + ')</span></span>' +
+            '<span class="badge ' + (ex.resistanceType === 'Volna_Vaha' ? 'badge-purple' : 'badge-blue') + '" style="flex-shrink:0">' +
+              TOS.esc(ex.resistanceType === 'Volna_Vaha' ? 'Volná váha' : (ex.gymName || 'Stroj')) +
+            '</span>' +
+          '</button>';
+        }).join('') || '<div class="muted small">Žádný cvik nenalezen.</div>';
+
+        listEl.querySelectorAll('[data-split-pick-ex]').forEach(function (btn) {
+          btn.addEventListener('click', function () {
+            const ex = TOS.getCatalogById(btn.dataset.splitPickEx);
+            pickExercise(ex);
+          });
+        });
+      }
+
+      renderList('');
+      searchEl.addEventListener('input', function () { renderList(searchEl.value); });
+
+      bodyEl.querySelector('#btn-split-add-new-ex').addEventListener('click', function () {
+        openCreateExerciseModal(splitKey, function (newEx) {
+          if (!newEx || !draft) return;
+          const item = TOS.addDraftSplitItem(draft, phaseCode, {
+            slotName: newEx.pattern || newEx.name,
+            exerciseIds: [newEx.id],
+            targetSets: Math.max(1, TOS.parseTargetSetsCount(newEx.targetSetsReps)),
+            targetReps: parseDefaultRepsFromExercise_(newEx),
+            targetRir: newEx.targetRir || 'RIR 1',
+            note: ''
+          }, scope, gymId);
+          if (item) onAdded(item);
+        });
+      });
+    });
+  }
+
+  function openEditSplitItemModal(phaseCode, itemUid, opts) {
+    const o = opts || {};
+    const draft = o.draft;
+    const onSaved = typeof o.onSaved === 'function' ? o.onSaved : function () {};
+    const splitKey = phaseCode === 'F1' ? 'Full Body (A)' : (phaseCode === 'F3' ? 'Upper' : (phaseCode === 'F6' ? 'Full Body (B)' : ''));
+    if (!draft || !draft.phaseMap || !draft.splits) return;
+    const spId = draft.phaseMap[String(phaseCode || '').trim().toUpperCase()];
+    const sp = spId ? draft.splits[spId] : null;
+    const item = sp && Array.isArray(sp.items) ? sp.items.find(function (it) { return it && it.uid === itemUid; }) : null;
+    if (!item) return;
+
+    const gyms = TOS.state.data.gyms || [];
+    const activeGymId = TOS.state.ui.activeGymId || '';
+    let localExIds = Array.isArray(item.exerciseIds) ? item.exerciseIds.slice() : [];
+    const initSets = Math.max(1, Math.min(20, Math.round(TOS.toNum(item.targetSets) || 2)));
+
+    const gymOptionsHtml =
+      '<option value="" ' + (!item.onlyGymId ? 'selected' : '') + '>Všechna fitka</option>' +
+      gyms.map(function (g) {
+        return '<option value="' + TOS.esc(g.id) + '" ' + (item.onlyGymId === g.id ? 'selected' : '') + '>Jen ' + TOS.esc(g.name) + '</option>';
+      }).join('');
+
+    const html =
+      '<div class="field"><label>Název slotu</label><input id="se-slot-name" class="input" value="' + TOS.esc(item.slotName || '') + '" placeholder="Např. Dřepový vzor"></div>' +
+      '<div class="field"><label>Cílové série</label>' +
+        '<div class="row" style="gap:6px;flex-wrap:wrap">' +
+          [1, 2, 3, 4, 5].map(function (n) {
+            return '<button type="button" class="btn btn-sm ' + (initSets === n ? 'btn-primary' : '') + '" data-se-sets-btn="' + n + '" style="min-width:38px;min-height:38px">' + n + '</button>';
+          }).join('') +
+          '<input id="se-sets" type="number" inputmode="numeric" min="1" max="20" class="input tabular" style="width:68px;min-height:38px;text-align:center" value="' + initSets + '">' +
+        '</div>' +
+      '</div>' +
+      '<div class="grid-2">' +
+        '<div class="field"><label>Opakování / čas</label><input id="se-reps" class="input" value="' + TOS.esc(item.targetReps || '') + '" placeholder="5–8 nebo 45 s"></div>' +
+        '<div class="field"><label>Cílové RIR</label><input id="se-rir" class="input" value="' + TOS.esc(item.targetRir || '') + '" placeholder="RIR 1–2"></div>' +
+      '</div>' +
+      '<div class="field"><label>Poznámka slotu</label><input id="se-note" class="input" value="' + TOS.esc(item.note || '') + '" placeholder="Např. Supersérie A, pauza, tempo..."></div>' +
+      '<div class="field"><label>Dostupnost v posilovnách</label><select id="se-only-gym" class="select">' + gymOptionsHtml + '</select></div>' +
+      '<div class="field" style="border-top:1px solid var(--border);padding-top:10px">' +
+        '<label>Varianty cviku (první = výchozí)</label>' +
+        '<div id="se-var-list" style="display:flex;flex-direction:column;gap:6px;margin-bottom:8px"></div>' +
+        '<input id="se-var-search" class="input" placeholder="Přidat další variantu z katalogu...">' +
+        '<div id="se-var-candidates" style="max-height:170px;overflow-y:auto;display:flex;flex-direction:column;gap:5px;margin-top:6px"></div>' +
+        '<button type="button" id="se-var-new-ex" class="btn btn-sm btn-ghost btn-block" style="margin-top:8px">+ Vytvořit nový cvik jako variantu</button>' +
+      '</div>' +
+      '<button type="button" id="se-save" class="btn btn-green btn-block">Uložit změny slotu</button>';
+
+    TOS.openModal('Upravit slot — ' + (item.slotName || item.uid), html, function (bodyEl) {
+      const setsIn = bodyEl.querySelector('#se-sets');
+      const varListEl = bodyEl.querySelector('#se-var-list');
+      const varSearchEl = bodyEl.querySelector('#se-var-search');
+      const varCandEl = bodyEl.querySelector('#se-var-candidates');
+
+      function syncSetsBtns() {
+        const cur = Math.max(1, Math.min(20, Math.round(TOS.toNum(setsIn.value) || 2)));
+        bodyEl.querySelectorAll('[data-se-sets-btn]').forEach(function (b) {
+          b.className = 'btn btn-sm ' + (parseInt(b.dataset.seSetsBtn, 10) === cur ? 'btn-primary' : '');
+        });
+      }
+      bodyEl.querySelectorAll('[data-se-sets-btn]').forEach(function (b) {
+        b.addEventListener('click', function () {
+          setsIn.value = b.dataset.seSetsBtn;
+          syncSetsBtns();
+        });
+      });
+      setsIn.addEventListener('input', syncSetsBtns);
+
+      function renderVariants() {
+        varListEl.innerHTML = localExIds.map(function (id, idx) {
+          const ex = TOS.getCatalogById(id);
+          const name = ex ? ex.name : id;
+          const badge = ex ? (ex.resistanceType === 'Volna_Vaha' ? 'Volná váha' : (ex.gymName || 'Stroj')) : '';
+          const isDef = idx === 0;
+          const canRemove = localExIds.length > 1;
+          return '<div class="split-var-row">' +
+            '<div style="min-width:0;flex:1">' +
+              '<div style="font-weight:700;font-size:13.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + TOS.esc(name) + '</div>' +
+              '<div class="small muted">' + (isDef ? '<span style="color:var(--gold);font-weight:700">★ Výchozí</span>' : 'Alternativa') + (badge ? (' • ' + TOS.esc(badge)) : '') + '</div>' +
+            '</div>' +
+            '<div class="row" style="gap:4px;flex-shrink:0">' +
+              (!isDef ? '<button type="button" class="btn btn-sm btn-ghost split-edit-btn" data-se-star="' + TOS.esc(id) + '" title="Nastavit jako výchozí" aria-label="Nastavit jako výchozí">★</button>' : '') +
+              '<button type="button" class="btn btn-sm btn-ghost split-edit-btn split-edit-btn-danger" data-se-rm-var="' + TOS.esc(id) + '" ' + (!canRemove ? 'disabled' : '') + ' title="Odebrat variantu" aria-label="Odebrat variantu">✕</button>' +
+            '</div>' +
+          '</div>';
+        }).join('') || '<div class="small muted">Bez přiřazených cviků — přidej alespoň jeden.</div>';
+
+        varListEl.querySelectorAll('[data-se-star]').forEach(function (btn) {
+          btn.addEventListener('click', function () {
+            const id = btn.dataset.seStar;
+            localExIds = [id].concat(localExIds.filter(function (x) { return x !== id; }));
+            renderVariants();
+            renderCandidates(varSearchEl.value);
+          });
+        });
+        varListEl.querySelectorAll('[data-se-rm-var]').forEach(function (btn) {
+          btn.addEventListener('click', function () {
+            if (localExIds.length <= 1) return;
+            const id = btn.dataset.seRmVar;
+            localExIds = localExIds.filter(function (x) { return x !== id; });
+            renderVariants();
+            renderCandidates(varSearchEl.value);
+          });
+        });
+      }
+
+      function renderCandidates(q) {
+        const ql = (q || '').trim().toLowerCase();
+        const used = new Set(localExIds);
+        const list = (TOS.state.data.catalog || []).filter(function (ex) {
+          if (ex.archived || used.has(ex.id)) return false;
+          if (!ql) return false;
+          return String(ex.name || '').toLowerCase().indexOf(ql) !== -1 ||
+            String(ex.muscle || '').toLowerCase().indexOf(ql) !== -1 ||
+            String(ex.gymName || '').toLowerCase().indexOf(ql) !== -1;
+        }).sort(function (a, b) {
+          const aIn = TOS.isExerciseAvailableInGym(a, activeGymId) ? 0 : 1;
+          const bIn = TOS.isExerciseAvailableInGym(b, activeGymId) ? 0 : 1;
+          if (aIn !== bIn) return aIn - bIn;
+          return String(a.name || '').localeCompare(String(b.name || ''), 'cs');
+        });
+        if (!ql) {
+          varCandEl.innerHTML = '';
+          return;
+        }
+        varCandEl.innerHTML = list.slice(0, 20).map(function (ex) {
+          return '<button type="button" class="btn btn-sm" data-se-add-var="' + TOS.esc(ex.id) + '" style="justify-content:space-between;text-align:left;min-height:36px">' +
+            '<span style="min-width:0;overflow:hidden;text-overflow:ellipsis">+ <strong>' + TOS.esc(ex.name) + '</strong></span>' +
+            '<span class="badge ' + (ex.resistanceType === 'Volna_Vaha' ? 'badge-purple' : 'badge-blue') + '" style="flex-shrink:0">' +
+              TOS.esc(ex.resistanceType === 'Volna_Vaha' ? 'Volná' : (ex.gymName || 'Stroj')) +
+            '</span>' +
+          '</button>';
+        }).join('') || '<div class="small muted">Žádný další cvik nenalezen.</div>';
+
+        varCandEl.querySelectorAll('[data-se-add-var]').forEach(function (btn) {
+          btn.addEventListener('click', function () {
+            const id = btn.dataset.seAddVar;
+            if (id && localExIds.indexOf(id) === -1) {
+              localExIds.push(id);
+              renderVariants();
+              renderCandidates(varSearchEl.value);
+            }
+          });
+        });
+      }
+
+      renderVariants();
+      varSearchEl.addEventListener('input', function () { renderCandidates(varSearchEl.value); });
+
+      bodyEl.querySelector('#se-var-new-ex').addEventListener('click', function () {
+        // Zachovat dosavadní úpravy formuláře, aby se při vytvoření nového cviku neztratily
+        const snapshotPatch = {
+          slotName: bodyEl.querySelector('#se-slot-name').value.trim(),
+          targetSets: Math.max(1, Math.min(20, Math.round(TOS.toNum(setsIn.value) || 2))),
+          targetReps: bodyEl.querySelector('#se-reps').value.trim(),
+          targetRir: bodyEl.querySelector('#se-rir').value.trim(),
+          note: bodyEl.querySelector('#se-note').value.trim(),
+          onlyGymId: bodyEl.querySelector('#se-only-gym').value,
+          exerciseIds: localExIds
+        };
+        TOS.updateDraftSplitItem(draft, phaseCode, itemUid, snapshotPatch);
+        openCreateExerciseModal(splitKey, function (newEx) {
+          if (newEx && newEx.id && item.exerciseIds.indexOf(newEx.id) === -1) {
+            item.exerciseIds.push(newEx.id);
+          }
+          onSaved();
+          setTimeout(function () {
+            openEditSplitItemModal(phaseCode, itemUid, { draft: draft, onSaved: onSaved });
+          }, 0);
+        });
+      });
+
+      bodyEl.querySelector('#se-save').addEventListener('click', function () {
+        if (!localExIds.length) return TOS.toast('Slot musí mít alespoň jeden cvik.');
+        const ok = TOS.updateDraftSplitItem(draft, phaseCode, itemUid, {
+          slotName: bodyEl.querySelector('#se-slot-name').value.trim(),
+          targetSets: Math.max(1, Math.min(20, Math.round(TOS.toNum(setsIn.value) || 2))),
+          targetReps: bodyEl.querySelector('#se-reps').value.trim(),
+          targetRir: bodyEl.querySelector('#se-rir').value.trim(),
+          note: bodyEl.querySelector('#se-note').value.trim(),
+          onlyGymId: bodyEl.querySelector('#se-only-gym').value,
+          exerciseIds: localExIds
+        });
+        if (!ok) return;
+        TOS.closeModal();
+        onSaved();
+        TOS.toast('Slot upraven (neuloženo — klikni ✓ Uložit)');
+      });
+    });
+  }
+
   TOS.openEnduranceLogModal = openEnduranceLogModal;
   TOS.openLogSetModal = openLogSetModal;
   TOS.openCreateExerciseModal = openCreateExerciseModal;
@@ -1559,4 +1855,6 @@
   TOS.openFinishWorkoutModal = openFinishWorkoutModal;
   TOS.openAddExtraExerciseModal = openAddExtraExerciseModal;
   TOS.openSlotVariantSheet = openSlotVariantSheet;
+  TOS.openAddSplitItemModal = openAddSplitItemModal;
+  TOS.openEditSplitItemModal = openEditSplitItemModal;
 })();

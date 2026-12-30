@@ -19,8 +19,153 @@
     'restCompound',
     'restIso',
     'sound',
-    'voice'
+    'voice',
+    'trainingSplits'
   ];
+
+  const TRAINING_SPLITS_MAX_LEN = 45000;
+  const DEFAULT_SPLIT_PHASE_META = {
+    F1: { id: 'split_F1', name: 'Full Body A' },
+    F3: { id: 'split_F3', name: 'Upper' },
+    F6: { id: 'split_F6', name: 'Full Body B' }
+  };
+
+  function uniqueNonEmptyStrings_(arr) {
+    if (!Array.isArray(arr)) return [];
+    const seen = new Set();
+    const out = [];
+    for (let i = 0; i < arr.length; i++) {
+      const s = String(arr[i] === null || arr[i] === undefined ? '' : arr[i]).trim();
+      if (!s || seen.has(s)) continue;
+      seen.add(s);
+      out.push(s);
+    }
+    return out;
+  }
+
+  function normalizeTrainingSplits_(raw) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+    const rawSplits = (raw.splits && typeof raw.splits === 'object' && !Array.isArray(raw.splits)) ? raw.splits : {};
+    const splits = {};
+    Object.keys(rawSplits).forEach(function (splitKey) {
+      const sp = rawSplits[splitKey];
+      if (!sp || typeof sp !== 'object' || Array.isArray(sp)) return;
+      const id = String(sp.id || splitKey).trim();
+      if (!id) return;
+      const rawItems = Array.isArray(sp.items) ? sp.items : [];
+      const seenUids = new Set();
+      const items = [];
+      rawItems.forEach(function (it) {
+        if (!it || typeof it !== 'object') return;
+        const itemUid = String(it.uid || '').trim();
+        if (!itemUid || seenUids.has(itemUid)) return;
+        seenUids.add(itemUid);
+        const exIds = uniqueNonEmptyStrings_(it.exerciseIds);
+        items.push({
+          uid: itemUid,
+          sourceSlotId: it.sourceSlotId ? String(it.sourceSlotId).trim() : null,
+          slotName: String(it.slotName || '').trim(),
+          exerciseIds: exIds,
+          targetSets: Math.max(1, Math.min(20, Math.round(toNum(it.targetSets) || 2))),
+          targetReps: String(it.targetReps || '').trim(),
+          targetRir: String(it.targetRir || '').trim(),
+          note: String(it.note || '').trim(),
+          onlyGymId: String(it.onlyGymId || '').trim()
+        });
+      });
+
+      const gymOverrides = {};
+      if (sp.gymOverrides && typeof sp.gymOverrides === 'object' && !Array.isArray(sp.gymOverrides)) {
+        Object.keys(sp.gymOverrides).forEach(function (gId) {
+          const cleanGId = String(gId || '').trim();
+          const ov = sp.gymOverrides[gId];
+          if (!cleanGId || !ov || typeof ov !== 'object') return;
+          const order = uniqueNonEmptyStrings_(ov.order);
+          const hiddenUids = uniqueNonEmptyStrings_(ov.hiddenUids);
+          if (order.length > 0 || hiddenUids.length > 0) {
+            gymOverrides[cleanGId] = { order: order, hiddenUids: hiddenUids };
+          }
+        });
+      }
+
+      splits[id] = {
+        id: id,
+        name: String(sp.name || id).trim(),
+        items: items,
+        gymOverrides: gymOverrides
+      };
+    });
+
+    if (Object.keys(splits).length === 0) return null;
+
+    const phaseMap = {};
+    const rawMap = (raw.phaseMap && typeof raw.phaseMap === 'object' && !Array.isArray(raw.phaseMap)) ? raw.phaseMap : {};
+    Object.keys(rawMap).forEach(function (ph) {
+      const cleanPh = String(ph || '').trim().toUpperCase();
+      const targetSplitId = String(rawMap[ph] || '').trim();
+      if (cleanPh && targetSplitId && splits[targetSplitId]) {
+        phaseMap[cleanPh] = targetSplitId;
+      }
+    });
+
+    return {
+      version: 1,
+      updatedAt: toNum(raw.updatedAt) || Date.now(),
+      phaseMap: phaseMap,
+      splits: splits
+    };
+  }
+
+  function getOrCreateDraftSplit_(draft, phaseCode) {
+    if (!draft || typeof draft !== 'object') return null;
+    if (!draft.splits || typeof draft.splits !== 'object') draft.splits = {};
+    if (!draft.phaseMap || typeof draft.phaseMap !== 'object') draft.phaseMap = {};
+    const target = String(phaseCode || '').trim().toUpperCase();
+    let splitId = draft.phaseMap[target];
+    if (!splitId || !draft.splits[splitId]) {
+      const meta = DEFAULT_SPLIT_PHASE_META[target] || { id: 'split_' + target, name: target };
+      splitId = meta.id;
+      draft.phaseMap[target] = splitId;
+      if (!draft.splits[splitId]) {
+        draft.splits[splitId] = {
+          id: splitId,
+          name: meta.name,
+          items: [],
+          gymOverrides: {}
+        };
+      }
+    }
+    const sp = draft.splits[splitId];
+    if (!Array.isArray(sp.items)) sp.items = [];
+    if (!sp.gymOverrides || typeof sp.gymOverrides !== 'object') sp.gymOverrides = {};
+    return sp;
+  }
+
+  function remapTrainingSplitsObject_(ts, remap) {
+    if (!ts || typeof ts !== 'object' || !ts.splits || typeof ts.splits !== 'object') return;
+    Object.keys(ts.splits).forEach(function (sId) {
+      const sp = ts.splits[sId];
+      if (!sp || typeof sp !== 'object') return;
+      if (Array.isArray(sp.items)) {
+        sp.items.forEach(function (it) {
+          if (!it || typeof it !== 'object') return;
+          if (Array.isArray(it.exerciseIds)) {
+            it.exerciseIds = uniqueNonEmptyStrings_(it.exerciseIds.map(remap));
+          }
+          if (it.onlyGymId) {
+            it.onlyGymId = remap(it.onlyGymId);
+          }
+        });
+      }
+      if (sp.gymOverrides && typeof sp.gymOverrides === 'object') {
+        const nextOv = {};
+        Object.keys(sp.gymOverrides).forEach(function (gId) {
+          nextOv[remap(gId)] = sp.gymOverrides[gId];
+        });
+        sp.gymOverrides = nextOv;
+      }
+    });
+  }
 
   function parseBoolSetting_(val, fallback) {
     if (typeof val === 'boolean') return val;
@@ -87,6 +232,9 @@
     }
     if (incoming.voice !== undefined) {
       target.voice = parseBoolSetting_(incoming.voice, !!target.voice);
+    }
+    if (Object.prototype.hasOwnProperty.call(incoming, 'trainingSplits') && incoming.trainingSplits !== undefined) {
+      target.trainingSplits = incoming.trainingSplits === null ? null : normalizeTrainingSplits_(incoming.trainingSplits);
     }
     target.bodyweight = target.bodyWeightKg;
   }
@@ -239,6 +387,7 @@
         voice: true,
         restCompound: 150,
         restIso: 75,
+        trainingSplits: null,
         exerciseRestSec: {} // lokální vlastní pauza per exerciseId (mimo SYNCED_SETTING_KEYS)
       },
       ui: {
@@ -529,6 +678,11 @@
     }
     if (!normalized.settings.exerciseRestSec || typeof normalized.settings.exerciseRestSec !== 'object') {
       normalized.settings.exerciseRestSec = {};
+    }
+    if (normalized.settings.trainingSplits !== null && normalized.settings.trainingSplits !== undefined) {
+      normalized.settings.trainingSplits = normalizeTrainingSplits_(normalized.settings.trainingSplits);
+    } else {
+      normalized.settings.trainingSplits = null;
     }
     if (!normalized.ui.supersetOverrides || typeof normalized.ui.supersetOverrides !== 'object') {
       normalized.ui.supersetOverrides = {};
@@ -1314,7 +1468,18 @@
     _flushPendingDeletes: [],
     _cancelPendingDeletes: [],
     _pauseAutoPullUntil: 0,
-    _workoutUI: { nextUpSlotId: '', drafts: {}, expandedInlineExIds: {}, expandedDoneCards: {}, hideDoneCards: false, f7Mode: 'full' },
+    _workoutUI: {
+      nextUpSlotId: '',
+      drafts: {},
+      expandedInlineExIds: {},
+      expandedDoneCards: {},
+      hideDoneCards: false,
+      f7Mode: 'full',
+      editMode: false,
+      editScope: 'all',
+      editDraft: null,
+      editDirty: false
+    },
 
     // Konstanty (jediný zdroj pravdy)
     MUSCLES: MUSCLES,
@@ -1698,6 +1863,11 @@
     },
 
     switchTab: function (tabName) {
+      if (tabName !== 'workout' && this._workoutUI && this._workoutUI.editMode) {
+        this._workoutUI.editMode = false;
+        this._workoutUI.editDraft = null;
+        this._workoutUI.editDirty = false;
+      }
       this.ensureTodayReadiness();
       this.state.ui.activeTab = tabName;
       document.querySelectorAll('.tab-view').forEach(function (sec) {
@@ -1775,6 +1945,9 @@
     setActiveGym: function (gymId) {
       const nextGymId = gymId || '';
       this.state.ui.activeGymId = nextGymId;
+      if (!nextGymId && this._workoutUI && this._workoutUI.editScope === 'gym') {
+        this._workoutUI.editScope = 'all';
+      }
       // Přepočítat předvyplněné varianty pro sloty bez dnešní zalogované série
       this.recomputeEmptySlotChoices(nextGymId);
       this.save({ uiOnly: true });
@@ -1789,7 +1962,7 @@
       return ex.resistanceType === 'Volna_Vaha' || !ex.gymId || ex.gymId === gymId;
     },
 
-    getPlanSlotsForPhase: function (phaseCode) {
+    _getLegacyPlanSlotsForPhase: function (phaseCode) {
       const slots = this.state.data.planSlots || [];
       if (!slots.length) return [];
       const target = String(phaseCode || '').trim().toUpperCase();
@@ -1814,6 +1987,354 @@
           if (oa !== ob) return oa - ob;
           return String(a.slotId).localeCompare(String(b.slotId), 'cs');
         });
+    },
+
+    hasCustomTrainingSplits: function () {
+      return !!(this.state.settings && this.state.settings.trainingSplits && this.state.settings.trainingSplits.splits);
+    },
+
+    buildDefaultTrainingSplits: function () {
+      const phaseMap = {};
+      const splits = {};
+      const phases = ['F1', 'F3', 'F6'];
+      (this.state.data.planSlots || []).forEach(function (sl) {
+        if (!sl || !sl.phase) return;
+        const p = String(sl.phase).trim().toUpperCase();
+        const m = p.match(/^F(?:ÁZE|AZE)?\s*(\d+)$/);
+        const norm = m ? ('F' + m[1]) : p;
+        if (norm && phases.indexOf(norm) === -1) phases.push(norm);
+      });
+      phases.forEach((ph) => {
+        const meta = DEFAULT_SPLIT_PHASE_META[ph] || { id: 'split_' + ph, name: ph };
+        const legacy = this._getLegacyPlanSlotsForPhase(ph);
+        const items = legacy.map(function (sl) {
+          const rawEx = [];
+          if (sl.defaultExerciseId) rawEx.push(sl.defaultExerciseId);
+          if (Array.isArray(sl.alternativeIds)) {
+            sl.alternativeIds.forEach(function (id) { if (id) rawEx.push(id); });
+          }
+          return {
+            uid: String(sl.slotId).trim(),
+            sourceSlotId: String(sl.slotId).trim(),
+            slotName: String(sl.slotName || sl.slotId).trim(),
+            exerciseIds: uniqueNonEmptyStrings_(rawEx),
+            targetSets: Math.max(1, parseTargetSetsCount(sl.targetSets)),
+            targetReps: String(sl.targetReps || '').trim(),
+            targetRir: String(sl.targetRir || '').trim(),
+            note: String(sl.note || '').trim(),
+            onlyGymId: ''
+          };
+        });
+        phaseMap[ph] = meta.id;
+        splits[meta.id] = {
+          id: meta.id,
+          name: meta.name,
+          items: items,
+          gymOverrides: {}
+        };
+      });
+      return {
+        version: 1,
+        updatedAt: Date.now(),
+        phaseMap: phaseMap,
+        splits: splits
+      };
+    },
+
+    getPhaseSplitMeta: function (phaseCode, gymId) {
+      const target = String(phaseCode || '').trim().toUpperCase();
+      const ts = this.state.settings ? this.state.settings.trainingSplits : null;
+      const effGymId = gymId !== undefined ? gymId : (this.state.ui.activeGymId || '');
+      if (!ts || !ts.phaseMap || !ts.splits) {
+        return { hasCustomSplits: false, hasGymOverrides: false, splitName: '', splitId: '' };
+      }
+      const splitId = ts.phaseMap[target] || '';
+      const sp = splitId ? ts.splits[splitId] : null;
+      if (!sp) {
+        return { hasCustomSplits: true, hasGymOverrides: false, splitName: '', splitId: '' };
+      }
+      const ov = (effGymId && sp.gymOverrides && sp.gymOverrides[effGymId]) ? sp.gymOverrides[effGymId] : null;
+      const hasOv = !!(ov && ((Array.isArray(ov.order) && ov.order.length > 0) || (Array.isArray(ov.hiddenUids) && ov.hiddenUids.length > 0)));
+      const hasOnlyGym = Array.isArray(sp.items) && effGymId && sp.items.some(function (it) { return it && it.onlyGymId === effGymId; });
+      return {
+        hasCustomSplits: true,
+        hasGymOverrides: hasOv || hasOnlyGym,
+        splitName: sp.name || '',
+        splitId: splitId
+      };
+    },
+
+    getPlanSlotsForPhase: function (phaseCode, opts) {
+      const o = opts || {};
+      const target = String(phaseCode || '').trim().toUpperCase();
+      const ts = (o.splitsOverride !== undefined)
+        ? o.splitsOverride
+        : (this.state.settings ? this.state.settings.trainingSplits : null);
+
+      if (!ts || !ts.phaseMap || !ts.splits) {
+        return this._getLegacyPlanSlotsForPhase(phaseCode);
+      }
+      const splitId = ts.phaseMap[target];
+      const sp = splitId ? ts.splits[splitId] : null;
+      if (!sp || !Array.isArray(sp.items)) {
+        return this._getLegacyPlanSlotsForPhase(phaseCode);
+      }
+
+      const effGymId = o.gymId !== undefined ? String(o.gymId || '') : String(this.state.ui.activeGymId || '');
+      const origBySlotId = {};
+      (this.state.data.planSlots || []).forEach(function (sl) {
+        if (sl && sl.slotId) origBySlotId[sl.slotId] = sl;
+      });
+      const ov = (effGymId && sp.gymOverrides && sp.gymOverrides[effGymId]) ? sp.gymOverrides[effGymId] : null;
+      const hiddenSet = new Set((ov && Array.isArray(ov.hiddenUids)) ? ov.hiddenUids : []);
+      const orderMap = {};
+      if (ov && Array.isArray(ov.order)) {
+        ov.order.forEach(function (id, i) { orderMap[id] = i; });
+      }
+
+      const filtered = [];
+      sp.items.forEach(function (it, origIdx) {
+        if (!it || !it.uid) return;
+        if (effGymId && it.onlyGymId && it.onlyGymId !== effGymId) return;
+        if (hiddenSet.has(it.uid)) return;
+        filtered.push({ item: it, origIdx: origIdx });
+      });
+
+      if (ov && Array.isArray(ov.order) && ov.order.length > 0) {
+        filtered.sort(function (a, b) {
+          const hasA = Object.prototype.hasOwnProperty.call(orderMap, a.item.uid);
+          const hasB = Object.prototype.hasOwnProperty.call(orderMap, b.item.uid);
+          if (hasA && hasB) return orderMap[a.item.uid] - orderMap[b.item.uid];
+          if (hasA) return -1;
+          if (hasB) return 1;
+          return a.origIdx - b.origIdx;
+        });
+      }
+
+      return filtered.map(function (entry, idx) {
+        const it = entry.item;
+        const orig = it.sourceSlotId ? origBySlotId[it.sourceSlotId] : null;
+        const exIds = Array.isArray(it.exerciseIds) ? it.exerciseIds : [];
+        return {
+          slotId: it.uid,
+          sourceSlotId: it.sourceSlotId || null,
+          phase: target,
+          order: idx + 1,
+          slotName: it.slotName || it.uid,
+          targetSets: String(Math.max(1, Math.round(toNum(it.targetSets) || 2))),
+          targetReps: String(it.targetReps || ''),
+          targetRir: String(it.targetRir || ''),
+          defaultExerciseId: exIds[0] || '',
+          alternativeIds: exIds.length > 1 ? exIds.slice(1) : [],
+          note: (it.note !== undefined && it.note !== null) ? String(it.note) : (orig ? String(orig.note || '') : ''),
+          onlyGymId: String(it.onlyGymId || ''),
+          _isCustomSplitItem: true,
+          _isHiddenInGym: false
+        };
+      });
+    },
+
+    getHiddenSplitItemsForPhase: function (phaseCode, gymId, splitsOverride) {
+      const effGymId = String(gymId || '');
+      if (!effGymId) return [];
+      const target = String(phaseCode || '').trim().toUpperCase();
+      const ts = splitsOverride !== undefined
+        ? splitsOverride
+        : (this.state.settings ? this.state.settings.trainingSplits : null);
+      if (!ts || !ts.phaseMap || !ts.splits) return [];
+      const splitId = ts.phaseMap[target];
+      const sp = splitId ? ts.splits[splitId] : null;
+      if (!sp || !Array.isArray(sp.items) || !sp.gymOverrides || !sp.gymOverrides[effGymId]) return [];
+      const hiddenSet = new Set(sp.gymOverrides[effGymId].hiddenUids || []);
+      if (!hiddenSet.size) return [];
+      return sp.items.filter(function (it) {
+        if (!it || !it.uid) return false;
+        if (it.onlyGymId && it.onlyGymId !== effGymId) return false;
+        return hiddenSet.has(it.uid);
+      }).map(function (it) {
+        const exIds = Array.isArray(it.exerciseIds) ? it.exerciseIds : [];
+        return {
+          slotId: it.uid,
+          sourceSlotId: it.sourceSlotId || null,
+          phase: target,
+          slotName: it.slotName || it.uid,
+          targetSets: String(Math.max(1, Math.round(toNum(it.targetSets) || 2))),
+          targetReps: String(it.targetReps || ''),
+          targetRir: String(it.targetRir || ''),
+          defaultExerciseId: exIds[0] || '',
+          alternativeIds: exIds.length > 1 ? exIds.slice(1) : [],
+          note: String(it.note || ''),
+          onlyGymId: String(it.onlyGymId || ''),
+          _isHiddenInGym: true
+        };
+      });
+    },
+
+    getSlotById: function (slotId, phaseCodeHint) {
+      if (!slotId) return null;
+      if (phaseCodeHint) {
+        const hit = this.getPlanSlotsForPhase(phaseCodeHint).find(function (s) { return s.slotId === slotId; });
+        if (hit) return hit;
+      }
+      const phases = ['F1', 'F3', 'F6'];
+      for (let i = 0; i < phases.length; i++) {
+        if (phases[i] === phaseCodeHint) continue;
+        const hit = this.getPlanSlotsForPhase(phases[i]).find(function (s) { return s.slotId === slotId; });
+        if (hit) return hit;
+      }
+      return (this.state.data.planSlots || []).find(function (s) { return s.slotId === slotId; }) || null;
+    },
+
+    cloneTrainingSplitsForEdit: function () {
+      const base = (this.state.settings && this.state.settings.trainingSplits)
+        ? this.state.settings.trainingSplits
+        : this.buildDefaultTrainingSplits();
+      return JSON.parse(JSON.stringify(base));
+    },
+
+    moveDraftSplitItem: function (draft, phaseCode, itemUid, delta, scope, gymId) {
+      const sp = getOrCreateDraftSplit_(draft, phaseCode);
+      if (!sp || !itemUid || !delta) return false;
+      const effGymId = (scope === 'gym' && gymId) ? String(gymId) : '';
+      if (effGymId) {
+        const curSlots = this.getPlanSlotsForPhase(phaseCode, { gymId: effGymId, splitsOverride: draft });
+        const ids = curSlots.map(function (s) { return s.slotId; });
+        const idx = ids.indexOf(itemUid);
+        const nextIdx = idx + delta;
+        if (idx === -1 || nextIdx < 0 || nextIdx >= ids.length) return false;
+        const tmp = ids[idx];
+        ids[idx] = ids[nextIdx];
+        ids[nextIdx] = tmp;
+        if (!sp.gymOverrides[effGymId]) sp.gymOverrides[effGymId] = { order: [], hiddenUids: [] };
+        sp.gymOverrides[effGymId].order = ids;
+        return true;
+      }
+      const idx = sp.items.findIndex(function (it) { return it && it.uid === itemUid; });
+      const nextIdx = idx + delta;
+      if (idx === -1 || nextIdx < 0 || nextIdx >= sp.items.length) return false;
+      const tmp = sp.items[idx];
+      sp.items[idx] = sp.items[nextIdx];
+      sp.items[nextIdx] = tmp;
+      return true;
+    },
+
+    addDraftSplitItem: function (draft, phaseCode, itemData, scope, gymId) {
+      const sp = getOrCreateDraftSplit_(draft, phaseCode);
+      if (!sp) return null;
+      const d = itemData || {};
+      const newUid = uid(String(phaseCode || 'S').toUpperCase() + '_u');
+      const onlyGym = (scope === 'gym' && gymId) ? String(gymId) : String(d.onlyGymId || '').trim();
+      const newItem = {
+        uid: newUid,
+        sourceSlotId: null,
+        slotName: String(d.slotName || 'Nový slot').trim(),
+        exerciseIds: uniqueNonEmptyStrings_(d.exerciseIds),
+        targetSets: Math.max(1, Math.min(20, Math.round(toNum(d.targetSets) || 2))),
+        targetReps: String(d.targetReps || '').trim(),
+        targetRir: String(d.targetRir || '').trim(),
+        note: String(d.note || '').trim(),
+        onlyGymId: onlyGym
+      };
+      sp.items.push(newItem);
+      if (onlyGym && sp.gymOverrides[onlyGym] && Array.isArray(sp.gymOverrides[onlyGym].order) && sp.gymOverrides[onlyGym].order.length > 0) {
+        sp.gymOverrides[onlyGym].order.push(newUid);
+      } else if (scope === 'gym' && gymId && sp.gymOverrides[gymId] && Array.isArray(sp.gymOverrides[gymId].order) && sp.gymOverrides[gymId].order.length > 0) {
+        sp.gymOverrides[gymId].order.push(newUid);
+      }
+      return newItem;
+    },
+
+    updateDraftSplitItem: function (draft, phaseCode, itemUid, patch) {
+      const sp = getOrCreateDraftSplit_(draft, phaseCode);
+      if (!sp || !itemUid || !patch) return false;
+      const item = sp.items.find(function (it) { return it && it.uid === itemUid; });
+      if (!item) return false;
+      if (patch.slotName !== undefined) item.slotName = String(patch.slotName || '').trim() || item.slotName;
+      if (patch.targetSets !== undefined) item.targetSets = Math.max(1, Math.min(20, Math.round(toNum(patch.targetSets) || 2)));
+      if (patch.targetReps !== undefined) item.targetReps = String(patch.targetReps || '').trim();
+      if (patch.targetRir !== undefined) item.targetRir = String(patch.targetRir || '').trim();
+      if (patch.note !== undefined) item.note = String(patch.note || '').trim();
+      if (patch.onlyGymId !== undefined) item.onlyGymId = String(patch.onlyGymId || '').trim();
+      if (Array.isArray(patch.exerciseIds)) {
+        const cleanEx = uniqueNonEmptyStrings_(patch.exerciseIds);
+        if (cleanEx.length > 0) item.exerciseIds = cleanEx;
+      }
+      return true;
+    },
+
+    removeDraftSplitItem: function (draft, phaseCode, itemUid, scope, gymId) {
+      const sp = getOrCreateDraftSplit_(draft, phaseCode);
+      if (!sp || !itemUid) return false;
+      const item = sp.items.find(function (it) { return it && it.uid === itemUid; });
+      if (!item) return false;
+      const effGymId = (scope === 'gym' && gymId) ? String(gymId) : '';
+      if (effGymId && item.onlyGymId !== effGymId) {
+        if (!sp.gymOverrides[effGymId]) sp.gymOverrides[effGymId] = { order: [], hiddenUids: [] };
+        if (sp.gymOverrides[effGymId].hiddenUids.indexOf(itemUid) === -1) {
+          sp.gymOverrides[effGymId].hiddenUids.push(itemUid);
+        }
+        sp.gymOverrides[effGymId].order = (sp.gymOverrides[effGymId].order || []).filter(function (id) { return id !== itemUid; });
+        return true;
+      }
+      sp.items = sp.items.filter(function (it) { return !it || it.uid !== itemUid; });
+      Object.keys(sp.gymOverrides || {}).forEach(function (gId) {
+        const ov = sp.gymOverrides[gId];
+        if (!ov) return;
+        ov.order = (ov.order || []).filter(function (id) { return id !== itemUid; });
+        ov.hiddenUids = (ov.hiddenUids || []).filter(function (id) { return id !== itemUid; });
+        if (!ov.order.length && !ov.hiddenUids.length) delete sp.gymOverrides[gId];
+      });
+      return true;
+    },
+
+    restoreDraftSplitItemInGym: function (draft, phaseCode, itemUid, gymId) {
+      const sp = getOrCreateDraftSplit_(draft, phaseCode);
+      const effGymId = String(gymId || '');
+      if (!sp || !itemUid || !effGymId || !sp.gymOverrides[effGymId]) return false;
+      const ov = sp.gymOverrides[effGymId];
+      ov.hiddenUids = (ov.hiddenUids || []).filter(function (id) { return id !== itemUid; });
+      if (Array.isArray(ov.order) && ov.order.length > 0 && ov.order.indexOf(itemUid) === -1) {
+        ov.order.push(itemUid);
+      }
+      if (!ov.order.length && !ov.hiddenUids.length) delete sp.gymOverrides[effGymId];
+      return true;
+    },
+
+    resetDraftGymOverrides: function (draft, phaseCode, gymId) {
+      const sp = getOrCreateDraftSplit_(draft, phaseCode);
+      const effGymId = String(gymId || '');
+      if (!sp || !effGymId || !sp.gymOverrides[effGymId]) return false;
+      delete sp.gymOverrides[effGymId];
+      return true;
+    },
+
+    saveTrainingSplits: function (nextSplits) {
+      if (nextSplits === null) {
+        this.updateSettings({ trainingSplits: null });
+        this.recomputeEmptySlotChoices(this.state.ui.activeGymId);
+        this.save({ uiOnly: true });
+        return { ok: true };
+      }
+      const clean = normalizeTrainingSplits_(nextSplits);
+      if (!clean) {
+        toast('Neplatná konfigurace splitů.');
+        return { ok: false, error: 'Neplatná konfigurace splitů.' };
+      }
+      clean.updatedAt = Date.now();
+      const jsonLen = JSON.stringify(clean).length;
+      if (jsonLen > TRAINING_SPLITS_MAX_LEN) {
+        const msg = 'Konfigurace splitů přesahuje limit 45 000 znaků (' + jsonLen + ').';
+        toast(msg, 4500);
+        return { ok: false, error: msg };
+      }
+      this.updateSettings({ trainingSplits: clean });
+      this.recomputeEmptySlotChoices(this.state.ui.activeGymId);
+      this.save({ uiOnly: true });
+      return { ok: true };
+    },
+
+    resetTrainingSplitsToDefault: function () {
+      return this.saveTrainingSplits(null);
     },
 
     /**
@@ -1869,6 +2390,23 @@
           if (altIdx !== -1) sl.alternativeIds.splice(altIdx, 1);
         }
       });
+      const ts = this.state.settings && this.state.settings.trainingSplits;
+      if (ts && ts.splits && typeof ts.splits === 'object') {
+        Object.keys(ts.splits).forEach(function (sId) {
+          const sp = ts.splits[sId];
+          if (!sp || !Array.isArray(sp.items)) return;
+          sp.items.forEach(function (it) {
+            if (!it || !Array.isArray(it.exerciseIds)) return;
+            const hasWanted = wanted.has(it.uid) || (it.sourceSlotId && wanted.has(it.sourceSlotId));
+            const exIdx = it.exerciseIds.indexOf(exerciseId);
+            if (hasWanted) {
+              if (exIdx === -1) it.exerciseIds.push(exerciseId);
+            } else if (m === 'replace') {
+              if (exIdx !== -1 && it.exerciseIds.length > 1) it.exerciseIds.splice(exIdx, 1);
+            }
+          });
+        });
+      }
     },
 
     hasTodaySetForSlot: function (slot) {
@@ -1985,7 +2523,11 @@
 
     recomputeEmptySlotChoices: function (gymId) {
       this.ensureTodayReadiness();
-      const slots = this.state.data.planSlots || [];
+      let slots = [];
+      ['F1', 'F3', 'F6'].forEach((ph) => {
+        slots = slots.concat(this.getPlanSlotsForPhase(ph, { gymId: gymId }));
+      });
+      if (!slots.length) slots = this.state.data.planSlots || [];
       if (!slots.length) return;
       if (!this.state.ui.activeSlotChoices || typeof this.state.ui.activeSlotChoices !== 'object') {
         this.state.ui.activeSlotChoices = {};
@@ -3302,11 +3844,17 @@
         });
         this.state.settings.exerciseRestSec = nextRestMap;
       }
+      if (this.state.settings && this.state.settings.trainingSplits) {
+        remapTrainingSplitsObject_(this.state.settings.trainingSplits, remap);
+      }
       (this.state.outbox || []).forEach(function (item) {
         if (!item) return;
         if (item.exerciseId) item.exerciseId = remap(item.exerciseId);
         if (item.gymId) item.gymId = remap(item.gymId);
         if (item.id && (item.action === 'add_exercise' || item.action === 'add_gym')) item.id = remap(item.id);
+        if (item.action === 'update_settings' && item.settings && item.settings.trainingSplits) {
+          remapTrainingSplitsObject_(item.settings.trainingSplits, remap);
+        }
       });
     },
 
@@ -3531,7 +4079,7 @@
         this.save();
         const activeEl = document.activeElement;
         const isEditingInput = !!(activeEl && (activeEl.tagName === 'INPUT' || activeEl.tagName === 'TEXTAREA' || activeEl.tagName === 'SELECT'));
-        if (silent && (modalOpenFlag || isEditingInput)) {
+        if (silent && (modalOpenFlag || isEditingInput || (this._workoutUI && this._workoutUI.editMode))) {
           this._deferredRender = true;
         } else {
           this._deferredRender = false;

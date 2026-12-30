@@ -2021,6 +2021,105 @@ details[open] > summary::before {
   0% { transform: translateX(-100%); }
   100% { transform: translateX(240%); }
 }
+/* ===== Režim ✎ Upravit — flexibilní splity ===== */
+.split-edit-bar {
+  background: var(--surface);
+  border: 1px solid rgba(245, 158, 11, 0.35);
+  border-radius: var(--radius-sm);
+  padding: 10px 11px;
+  margin-bottom: 10px;
+}
+.split-scope-toggle {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+.split-edit-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 9px 10px;
+  margin-bottom: 7px;
+  min-width: 0;
+}
+.split-edit-main {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.split-edit-idx {
+  color: var(--accent);
+  font-weight: 800;
+  font-size: 13px;
+}
+.split-edit-actions {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  flex: 0 0 auto;
+}
+.split-edit-btn {
+  min-width: 36px;
+  min-height: 36px;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 14px;
+  font-weight: 700;
+}
+.split-edit-btn:disabled {
+  opacity: 0.3;
+  cursor: default;
+}
+.split-edit-btn-danger {
+  color: #fca5a5;
+  border-color: rgba(239, 68, 68, 0.25);
+}
+.split-edit-btn-danger:active {
+  background: rgba(239, 68, 68, 0.14);
+}
+.split-hidden-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  margin-bottom: 6px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  border: 1px dashed var(--border);
+  opacity: 0.8;
+}
+.split-var-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 9px;
+  border-radius: 8px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+}
+@media (max-width: 380px) {
+  .split-edit-card {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 7px;
+  }
+  .split-edit-actions {
+    justify-content: flex-end;
+    gap: 6px;
+    border-top: 1px solid var(--border);
+    padding-top: 6px;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   #boot-splash { transition: none; }
   #boot-splash .boot-bar::after {
