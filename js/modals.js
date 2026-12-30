@@ -727,8 +727,8 @@
           TOS.closeModal();
           TOS.toast('Série upravena');
         } else {
-          const splitKey = TOS.phaseIdxToSplitKey(TOS.state.ui.currentPhaseIdx) || exercise.split || 'Upper';
           const phaseCode = TOS.phaseIdxToCode(TOS.state.ui.currentPhaseIdx);
+          const splitKey = (TOS.getActiveSplitLogName && TOS.getActiveSplitLogName(phaseCode)) || TOS.phaseIdxToSplitKey(TOS.state.ui.currentPhaseIdx) || exercise.split || 'Upper';
           if (TOS._workoutUI.expandedInlineExIds[cardKey]) delete TOS._workoutUI.expandedInlineExIds[cardKey];
           if (TOS._workoutUI.expandedDoneCards[cardKey]) delete TOS._workoutUI.expandedDoneCards[cardKey];
           if (TOS._workoutUI.drafts[cardKey]) delete TOS._workoutUI.drafts[cardKey];
@@ -1271,8 +1271,9 @@
     const enriched = TOS.getEnrichedLogs();
     const sessionLogs = enriched.filter(function (l) {
       if (l.date !== targetDate) return false;
-      if (mode === 'finish' && o.splitKey) {
-        return !l.split || l.split === o.splitKey;
+      if (mode === 'finish') {
+        if (o.phaseCode && TOS.doesLogMatchPhase) return TOS.doesLogMatchPhase(l, o.phaseCode);
+        if (o.splitKey) return !l.split || l.split === o.splitKey;
       }
       return true;
     });
@@ -1562,13 +1563,26 @@
     return TOS.isTimeExercise(ex, null) ? '45 s' : '8–10';
   }
 
-  function openAddSplitItemModal(phaseCode, opts) {
+  function resolveDraftSplitForModal_(draft, phaseOrSplitId) {
+    if (!draft || !draft.splits) return null;
+    if (draft.splits[phaseOrSplitId]) return draft.splits[phaseOrSplitId];
+    const ph = String(phaseOrSplitId || '').trim().toUpperCase();
+    const ovId = (TOS.getDailySplitOverride && TOS.getDailySplitOverride(ph)) || '';
+    if (ovId && draft.splits[ovId]) return draft.splits[ovId];
+    const spId = draft.phaseMap ? draft.phaseMap[ph] : '';
+    return spId ? (draft.splits[spId] || null) : null;
+  }
+
+  function openAddSplitItemModal(phaseOrSplitId, opts) {
     const o = opts || {};
     const draft = o.draft;
     const scope = o.scope === 'gym' ? 'gym' : 'all';
     const gymId = o.gymId || TOS.state.ui.activeGymId || '';
     const onAdded = typeof o.onAdded === 'function' ? o.onAdded : function () {};
-    const splitKey = phaseCode === 'F1' ? 'Full Body (A)' : (phaseCode === 'F3' ? 'Upper' : (phaseCode === 'F6' ? 'Full Body (B)' : ''));
+    const onCancel = typeof o.onCancel === 'function' ? o.onCancel : null;
+    const targetSp = resolveDraftSplitForModal_(draft, phaseOrSplitId);
+    const titleLabel = targetSp ? targetSp.name : phaseOrSplitId;
+    const splitKey = phaseOrSplitId === 'F1' ? 'Full Body (A)' : (phaseOrSplitId === 'F3' ? 'Upper' : (phaseOrSplitId === 'F6' ? 'Full Body (B)' : ''));
     const gym = gymId ? TOS.getGymById(gymId) : null;
 
     const allCatalog = (TOS.state.data.catalog || []).filter(function (c) { return !c.archived; }).slice().sort(function (a, b) {
@@ -1577,26 +1591,44 @@
       if (aIn !== bIn) return aIn - bIn;
       return String(a.name || '').localeCompare(String(b.name || ''), 'cs');
     });
+    const muscles = Array.from(new Set(allCatalog.map(function (c) { return c.muscle; }).filter(Boolean))).sort(function (a, b) {
+      return String(a).localeCompare(String(b), 'cs');
+    });
 
     const scopeNote = (scope === 'gym' && gym)
       ? ('Nový cvik bude viditelný jen ve fitku <strong>' + TOS.esc(gym.name) + '</strong>.')
       : 'Nový cvik se přidá globálně pro všechna fitka.';
 
     const html =
+      (onCancel ? '<button type="button" id="btn-split-add-back" class="btn btn-sm btn-ghost" style="min-height:36px;margin-bottom:8px">← Zpět do splitu</button>' : '') +
       '<div class="small muted" style="margin-bottom:8px">' + scopeNote + '</div>' +
-      '<div class="field"><input id="split-add-search" class="input" placeholder="Hledat cvik v katalogu..."></div>' +
+      '<div class="grid-2" style="margin-bottom:8px">' +
+        '<input id="split-add-search" class="input" placeholder="Hledat cvik...">' +
+        '<select id="split-add-muscle" class="select">' +
+          '<option value="">Všechny partie</option>' +
+          muscles.map(function (m) {
+            return '<option value="' + TOS.esc(m) + '">' + TOS.esc(m) + '</option>';
+          }).join('') +
+        '</select>' +
+      '</div>' +
       '<div id="split-add-list" style="max-height:50vh;overflow-y:auto;display:flex;flex-direction:column;gap:6px"></div>' +
       '<div style="border-top:1px solid var(--border);margin-top:12px;padding-top:10px">' +
         '<button type="button" id="btn-split-add-new-ex" class="btn btn-primary btn-block">+ Vytvořit úplně nový cvik</button>' +
       '</div>';
 
-    TOS.openModal('Přidat cvik do fáze ' + phaseCode, html, function (bodyEl) {
+    TOS.openModal('Přidat cvik — ' + titleLabel, html, function (bodyEl) {
       const listEl = bodyEl.querySelector('#split-add-list');
       const searchEl = bodyEl.querySelector('#split-add-search');
+      const muscleEl = bodyEl.querySelector('#split-add-muscle');
+
+      const backBtn = bodyEl.querySelector('#btn-split-add-back');
+      if (backBtn && onCancel) {
+        backBtn.addEventListener('click', function () { onCancel(); });
+      }
 
       function pickExercise(ex) {
         if (!ex || !draft) return;
-        const item = TOS.addDraftSplitItem(draft, phaseCode, {
+        const item = TOS.addDraftSplitItem(draft, phaseOrSplitId, {
           slotName: ex.pattern || ex.name,
           exerciseIds: [ex.id],
           targetSets: Math.max(1, TOS.parseTargetSetsCount(ex.targetSetsReps)),
@@ -1604,23 +1636,25 @@
           targetRir: ex.targetRir || 'RIR 1',
           note: ''
         }, scope, gymId);
-        TOS.closeModal();
+        if (!o.keepOpenOnDone) TOS.closeModal();
         if (item) {
           onAdded(item);
           TOS.toast('Přidáno do splitu: ' + ex.name);
         }
       }
 
-      function renderList(q) {
-        const ql = (q || '').trim().toLowerCase();
+      function renderList() {
+        const ql = (searchEl.value || '').trim().toLowerCase();
+        const mf = muscleEl ? muscleEl.value : '';
         const filtered = allCatalog.filter(function (ex) {
+          if (mf && ex.muscle !== mf) return false;
           return !ql ||
             String(ex.name || '').toLowerCase().indexOf(ql) !== -1 ||
             String(ex.muscle || '').toLowerCase().indexOf(ql) !== -1 ||
             String(ex.pattern || '').toLowerCase().indexOf(ql) !== -1 ||
             String(ex.gymName || '').toLowerCase().indexOf(ql) !== -1;
         });
-        listEl.innerHTML = filtered.slice(0, 50).map(function (ex) {
+        listEl.innerHTML = filtered.slice(0, 60).map(function (ex) {
           const inGym = TOS.isExerciseAvailableInGym(ex, gymId);
           return '<button type="button" class="btn btn-sm" data-split-pick-ex="' + TOS.esc(ex.id) + '" style="justify-content:space-between;text-align:left;min-height:40px;' + (!inGym ? 'opacity:0.75' : '') + '">' +
             '<span style="min-width:0;overflow:hidden;text-overflow:ellipsis"><strong>' + TOS.esc(ex.name) + '</strong> <span class="muted">(' + TOS.esc(ex.muscle || ex.pattern || '') + ')</span></span>' +
@@ -1638,13 +1672,14 @@
         });
       }
 
-      renderList('');
-      searchEl.addEventListener('input', function () { renderList(searchEl.value); });
+      renderList();
+      searchEl.addEventListener('input', renderList);
+      if (muscleEl) muscleEl.addEventListener('change', renderList);
 
       bodyEl.querySelector('#btn-split-add-new-ex').addEventListener('click', function () {
         openCreateExerciseModal(splitKey, function (newEx) {
           if (!newEx || !draft) return;
-          const item = TOS.addDraftSplitItem(draft, phaseCode, {
+          const item = TOS.addDraftSplitItem(draft, phaseOrSplitId, {
             slotName: newEx.pattern || newEx.name,
             exerciseIds: [newEx.id],
             targetSets: Math.max(1, TOS.parseTargetSetsCount(newEx.targetSetsReps)),
@@ -1658,14 +1693,13 @@
     });
   }
 
-  function openEditSplitItemModal(phaseCode, itemUid, opts) {
+  function openEditSplitItemModal(phaseOrSplitId, itemUid, opts) {
     const o = opts || {};
     const draft = o.draft;
     const onSaved = typeof o.onSaved === 'function' ? o.onSaved : function () {};
-    const splitKey = phaseCode === 'F1' ? 'Full Body (A)' : (phaseCode === 'F3' ? 'Upper' : (phaseCode === 'F6' ? 'Full Body (B)' : ''));
-    if (!draft || !draft.phaseMap || !draft.splits) return;
-    const spId = draft.phaseMap[String(phaseCode || '').trim().toUpperCase()];
-    const sp = spId ? draft.splits[spId] : null;
+    const onCancel = typeof o.onCancel === 'function' ? o.onCancel : null;
+    const splitKey = phaseOrSplitId === 'F1' ? 'Full Body (A)' : (phaseOrSplitId === 'F3' ? 'Upper' : (phaseOrSplitId === 'F6' ? 'Full Body (B)' : ''));
+    const sp = resolveDraftSplitForModal_(draft, phaseOrSplitId);
     const item = sp && Array.isArray(sp.items) ? sp.items.find(function (it) { return it && it.uid === itemUid; }) : null;
     if (!item) return;
 
@@ -1681,6 +1715,7 @@
       }).join('');
 
     const html =
+      (onCancel ? '<button type="button" id="se-back" class="btn btn-sm btn-ghost" style="min-height:36px;margin-bottom:8px">← Zpět do splitu</button>' : '') +
       '<div class="field"><label>Název slotu</label><input id="se-slot-name" class="input" value="' + TOS.esc(item.slotName || '') + '" placeholder="Např. Dřepový vzor"></div>' +
       '<div class="field"><label>Cílové série</label>' +
         '<div class="row" style="gap:6px;flex-wrap:wrap">' +
@@ -1817,21 +1852,26 @@
           onlyGymId: bodyEl.querySelector('#se-only-gym').value,
           exerciseIds: localExIds
         };
-        TOS.updateDraftSplitItem(draft, phaseCode, itemUid, snapshotPatch);
+        TOS.updateDraftSplitItem(draft, phaseOrSplitId, itemUid, snapshotPatch);
         openCreateExerciseModal(splitKey, function (newEx) {
           if (newEx && newEx.id && item.exerciseIds.indexOf(newEx.id) === -1) {
             item.exerciseIds.push(newEx.id);
           }
           onSaved();
           setTimeout(function () {
-            openEditSplitItemModal(phaseCode, itemUid, { draft: draft, onSaved: onSaved });
+            openEditSplitItemModal(phaseOrSplitId, itemUid, o);
           }, 0);
         });
       });
 
+      const seBackBtn = bodyEl.querySelector('#se-back');
+      if (seBackBtn && onCancel) {
+        seBackBtn.addEventListener('click', function () { onCancel(); });
+      }
+
       bodyEl.querySelector('#se-save').addEventListener('click', function () {
         if (!localExIds.length) return TOS.toast('Slot musí mít alespoň jeden cvik.');
-        const ok = TOS.updateDraftSplitItem(draft, phaseCode, itemUid, {
+        const ok = TOS.updateDraftSplitItem(draft, phaseOrSplitId, itemUid, {
           slotName: bodyEl.querySelector('#se-slot-name').value.trim(),
           targetSets: Math.max(1, Math.min(20, Math.round(TOS.toNum(setsIn.value) || 2))),
           targetReps: bodyEl.querySelector('#se-reps').value.trim(),
@@ -1841,10 +1881,273 @@
           exerciseIds: localExIds
         });
         if (!ok) return;
-        TOS.closeModal();
+        if (!o.keepOpenOnDone) TOS.closeModal();
         onSaved();
-        TOS.toast('Slot upraven (neuloženo — klikni ✓ Uložit)');
+        if (!o.keepOpenOnDone) TOS.toast('Slot upraven (neuloženo — klikni ✓ Uložit)');
       });
+    });
+  }
+
+  /* ==================== KNIHOVNA SPLITŮ & 1-TAP PŘEPÍNAČ ==================== */
+
+  function openCreateSplitModal() {
+    const splits = TOS.listSplits ? TOS.listSplits() : [];
+    const copyOpts =
+      '<option value="">Prázdný split (bez cviků)</option>' +
+      splits.map(function (sp) {
+        return '<option value="' + TOS.esc(sp.id) + '">Zkopírovat z: ' + TOS.esc(sp.name) + ' (' + sp.itemCount + ' cviků)</option>';
+      }).join('');
+
+    const html =
+      '<div class="field"><label>Název splitu *</label><input id="cs-name" class="input" placeholder="Např. Upper — Priorita záda"></div>' +
+      '<div class="field"><label>Výchozí obsah</label><select id="cs-copy-from" class="select">' + copyOpts + '</select></div>' +
+      '<button type="button" id="cs-save" class="btn btn-green btn-block" style="min-height:40px">Vytvořit a upravit split</button>';
+
+    TOS.openModal('Nový split do knihovny', html, function (bodyEl) {
+      const nameIn = bodyEl.querySelector('#cs-name');
+      const copySel = bodyEl.querySelector('#cs-copy-from');
+      const saveBtn = bodyEl.querySelector('#cs-save');
+
+      function submit() {
+        const name = (nameIn.value || '').trim();
+        if (!name) {
+          TOS.toast('Zadej název splitu.');
+          nameIn.focus();
+          return;
+        }
+        const newId = TOS.createSplit(name, copySel.value);
+        if (!newId) return;
+        TOS.toast('Split vytvořen: ' + name);
+        openSplitEditorModal(newId);
+      }
+
+      saveBtn.addEventListener('click', submit);
+      nameIn.addEventListener('keydown', function (e) {
+        if (e.key === 'Enter') { e.preventDefault(); submit(); }
+      });
+      setTimeout(function () { try { nameIn.focus(); } catch (e) {} }, 60);
+    });
+  }
+
+  function openSplitNameModal(opts) {
+    const o = opts || {};
+    const isClone = o.mode === 'clone';
+    const title = isClone ? 'Klonovat split' : 'Přejmenovat split';
+    const btnLbl = isClone ? 'Klonovat split' : 'Uložit název';
+
+    const html =
+      '<div class="field"><label>Název splitu *</label><input id="sn-name" class="input" value="' + TOS.esc(o.defaultName || '') + '" placeholder="Název splitu"></div>' +
+      '<button type="button" id="sn-save" class="btn btn-green btn-block" style="min-height:40px">' + btnLbl + '</button>';
+
+    TOS.openModal(title, html, function (bodyEl) {
+      const nameIn = bodyEl.querySelector('#sn-name');
+      const saveBtn = bodyEl.querySelector('#sn-save');
+
+      function submit() {
+        const name = (nameIn.value || '').trim();
+        if (!name) {
+          TOS.toast('Zadej název splitu.');
+          nameIn.focus();
+          return;
+        }
+        if (isClone) {
+          const newId = TOS.createSplit(name, o.sourceSplitId);
+          if (!newId) return;
+          TOS.closeModal();
+          TOS.toast('Split naklonován: ' + name);
+        } else {
+          const res = TOS.renameSplit(o.splitId, name);
+          if (!res || !res.ok) return;
+          TOS.closeModal();
+          TOS.toast('Split přejmenován');
+        }
+      }
+
+      saveBtn.addEventListener('click', submit);
+      nameIn.addEventListener('keydown', function (e) {
+        if (e.key === 'Enter') { e.preventDefault(); submit(); }
+      });
+      setTimeout(function () { try { nameIn.focus(); nameIn.select(); } catch (e) {} }, 60);
+    });
+  }
+
+  function openSplitEditorModal(splitId, opts) {
+    const o = opts || {};
+    const draft = o.draft || TOS.cloneTrainingSplitsForEdit();
+    const dirty = !!o.dirty;
+    const sp = draft && draft.splits ? draft.splits[splitId] : null;
+    if (!sp) return;
+    if (!Array.isArray(sp.items)) sp.items = [];
+
+    const rowsHtml = sp.items.length
+      ? sp.items.map(function (it, i) {
+          const exIds = Array.isArray(it.exerciseIds) ? it.exerciseIds : [];
+          const defEx = exIds[0] ? TOS.getCatalogById(exIds[0]) : null;
+          const defName = defEx ? defEx.name : (exIds[0] || 'Bez cviku');
+          const altCnt = Math.max(0, exIds.length - 1);
+          const presc = (it.targetSets ? (it.targetSets + '\u00A0×\u00A0' + (it.targetReps || '—')) : '') + (it.targetRir ? (' • ' + it.targetRir) : '');
+          const onlyGym = it.onlyGymId ? TOS.getGymById(it.onlyGymId) : null;
+          return '<div class="split-edit-card">' +
+            '<div class="split-edit-main">' +
+              '<div class="row-wrap" style="gap:5px;margin-bottom:2px">' +
+                '<span class="split-edit-idx tabular">' + (i + 1) + '.</span>' +
+                '<strong style="font-size:13.5px">' + TOS.esc(it.slotName || it.uid) + '</strong>' +
+                (onlyGym ? '<span class="badge badge-purple" style="font-size:10px;padding:1px 6px">Jen ' + TOS.esc(onlyGym.name) + '</span>' : '') +
+              '</div>' +
+              '<div class="small muted" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' +
+                TOS.esc(defName) + (altCnt > 0 ? (' <span class="badge" style="font-size:10px;padding:1px 5px">+' + altCnt + ' alt.</span>') : '') +
+              '</div>' +
+              (presc ? '<div class="small muted tabular" style="margin-top:2px">' + TOS.esc(presc) + '</div>' : '') +
+            '</div>' +
+            '<div class="split-edit-actions">' +
+              '<button type="button" class="btn btn-sm btn-ghost split-edit-btn" data-sem-move="-1" data-sem-uid="' + TOS.esc(it.uid) + '" ' + (i === 0 ? 'disabled' : '') + ' aria-label="Posunout nahoru">▲</button>' +
+              '<button type="button" class="btn btn-sm btn-ghost split-edit-btn" data-sem-move="1" data-sem-uid="' + TOS.esc(it.uid) + '" ' + (i === sp.items.length - 1 ? 'disabled' : '') + ' aria-label="Posunout dolů">▼</button>' +
+              '<button type="button" class="btn btn-sm btn-ghost split-edit-btn" data-sem-edit="' + TOS.esc(it.uid) + '" aria-label="Upravit slot">✎</button>' +
+              '<button type="button" class="btn btn-sm btn-ghost split-edit-btn split-edit-btn-danger" data-sem-del="' + TOS.esc(it.uid) + '" aria-label="Odebrat ze splitu">✕</button>' +
+            '</div>' +
+          '</div>';
+        }).join('')
+      : '<div class="small muted" style="padding:10px 0">Split zatím neobsahuje žádné cviky. Přidej první přes tlačítko níže.</div>';
+
+    const html =
+      '<div class="small muted" style="margin-bottom:8px">' + sp.items.length + ' cviků' + (dirty ? ' • <strong style="color:var(--gold)">neuložené změny</strong>' : '') + '</div>' +
+      '<div style="max-height:52vh;overflow-y:auto;padding-right:2px">' + rowsHtml + '</div>' +
+      '<button type="button" id="btn-sem-add" class="btn btn-primary btn-block" style="margin-top:10px;min-height:38px">+ Přidat cvik</button>' +
+      '<div class="grid-2" style="margin-top:10px">' +
+        '<button type="button" id="btn-sem-cancel" class="btn btn-ghost" style="min-height:38px">Zrušit</button>' +
+        '<button type="button" id="btn-sem-save" class="btn ' + (dirty ? 'btn-green' : 'btn-primary') + '" style="min-height:38px">✓ Uložit split</button>' +
+      '</div>';
+
+    TOS.openModal('Upravit split — ' + sp.name, html, function (bodyEl) {
+      bodyEl.querySelectorAll('[data-sem-move]').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          const delta = parseInt(btn.dataset.semMove, 10) || 0;
+          if (TOS.moveDraftSplitItem(draft, splitId, btn.dataset.semUid, delta, 'all', '')) {
+            openSplitEditorModal(splitId, { draft: draft, dirty: true });
+          }
+        });
+      });
+      bodyEl.querySelectorAll('[data-sem-edit]').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          openEditSplitItemModal(splitId, btn.dataset.semEdit, {
+            draft: draft,
+            keepOpenOnDone: true,
+            onSaved: function () { openSplitEditorModal(splitId, { draft: draft, dirty: true }); },
+            onCancel: function () { openSplitEditorModal(splitId, { draft: draft, dirty: dirty }); }
+          });
+        });
+      });
+      bodyEl.querySelectorAll('[data-sem-del]').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          if (TOS.removeDraftSplitItem(draft, splitId, btn.dataset.semDel, 'all', '')) {
+            openSplitEditorModal(splitId, { draft: draft, dirty: true });
+          }
+        });
+      });
+      bodyEl.querySelector('#btn-sem-add').addEventListener('click', function () {
+        openAddSplitItemModal(splitId, {
+          draft: draft,
+          scope: 'all',
+          gymId: TOS.state.ui.activeGymId || '',
+          keepOpenOnDone: true,
+          onAdded: function () { openSplitEditorModal(splitId, { draft: draft, dirty: true }); },
+          onCancel: function () { openSplitEditorModal(splitId, { draft: draft, dirty: dirty }); }
+        });
+      });
+      bodyEl.querySelector('#btn-sem-cancel').addEventListener('click', function () {
+        TOS.closeModal();
+      });
+      bodyEl.querySelector('#btn-sem-save').addEventListener('click', function () {
+        const res = TOS.saveTrainingSplits(draft);
+        if (!res || !res.ok) return;
+        TOS.closeModal();
+        const canSyncNow = !!(TOS.state.settings.apiUrl && TOS.state.settings.apiToken && navigator.onLine !== false);
+        TOS.toast(canSyncNow ? 'Split uložen & odeslán do Sheetu' : 'Split uložen lokálně (čeká ve frontě)');
+      });
+    });
+  }
+
+  function openSwitchSplitModal(phaseCode) {
+    const ph = String(phaseCode || '').trim().toUpperCase();
+    const splits = TOS.listSplits ? TOS.listSplits() : [];
+    const activeSplit = TOS.getActiveSplitForPhase ? TOS.getActiveSplitForPhase(ph) : null;
+    const rawTs = TOS.state.settings && TOS.state.settings.trainingSplits;
+    const assignedSplitId = (rawTs && rawTs.phaseMap && rawTs.phaseMap[ph])
+      ? rawTs.phaseMap[ph]
+      : (ph === 'F1' ? 'split_F1' : (ph === 'F3' ? 'split_F3' : (ph === 'F6' ? 'split_F6' : '')));
+    let mode = 'today';
+
+    const cardsHtml = splits.map(function (sp) {
+      const isActive = activeSplit && activeSplit.id === sp.id;
+      const isAssigned = assignedSplitId === sp.id;
+      return '<button type="button" class="split-switch-card' + (isActive ? ' active' : '') + '" data-sw-pick="' + TOS.esc(sp.id) + '">' +
+        '<div style="min-width:0;flex:1;text-align:left">' +
+          '<div style="font-weight:700;font-size:14.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + TOS.esc(sp.name) + '</div>' +
+          '<div class="small muted tabular">' + sp.itemCount + ' cviků • ' + sp.totalSets + ' sérií</div>' +
+        '</div>' +
+        '<div class="row" style="gap:4px;flex-shrink:0">' +
+          (isActive ? '<span class="badge badge-green">Aktuální</span>' : (isAssigned ? '<span class="badge badge-blue">Výchozí</span>' : '')) +
+        '</div>' +
+      '</button>';
+    }).join('');
+
+    const html =
+      '<div class="split-scope-toggle" style="margin-bottom:8px">' +
+        '<button type="button" class="btn btn-sm btn-primary" data-sw-mode="today" style="min-height:36px">Jen pro dnešek</button>' +
+        '<button type="button" class="btn btn-sm" data-sw-mode="permanent" style="min-height:36px">Trvale pro ' + TOS.esc(ph) + '</button>' +
+      '</div>' +
+      '<div id="sw-mode-hint" class="small muted" style="margin-bottom:10px">Zítra se fáze ' + TOS.esc(ph) + ' automaticky vrátí na výchozí split.</div>' +
+      '<div style="display:flex;flex-direction:column;gap:7px;max-height:50vh;overflow-y:auto">' + cardsHtml + '</div>' +
+      '<div style="border-top:1px solid var(--border);margin-top:12px;padding-top:10px">' +
+        '<button type="button" id="btn-sw-manage" class="btn btn-ghost btn-block" style="min-height:38px">Spravovat splity v Katalogu →</button>' +
+      '</div>';
+
+    TOS.openModal('Přepnout split — ' + ph, html, function (bodyEl) {
+      const hintEl = bodyEl.querySelector('#sw-mode-hint');
+      bodyEl.querySelectorAll('[data-sw-mode]').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          mode = btn.dataset.swMode === 'permanent' ? 'permanent' : 'today';
+          bodyEl.querySelectorAll('[data-sw-mode]').forEach(function (b) {
+            b.className = 'btn btn-sm ' + (b.dataset.swMode === mode ? 'btn-primary' : '');
+          });
+          if (hintEl) {
+            hintEl.textContent = mode === 'permanent'
+              ? ('Změní výchozí split fáze ' + ph + ' a synchronizuje se přes list Nastaveni.')
+              : ('Zítra se fáze ' + ph + ' automaticky vrátí na výchozí split.');
+          }
+        });
+      });
+
+      bodyEl.querySelectorAll('[data-sw-pick]').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          const sid = btn.dataset.swPick;
+          const sp = splits.find(function (x) { return x.id === sid; });
+          const name = sp ? sp.name : sid;
+          if (mode === 'permanent') {
+            const res = TOS.assignSplitToPhase(ph, sid);
+            if (!res || !res.ok) return;
+            TOS.closeModal();
+            TOS.toast(ph + ' trvale přepnuta na ' + name);
+          } else {
+            TOS.setDailySplitOverride(ph, sid === assignedSplitId ? '' : sid);
+            TOS.closeModal();
+            TOS.renderActiveTab();
+            TOS.toast(sid === assignedSplitId ? ('Vrácen výchozí split: ' + name) : ('Jen pro dnešek: ' + name));
+          }
+        });
+      });
+
+      const manageBtn = bodyEl.querySelector('#btn-sw-manage');
+      if (manageBtn) {
+        manageBtn.addEventListener('click', function () {
+          TOS.closeModal();
+          if (typeof TOS.openCatalogSplitsTab === 'function') {
+            TOS.openCatalogSplitsTab();
+          } else {
+            TOS.switchTab('catalog');
+          }
+        });
+      }
     });
   }
 
@@ -1857,4 +2160,8 @@
   TOS.openSlotVariantSheet = openSlotVariantSheet;
   TOS.openAddSplitItemModal = openAddSplitItemModal;
   TOS.openEditSplitItemModal = openEditSplitItemModal;
+  TOS.openCreateSplitModal = openCreateSplitModal;
+  TOS.openSplitNameModal = openSplitNameModal;
+  TOS.openSplitEditorModal = openSplitEditorModal;
+  TOS.openSwitchSplitModal = openSwitchSplitModal;
 })();

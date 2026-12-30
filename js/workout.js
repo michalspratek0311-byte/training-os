@@ -607,8 +607,10 @@
     const activeGym = TOS.getActiveGym();
     const enrichedLogs = TOS.getEnrichedLogs();
     const todayAllLogs = enrichedLogs.filter(function (l) { return l.date === today; });
-    // Filtrovat dnešní záznamy jen pro aktuálně zobrazený split (aby se F1 nepletlo do F3/F6)
-    const todayLogs = todayAllLogs.filter(function (l) { return !l.split || l.split === splitKey; });
+    // Filtrovat dnešní záznamy jen pro aktuálně zobrazený split / fázi (včetně vlastních a přejmenovaných splitů)
+    const todayLogs = todayAllLogs.filter(function (l) {
+      return TOS.doesLogMatchPhase ? TOS.doesLogMatchPhase(l, phaseCode) : (!l.split || l.split === splitKey);
+    });
     const otherSplitCount = todayAllLogs.length - todayLogs.length;
 
     const planSlots = TOS.getPlanSlotsForPhase(phaseCode);
@@ -818,11 +820,13 @@
     const scope = (activeGymId && TOS._workoutUI.editScope === 'gym') ? 'gym' : 'all';
     const isDirty = !!TOS._workoutUI.editDirty;
     const effGymId = scope === 'gym' ? activeGymId : '';
-    const items = TOS.getPlanSlotsForPhase(phaseCode, { gymId: effGymId, splitsOverride: draft });
-    const hiddenItems = scope === 'gym' ? TOS.getHiddenSplitItemsForPhase(phaseCode, activeGymId, draft) : [];
-
-    const spId = draft && draft.phaseMap ? draft.phaseMap[phaseCode] : '';
+    const activeDailyId = TOS.getDailySplitOverride ? TOS.getDailySplitOverride(phaseCode) : '';
+    const spId = (activeDailyId && draft && draft.splits && draft.splits[activeDailyId])
+      ? activeDailyId
+      : (draft && draft.phaseMap ? draft.phaseMap[phaseCode] : '');
     const sp = (spId && draft && draft.splits) ? draft.splits[spId] : null;
+    const items = TOS.getPlanSlotsForPhase(phaseCode, { gymId: effGymId, splitsOverride: draft, splitId: sp ? sp.id : '' });
+    const hiddenItems = scope === 'gym' ? TOS.getHiddenSplitItemsForPhase(phaseCode, activeGymId, draft, sp ? sp.id : '') : [];
     const hasGymOv = !!(activeGymId && sp && sp.gymOverrides && sp.gymOverrides[activeGymId]);
 
     const scopeNote = scope === 'gym' && activeGym
@@ -1464,7 +1468,9 @@
     if (splitKey) {
       const today = TOS.todayISO();
       const enrichedLogs = TOS.getEnrichedLogs();
-      const todayLogs = enrichedLogs.filter(function (l) { return l.date === today && (!l.split || l.split === splitKey); });
+      const todayLogs = enrichedLogs.filter(function (l) {
+        return l.date === today && (TOS.doesLogMatchPhase ? TOS.doesLogMatchPhase(l, phaseCode) : (!l.split || l.split === splitKey));
+      });
       const planSlots = TOS.getPlanSlotsForPhase(phaseCode);
       const useSlots = planSlots.length > 0;
       const splitExercises = useSlots ? [] : TOS.getExercisesForSplit(splitKey);
@@ -1535,32 +1541,49 @@
 
     const isEditMode = !!(splitKey && TOS._workoutUI && TOS._workoutUI.editMode);
     const activePhaseMeta = splitKey && TOS.getPhaseSplitMeta ? TOS.getPhaseSplitMeta(phaseCode) : null;
-    const phaseTitleText = (activePhaseMeta && activePhaseMeta.hasCustomSplits && activePhaseMeta.splitName)
+    const dailySplitOvId = (splitKey && TOS.getDailySplitOverride) ? TOS.getDailySplitOverride(phaseCode) : '';
+    const isDailySplitOv = !!(dailySplitOvId && activePhaseMeta && activePhaseMeta.isDailyOverride);
+    const phaseTitleText = (activePhaseMeta && (activePhaseMeta.hasCustomSplits || isDailySplitOv) && activePhaseMeta.splitName)
       ? activePhaseMeta.splitName
       : phase.focus;
     const isCurDone = doneThisWeek.has(phaseCode);
     const isCurSkipped = !isCurDone && skippedThisWeek.has(phaseCode);
     const phaseSkipActionHtml = (!isEditMode && !isCurDone)
       ? (isCurSkipped
-        ? '<button type="button" id="btn-phase-unskip" class="btn btn-sm btn-gold" style="padding:4px 8px;font-size:11.5px;white-space:nowrap">Vrátit fázi</button>'
-        : '<button type="button" id="btn-phase-skip" class="btn btn-sm btn-ghost" style="padding:4px 8px;font-size:11.5px;white-space:nowrap" title="Přeskočit tuto fázi pro tento týden">Přeskočit →</button>')
+        ? '<button type="button" id="btn-phase-unskip" class="btn btn-sm btn-gold" style="min-height:36px;padding:4px 9px;font-size:12px;white-space:nowrap">Vrátit fázi</button>'
+        : '<button type="button" id="btn-phase-skip" class="btn btn-sm btn-ghost" style="min-height:36px;padding:4px 9px;font-size:12px;white-space:nowrap" title="Přeskočit tuto fázi pro tento týden">Přeskočit →</button>')
+      : '';
+    const switchSplitBtnHtml = (splitKey && !isEditMode)
+      ? '<button type="button" id="btn-switch-split" class="btn btn-sm btn-ghost" style="min-height:36px;padding:4px 9px;font-size:12px;white-space:nowrap" title="Přepnout split jen pro dnešek nebo trvale">⇄ Split</button>'
       : '';
     const editToggleBtnHtml = splitKey
       ? (isEditMode
         ? '<span class="badge badge-gold" style="font-size:11px;padding:3px 8px;white-space:nowrap">Úprava splitu</span>'
         : '<button type="button" id="btn-toggle-split-edit" class="btn btn-sm btn-ghost" style="min-height:36px;padding:4px 9px;font-size:12px;white-space:nowrap" title="Upravit pořadí, varianty a cviky fáze">✎ Upravit</button>')
       : '';
+    const dailyOvChipHtml = (isDailySplitOv && !isEditMode)
+      ? '<button type="button" id="btn-clear-daily-split" class="daily-override-chip" title="Zrušit jednorázový split a vrátit výchozí">Jen dnes ×</button>'
+      : '';
 
     html +=
       '<div class="phase-header-bar">' +
-        '<div class="row-between" style="gap:8px">' +
-          '<h2 class="card-title" style="font-size:15.5px;min-width:0">' + TOS.esc(phaseTitleText) + '</h2>' +
+        '<div class="row-between" style="gap:8px;align-items:center">' +
+          '<div class="row-wrap" style="gap:6px;min-width:0;flex:1 1 auto;align-items:center">' +
+            '<h2 class="card-title" style="font-size:15.5px;min-width:0;word-break:break-word">' + TOS.esc(phaseTitleText) + '</h2>' +
+            dailyOvChipHtml +
+          '</div>' +
           '<div class="row" style="gap:6px;flex-shrink:0">' +
-            editToggleBtnHtml +
-            phaseSkipActionHtml +
+            (isEditMode ? editToggleBtnHtml : (!splitKey ? phaseSkipActionHtml : '')) +
             (!isEditMode && phase.context ? '<button type="button" id="btn-phase-ctx-toggle" class="phase-info-btn" title="Kontext fáze" aria-label="Kontext fáze">ⓘ</button>' : '') +
           '</div>' +
         '</div>' +
+        (splitKey && !isEditMode ? (
+          '<div class="phase-header-actions">' +
+            switchSplitBtnHtml +
+            editToggleBtnHtml +
+            phaseSkipActionHtml +
+          '</div>'
+        ) : '') +
         (!isEditMode && phase.context && local.phaseContextOpen ? '<p class="small muted" style="margin:6px 0 0">' + TOS.esc(phase.context) + '</p>' : '') +
         (!isEditMode ? phaseProgHtml : '') +
       '</div>';
@@ -1773,6 +1796,32 @@
       });
     });
 
+    // Přepínač splitu (1-tap) a zrušení denního override
+    const switchSplitBtn = container.querySelector('#btn-switch-split');
+    if (switchSplitBtn && typeof TOS.openSwitchSplitModal === 'function') {
+      switchSplitBtn.addEventListener('click', function () {
+        TOS.openSwitchSplitModal(phaseCode);
+      });
+    }
+    const clearDailySplitBtn = container.querySelector('#btn-clear-daily-split');
+    if (clearDailySplitBtn) {
+      clearDailySplitBtn.addEventListener('click', function () {
+        TOS.setDailySplitOverride(phaseCode, '');
+        renderWorkout(container);
+        TOS.toast('Vrácen výchozí split fáze ' + phaseCode);
+      });
+    }
+
+    function getEditSplitTargetId() {
+      const dr = TOS._workoutUI.editDraft;
+      const ovId = TOS.getDailySplitOverride ? TOS.getDailySplitOverride(phaseCode) : '';
+      if (ovId && dr && dr.splits && dr.splits[ovId]) return ovId;
+      if (dr && dr.phaseMap && dr.phaseMap[phaseCode] && dr.splits && dr.splits[dr.phaseMap[phaseCode]]) {
+        return dr.phaseMap[phaseCode];
+      }
+      return phaseCode;
+    }
+
     // Listenery režimu ✎ Upravit (flexibilní splity)
     const toggleEditBtn = container.querySelector('#btn-toggle-split-edit');
     if (toggleEditBtn) {
@@ -1816,7 +1865,7 @@
         const itemUid = btn.dataset.seUid;
         const activeGymId = TOS.state.ui.activeGymId || '';
         const scope = (activeGymId && TOS._workoutUI.editScope === 'gym') ? 'gym' : 'all';
-        if (TOS.moveDraftSplitItem(TOS._workoutUI.editDraft, phaseCode, itemUid, delta, scope, activeGymId)) {
+        if (TOS.moveDraftSplitItem(TOS._workoutUI.editDraft, getEditSplitTargetId(), itemUid, delta, scope, activeGymId)) {
           TOS._workoutUI.editDirty = true;
           renderWorkout(container);
         }
@@ -1825,7 +1874,7 @@
     container.querySelectorAll('[data-se-edit]').forEach(function (btn) {
       btn.addEventListener('click', function () {
         const itemUid = btn.dataset.seEdit;
-        TOS.openEditSplitItemModal(phaseCode, itemUid, {
+        TOS.openEditSplitItemModal(getEditSplitTargetId(), itemUid, {
           draft: TOS._workoutUI.editDraft,
           onSaved: function () {
             TOS._workoutUI.editDirty = true;
@@ -1839,12 +1888,14 @@
         const itemUid = btn.dataset.seDel;
         const activeGymId = TOS.state.ui.activeGymId || '';
         const scope = (activeGymId && TOS._workoutUI.editScope === 'gym') ? 'gym' : 'all';
+        const targetId = getEditSplitTargetId();
         const curSlot = TOS.getPlanSlotsForPhase(phaseCode, {
           gymId: scope === 'gym' ? activeGymId : '',
-          splitsOverride: TOS._workoutUI.editDraft
+          splitsOverride: TOS._workoutUI.editDraft,
+          splitId: (TOS._workoutUI.editDraft && TOS._workoutUI.editDraft.splits && TOS._workoutUI.editDraft.splits[targetId]) ? targetId : ''
         }).find(function (s) { return s.slotId === itemUid; });
         const willHideInGym = !!(scope === 'gym' && activeGymId && curSlot && curSlot.onlyGymId !== activeGymId);
-        if (TOS.removeDraftSplitItem(TOS._workoutUI.editDraft, phaseCode, itemUid, scope, activeGymId)) {
+        if (TOS.removeDraftSplitItem(TOS._workoutUI.editDraft, targetId, itemUid, scope, activeGymId)) {
           TOS._workoutUI.editDirty = true;
           renderWorkout(container);
           TOS.toast(willHideInGym ? 'Slot skryt pro toto fitko' : 'Slot odebrán ze splitu');
@@ -1855,7 +1906,7 @@
       btn.addEventListener('click', function () {
         const itemUid = btn.dataset.seRestore;
         const activeGymId = TOS.state.ui.activeGymId || '';
-        if (TOS.restoreDraftSplitItemInGym(TOS._workoutUI.editDraft, phaseCode, itemUid, activeGymId)) {
+        if (TOS.restoreDraftSplitItemInGym(TOS._workoutUI.editDraft, getEditSplitTargetId(), itemUid, activeGymId)) {
           TOS._workoutUI.editDirty = true;
           renderWorkout(container);
           TOS.toast('Slot obnoven pro toto fitko');
@@ -1867,7 +1918,7 @@
       addSplitItemBtn.addEventListener('click', function () {
         const activeGymId = TOS.state.ui.activeGymId || '';
         const scope = (activeGymId && TOS._workoutUI.editScope === 'gym') ? 'gym' : 'all';
-        TOS.openAddSplitItemModal(phaseCode, {
+        TOS.openAddSplitItemModal(getEditSplitTargetId(), {
           draft: TOS._workoutUI.editDraft,
           scope: scope,
           gymId: activeGymId,
@@ -1882,7 +1933,7 @@
     if (resetGymBtn) {
       resetGymBtn.addEventListener('click', function () {
         const activeGymId = TOS.state.ui.activeGymId || '';
-        if (TOS.resetDraftGymOverrides(TOS._workoutUI.editDraft, phaseCode, activeGymId)) {
+        if (TOS.resetDraftGymOverrides(TOS._workoutUI.editDraft, getEditSplitTargetId(), activeGymId)) {
           TOS._workoutUI.editDirty = true;
           renderWorkout(container);
           TOS.toast('Odchylky fitka odstraněny');
@@ -2131,7 +2182,7 @@
         const gymId = ex.resistanceType === 'Volna_Vaha'
           ? (activeGym ? activeGym.id : '')
           : (ex.gymId || (activeGym ? activeGym.id : ''));
-        const splitForSet = splitKey || ex.split || 'Upper';
+        const splitForSet = (TOS.getActiveSplitLogName && TOS.getActiveSplitLogName(phaseCode)) || splitKey || ex.split || 'Upper';
         const savedRec = TOS.logSet({
           date: TOS.todayISO(),
           gymId: gymId,
@@ -2479,7 +2530,7 @@
         const gymId = ex.resistanceType === 'Volna_Vaha'
           ? (activeGym ? activeGym.id : '')
           : (ex.gymId || (activeGym ? activeGym.id : ''));
-        const splitForSet = splitKey || ex.split || 'Upper';
+        const splitForSet = (TOS.getActiveSplitLogName && TOS.getActiveSplitLogName(phaseCode)) || splitKey || ex.split || 'Upper';
 
         if (cardKey && TOS._workoutUI.expandedInlineExIds[cardKey]) {
           delete TOS._workoutUI.expandedInlineExIds[cardKey];

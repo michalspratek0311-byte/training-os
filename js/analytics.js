@@ -32,6 +32,9 @@
     calMonth: new Date().getMonth(), // 0-11
     calToday: TOS.todayISO(),
     calSelectedDate: TOS.todayISO(),
+    catalogSub: 'exercises',  // 'exercises' | 'splits'
+    splitDeleteArmId: '',
+    splitDeleteArmTimer: null,
     catSearch: '',
     catMuscle: '',
     catGymFilter: 'active',   // 'active' | 'all' | 'free' | '<gymId>'
@@ -2227,14 +2230,203 @@
     });
   }
 
+  function resetSplitDeleteArming() {
+    if (local.splitDeleteArmTimer) {
+      clearTimeout(local.splitDeleteArmTimer);
+      local.splitDeleteArmTimer = null;
+    }
+    local.splitDeleteArmId = '';
+  }
+
+  function renderCatalogSplits(subContainer, fullContainer) {
+    const splits = TOS.listSplits ? TOS.listSplits() : [];
+    const ts = (TOS.state.settings && TOS.state.settings.trainingSplits && TOS.state.settings.trainingSplits.phaseMap)
+      ? TOS.state.settings.trainingSplits.phaseMap
+      : { F1: 'split_F1', F3: 'split_F3', F6: 'split_F6' };
+
+    const phasesHtml = ['F1', 'F3', 'F6'].map(function (ph) {
+      const curId = ts[ph] || (splits[0] ? splits[0].id : '');
+      const optsHtml = splits.map(function (sp) {
+        return '<option value="' + TOS.esc(sp.id) + '" ' + (sp.id === curId ? 'selected' : '') + '>' + TOS.esc(sp.name) + '</option>';
+      }).join('');
+      return '<div class="split-phase-row">' +
+        '<span class="split-phase-lbl"><strong>' + ph + '</strong> <span class="muted small">• Síla</span></span>' +
+        '<select class="select split-phase-select" data-assign-phase="' + ph + '" aria-label="Split pro fázi ' + ph + '">' +
+          optsHtml +
+        '</select>' +
+      '</div>';
+    }).join('');
+
+    const cardsHtml = splits.map(function (sp) {
+      const assigned = Array.isArray(sp.assignedPhases) ? sp.assignedPhases : [];
+      const badgesHtml = assigned.length
+        ? assigned.map(function (ph) { return '<span class="badge badge-blue">' + TOS.esc(ph) + '</span>'; }).join('')
+        : '<span class="badge">Neaktivní</span>';
+
+      const previewNames = (sp.items || []).slice(0, 5).map(function (it) {
+        if (it.slotName) return it.slotName;
+        const firstExId = Array.isArray(it.exerciseIds) ? it.exerciseIds[0] : '';
+        const cat = firstExId ? TOS.getCatalogById(firstExId) : null;
+        return cat ? cat.name : firstExId;
+      }).filter(Boolean);
+      const previewMore = (sp.items || []).length > 5 ? (' +' + ((sp.items || []).length - 5)) : '';
+      const canDelete = assigned.length === 0 && splits.length > 1;
+      const isArmed = local.splitDeleteArmId === sp.id;
+
+      return '<div class="card split-lib-card">' +
+        '<div class="row-between" style="align-items:flex-start;gap:8px">' +
+          '<strong style="font-size:15px;min-width:0;word-break:break-word">' + TOS.esc(sp.name) + '</strong>' +
+          '<div class="row" style="gap:4px;flex-shrink:0;flex-wrap:wrap;justify-content:flex-end">' + badgesHtml + '</div>' +
+        '</div>' +
+        '<div class="small muted tabular" style="margin-top:4px">' + sp.itemCount + ' cviků • ' + sp.totalSets + ' sérií</div>' +
+        (previewNames.length
+          ? '<div class="split-lib-preview small muted">' + TOS.esc(previewNames.join(' • ') + previewMore) + '</div>'
+          : '<div class="split-lib-preview small muted">Prázdný split — přidej cviky přes ✎ Upravit.</div>') +
+        '<div class="split-lib-actions">' +
+          '<button type="button" class="btn btn-sm btn-primary" data-spl-edit="' + TOS.esc(sp.id) + '">✎ Upravit</button>' +
+          '<button type="button" class="btn btn-sm btn-ghost" data-spl-clone="' + TOS.esc(sp.id) + '">⧉ Klonovat</button>' +
+          '<button type="button" class="btn btn-sm btn-ghost" data-spl-rename="' + TOS.esc(sp.id) + '">Přejmenovat</button>' +
+          (canDelete
+            ? '<button type="button" class="btn btn-sm btn-ghost ' + (isArmed ? 'btn-danger-armed' : 'split-edit-btn-danger') + '" data-spl-del="' + TOS.esc(sp.id) + '" aria-label="Smazat split">' + (isArmed ? 'Opravdu smazat?' : '🗑') + '</button>'
+            : '') +
+        '</div>' +
+      '</div>';
+    }).join('');
+
+    subContainer.innerHTML =
+      '<div class="card" style="margin-bottom:10px">' +
+        '<h3 class="card-title" style="margin-bottom:8px">Aktivní plán fází</h3>' +
+        '<div class="split-phase-list">' + phasesHtml + '</div>' +
+        '<div class="small muted" style="margin-top:8px">Trvalé přiřazení se synchronizuje do listu Nastaveni. Pro jednorázovou změnu použij <strong>⇄ Split</strong> v Dnes.</div>' +
+      '</div>' +
+      '<div class="row-between" style="margin-bottom:8px">' +
+        '<h3 class="card-title">Knihovna splitů (' + splits.length + ')</h3>' +
+        '<button type="button" id="btn-cat-new-split" class="btn btn-sm btn-primary" style="min-height:36px">+ Nový split</button>' +
+      '</div>' +
+      cardsHtml;
+
+    subContainer.querySelectorAll('[data-assign-phase]').forEach(function (sel) {
+      sel.addEventListener('change', function () {
+        const ph = sel.dataset.assignPhase;
+        const sid = sel.value;
+        const res = TOS.assignSplitToPhase(ph, sid);
+        if (res && res.ok) {
+          const chosen = TOS.listSplits().find(function (s) { return s.id === sid; });
+          renderCatalog(fullContainer);
+          TOS.toast(ph + ' přepnuta na ' + (chosen ? chosen.name : sid));
+        }
+      });
+    });
+
+    const newSplitBtn = subContainer.querySelector('#btn-cat-new-split');
+    if (newSplitBtn) {
+      newSplitBtn.addEventListener('click', function () {
+        resetSplitDeleteArming();
+        if (typeof TOS.openCreateSplitModal === 'function') TOS.openCreateSplitModal();
+      });
+    }
+
+    subContainer.querySelectorAll('[data-spl-edit]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        resetSplitDeleteArming();
+        if (typeof TOS.openSplitEditorModal === 'function') TOS.openSplitEditorModal(btn.dataset.splEdit);
+      });
+    });
+
+    subContainer.querySelectorAll('[data-spl-clone]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        resetSplitDeleteArming();
+        const sid = btn.dataset.splClone;
+        const sp = splits.find(function (x) { return x.id === sid; });
+        if (sp && typeof TOS.openSplitNameModal === 'function') {
+          TOS.openSplitNameModal({
+            mode: 'clone',
+            sourceSplitId: sid,
+            defaultName: sp.name + ' (kopie)'
+          });
+        }
+      });
+    });
+
+    subContainer.querySelectorAll('[data-spl-rename]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        resetSplitDeleteArming();
+        const sid = btn.dataset.splRename;
+        const sp = splits.find(function (x) { return x.id === sid; });
+        if (sp && typeof TOS.openSplitNameModal === 'function') {
+          TOS.openSplitNameModal({
+            mode: 'rename',
+            splitId: sid,
+            defaultName: sp.name
+          });
+        }
+      });
+    });
+
+    subContainer.querySelectorAll('[data-spl-del]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        const sid = btn.dataset.splDel;
+        if (local.splitDeleteArmId !== sid) {
+          resetSplitDeleteArming();
+          local.splitDeleteArmId = sid;
+          btn.textContent = 'Opravdu smazat?';
+          btn.classList.remove('split-edit-btn-danger');
+          btn.classList.add('btn-danger-armed');
+          local.splitDeleteArmTimer = setTimeout(function () {
+            local.splitDeleteArmId = '';
+            local.splitDeleteArmTimer = null;
+            if (TOS.state.ui.activeTab === 'catalog' && local.catalogSub === 'splits') {
+              renderCatalogSplits(subContainer, fullContainer);
+            }
+          }, 3500);
+          return;
+        }
+        resetSplitDeleteArming();
+        const res = TOS.deleteSplit(sid);
+        if (res && res.ok) {
+          renderCatalog(fullContainer);
+          TOS.toast('Split smazán');
+        } else if (res && res.reason === 'assigned') {
+          TOS.toast('Nelze smazat split přiřazený k aktivní fázi');
+        } else {
+          TOS.toast('Nelze smazat poslední split');
+        }
+      });
+    });
+  }
+
   function renderCatalog(container) {
     const catalog = TOS.state.data.catalog || [];
+    const activeExCount = catalog.filter(function (c) { return !c.archived; }).length;
+    const splitsCount = TOS.listSplits ? TOS.listSplits().length : 0;
+    const sub = local.catalogSub === 'splits' ? 'splits' : 'exercises';
+
+    const subToggleHtml =
+      '<div class="catalog-sub-toggle">' +
+        '<button type="button" class="chip ' + (sub === 'exercises' ? 'active' : '') + '" data-cat-sub="exercises">Cviky (' + activeExCount + ')</button>' +
+        '<button type="button" class="chip ' + (sub === 'splits' ? 'active' : '') + '" data-cat-sub="splits">Splity (' + splitsCount + ')</button>' +
+      '</div>';
+
+    if (sub === 'splits') {
+      container.innerHTML = subToggleHtml + '<div id="cat-splits-wrap"></div>';
+      container.querySelectorAll('[data-cat-sub]').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          local.catalogSub = btn.dataset.catSub === 'splits' ? 'splits' : 'exercises';
+          resetSplitDeleteArming();
+          renderCatalog(container);
+        });
+      });
+      renderCatalogSplits(container.querySelector('#cat-splits-wrap'), container);
+      return;
+    }
+
     const muscles = Array.from(new Set(catalog.filter(function (c) { return local.catShowArchived || !c.archived; }).map(function (c) { return c.muscle; }).filter(Boolean))).sort(function (a, b) {
       return a.localeCompare(b, 'cs');
     });
 
     // Shell se vykreslí jen jednou — input #cat-search tak nikdy neztratí focus při psaní!
     container.innerHTML =
+      subToggleHtml +
       '<div class="row-between" style="margin-bottom:10px">' +
         '<h2 id="cat-count-title" class="card-title">Katalog cviků (' + catalog.length + ')</h2>' +
         '<div class="row">' +
@@ -2259,6 +2451,13 @@
 
     renderCatalogList(container);
 
+    container.querySelectorAll('[data-cat-sub]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        local.catalogSub = btn.dataset.catSub === 'splits' ? 'splits' : 'exercises';
+        resetSplitDeleteArming();
+        renderCatalog(container);
+      });
+    });
     container.querySelector('#cat-add-gym').addEventListener('click', function () { TOS.openQuickGymModal(); });
     container.querySelector('#cat-add-ex').addEventListener('click', function () {
       if (typeof TOS.openCreateExerciseModal === 'function') {
@@ -2702,6 +2901,12 @@
       });
     });
   }
+
+  TOS.openCatalogSplitsTab = function () {
+    local.catalogSub = 'splits';
+    resetSplitDeleteArming();
+    TOS.switchTab('catalog');
+  };
 
   TOS.registerView('calendar', renderCalendarTab);
   TOS.registerView('analytics', renderAnalytics);
