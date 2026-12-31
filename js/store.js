@@ -1534,7 +1534,8 @@
       expandedInlineExIds: {},
       expandedDoneCards: {},
       hideDoneCards: false,
-      f7Mode: 'full'
+      f7Mode: 'full',
+      expandedHistCards: {}
     },
 
     // Konstanty (jediný zdroj pravdy)
@@ -1726,6 +1727,34 @@
         else if (t.indexOf('kompenz') !== -1) done.add('F7');
       });
       return done;
+    },
+
+    /**
+     * Kompaktní týdenní přehled fází pro horní lištu Dnes:
+     * počet unikátních splněných silových (F1/F3/F6) a vytrvalostních (F2/F4) fází
+     * + stáří každé silové fáze ve dnech.
+     */
+    getWeeklyPhaseOverview: function () {
+      const done = this.getCompletedPhasesThisWeek();
+      const today = todayISO();
+      const strengthPhases = ['F1', 'F3', 'F6'];
+      const lastStrDate = { F1: '', F3: '', F6: '' };
+      (this.state.data.strengthLogs || []).forEach((l) => {
+        if (!l || !l.date || l.date > today) return;
+        const ph = this.resolvePhaseCodeForLog(l);
+        if (strengthPhases.indexOf(ph) !== -1 && (!lastStrDate[ph] || l.date > lastStrDate[ph])) {
+          lastStrDate[ph] = l.date;
+        }
+      });
+      return {
+        strengthDoneCount: strengthPhases.filter(function (ph) { return done.has(ph); }).length,
+        enduranceDoneCount: ['F2', 'F4'].filter(function (ph) { return done.has(ph); }).length,
+        daysSinceByPhase: {
+          F1: lastStrDate.F1 ? daysBetween(lastStrDate.F1, today) : null,
+          F3: lastStrDate.F3 ? daysBetween(lastStrDate.F3, today) : null,
+          F6: lastStrDate.F6 ? daysBetween(lastStrDate.F6, today) : null
+        }
+      };
     },
 
     /**
@@ -3192,6 +3221,43 @@
       return null;
     },
 
+    /**
+     * Vrací posledních `limit` předchozích tréninkových dnů pro daný `machineKey` (< excludeDate),
+     * seřazených od nejnovějšího. Využívá cache z `getEnrichedLogs()`.
+     */
+    getRecentSessionsForMachine: function (machineKey, limit, excludeDate) {
+      if (!machineKey) return [];
+      const maxSessions = Math.max(1, Math.round(toNum(limit) || 3));
+      const cutoff = excludeDate === undefined ? todayISO() : String(excludeDate || '');
+      const logs = this.getEnrichedLogs();
+      const byDate = {};
+      for (let i = 0; i < logs.length; i++) {
+        const l = logs[i];
+        if (!l || l.machineKey !== machineKey || !l.date) continue;
+        if (cutoff && l.date >= cutoff) continue;
+        if (!byDate[l.date]) byDate[l.date] = [];
+        byDate[l.date].push(l);
+      }
+      const dates = Object.keys(byDate).sort(function (a, b) {
+        return b.localeCompare(a);
+      }).slice(0, maxSessions);
+      return dates.map(function (dt) {
+        const sets = byDate[dt];
+        const topSets = sets.filter(function (s) { return s.setType === 'Top Set'; });
+        const pool = topSets.length > 0 ? topSets : sets;
+        let bestSet = pool[0] || null;
+        for (let j = 1; j < pool.length; j++) {
+          if (toNum(pool[j].score) > toNum(bestSet.score)) bestSet = pool[j];
+        }
+        let note = '';
+        for (let k = 0; k < sets.length; k++) {
+          const n = sets[k] && sets[k].setupNote ? String(sets[k].setupNote).trim() : '';
+          if (n) { note = n; break; }
+        }
+        return { date: dt, sets: sets, bestSet: bestSet, note: note };
+      });
+    },
+
     getBestPRForMachine: function (machineKey) {
       this.getEnrichedLogs();
       return (this._enrichedIndex && this._enrichedIndex.bestPRByMachine[machineKey]) || null;
@@ -3464,6 +3530,78 @@
         weeklyCounts: { thisWeek: w0, lastWeek: w1, twoWeeksAgo: w2 },
         lastSession: lastAny
       };
+    },
+
+    /**
+     * Kontextová připravenost (Nohy vs. Vršek) pro konkrétní fázi F1–F7.
+     */
+    getContextualReadinessHint: function (phaseCode) {
+      const ph = String(phaseCode || '').trim().toUpperCase();
+      if (!ph) return null;
+      const rec = this.getRecoveryStatus();
+      const upper = (rec && rec.upper) || { days: null, source: '' };
+      const lower = (rec && rec.lower) || { days: null, source: '' };
+      const hasUpper = upper.days !== null && upper.days !== undefined;
+      const hasLower = lower.days !== null && lower.days !== undefined;
+      const rd = (this.state.ui && this.state.ui.readiness) || 'full';
+      const vt1 = Math.round(toNum((this.state.settings && this.state.settings.vt1) || 132));
+
+      if (ph === 'F3') {
+        if ((!hasUpper || upper.days >= 2) && hasLower && lower.days <= 1) {
+          return {
+            level: 'green',
+            text: 'Vršek čerstvý — i přes únavu nohou (' + (lower.source || (lower.days === 0 ? 'dnes' : 'včera')) + ') můžeš jet F3 naplno.'
+          };
+        }
+        if (hasUpper && upper.days <= 1) {
+          return {
+            level: 'amber',
+            text: 'Vršek zatížený ' + (upper.days === 0 ? 'dnes' : 'včera') + ' — hlídej lokty/ramena a drž RIR\u00A01–2.'
+          };
+        }
+        return null;
+      }
+      if (ph === 'F1' || ph === 'F6') {
+        if (hasLower && lower.days <= 1) {
+          return {
+            level: 'amber',
+            text: 'Nohy zatížené ' + (lower.days === 0 ? 'dnes' : 'včera') + (lower.source ? (' (' + lower.source + ')') : '') + ' — zvaž posun o den, nebo uber na RIR\u00A02 / stroj.'
+          };
+        }
+        if (hasLower && lower.days >= 3 && rd === 'full') {
+          const dTxt = lower.days <= 4 ? (lower.days + '\u00A0dny') : (lower.days + '\u00A0dní');
+          return {
+            level: 'green',
+            text: 'Nohy i CNS plně zregenerované (' + dTxt + ') — ideální den na progres.'
+          };
+        }
+        return null;
+      }
+      if (ph === 'F2' || ph === 'F5') {
+        if (hasLower && lower.days <= 1) {
+          return {
+            level: 'blue',
+            text: 'Nohy po nedávné zátěži — drž tep přísně pod VT1 (' + vt1 + '\u00A0t/m).'
+          };
+        }
+        return null;
+      }
+      if (ph === 'F4') {
+        if (hasLower && lower.days <= 1) {
+          return {
+            level: 'amber',
+            text: 'Nohy zatížené ' + (lower.days === 0 ? 'dnes' : 'včera') + ' — zvaž zkrácený protokol nebo posun F4 o den.'
+          };
+        }
+        if (hasUpper && upper.days === 1) {
+          return {
+            level: 'blue',
+            text: 'Vršek po včerejší síle — preferuj cyklotrenažér před AirBikem.'
+          };
+        }
+        return null;
+      }
+      return null;
     },
 
     /**

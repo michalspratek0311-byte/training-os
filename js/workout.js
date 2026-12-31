@@ -379,6 +379,46 @@
       return html + '</div>';
     }
 
+    // Rychlá historie „Poslední 3×“ přímo na aktivní kartě cviku (čistě paměťový stav)
+    const recentSessions = TOS.getRecentSessionsForMachine ? TOS.getRecentSessionsForMachine(mKey, 3, today) : [];
+    const hasRecentHist = recentSessions.length > 0;
+    const isHistOpen = !!(hasRecentHist && TOS._workoutUI && TOS._workoutUI.expandedHistCards && TOS._workoutUI.expandedHistCards[cardKey]);
+    const histChipHtml = hasRecentHist
+      ? '<button type="button" class="il-sub-chip il-sub-chip-hist' + (isHistOpen ? ' active' : '') + '" data-toggle-hist="' + TOS.esc(cardKey) + '" aria-expanded="' + (isHistOpen ? 'true' : 'false') + '" title="Poslední 3 tréninky">⏱\u00A03×</button>'
+      : '';
+    let recentHistPanelHtml = '';
+    if (isHistOpen) {
+      recentHistPanelHtml = '<div class="ex-recent-hist">' +
+        recentSessions.map(function (s) {
+          const setsTxt = s.sets.map(function (st) {
+            if (st.isTime) {
+              return (st.weight > 0 ? ('+' + String(st.weight).replace('.', ',') + '\u00A0kg\u00A0×\u00A0') : '') + st.reps + '\u00A0s';
+            }
+            if (st.isBW) return st.reps + '\u00A0op.';
+            const wStr = (st.usesBW && st.weight > 0 ? '+' : '') + String(st.weight).replace('.', ',');
+            return wStr + '×' + st.reps;
+          }).join(' • ');
+          const bs = s.bestSet;
+          const rirHtml = (bs && bs.rir !== '' && bs.rir !== null && bs.rir !== undefined)
+            ? '<span class="ex-hist-rir tabular">RIR\u00A0' + TOS.esc(String(bs.rir)) + '</span>'
+            : '';
+          const e1rmHtml = (bs && !bs.isTime && !bs.isBW && bs.e1rm > 0)
+            ? '<span class="ex-hist-e1rm tabular">1RM\u00A0' + TOS.esc(String(TOS.round1(bs.e1rm)).replace('.', ',')) + '</span>'
+            : '';
+          const upHtml = (bs && bs.isProgress) ? '<span class="ex-hist-up" title="Progres">↑</span>' : '';
+          const noteHtml = s.note ? '<div class="ex-hist-note">📝 ' + TOS.esc(s.note) + '</div>' : '';
+          return '<div class="ex-hist-row">' +
+            '<div class="ex-hist-main">' +
+              '<span class="ex-hist-date tabular">' + TOS.esc(TOS.formatDateShortCZ(s.date)) + '</span>' +
+              '<span class="ex-hist-sets tabular">' + TOS.esc(setsTxt) + '</span>' +
+              '<span class="ex-hist-meta">' + rirHtml + e1rmHtml + upHtml + '</span>' +
+            '</div>' +
+            noteHtml +
+          '</div>';
+        }).join('') +
+      '</div>';
+    }
+
     // Inline 1řádkový rychlý zápis (pro neizometrické cviky) nebo klasický Double Progression banner (pro izometrii)
     if (showInline) {
       const lastTopToday = exSpecificTodaySets.filter(function (x) { return x.setType === 'Top Set'; }).slice(-1)[0] || null;
@@ -459,12 +499,14 @@
             (showPrevChip
               ? '<button type="button" class="il-sub-chip tabular" data-il-prev="1" data-il-card="' + TOS.esc(cardKey) + '" data-prev-type="' + TOS.esc(ilType) + '" data-prev-w="' + TOS.toNum(prevRef.weight) + '" data-prev-r="' + Math.max(1, Math.round(TOS.toNum(prevRef.reps) || 1)) + '" data-prev-rir="' + TOS.esc(prevChipRir) + '" title="Vyplnit hodnotu z minulého tréninku">= Minule</button>'
               : '') +
+            histChipHtml +
           '</div>' +
           '<div class="il-subbar-right">' +
             '<button type="button" class="il-rep-btn tabular" data-il-rep-delta="-1" data-il-card="' + TOS.esc(cardKey) + '" aria-label="Ubrat 1 opakování" title="Ubrat 1 opakování">−1</button>' +
             '<button type="button" class="il-rep-btn tabular" data-il-rep-delta="1" data-il-card="' + TOS.esc(cardKey) + '" aria-label="Přidat 1 opakování" title="Přidat 1 opakování">+1</button>' +
           '</div>' +
-        '</div>';
+        '</div>' +
+        recentHistPanelHtml;
 
       if (showInlinePlates) {
         let platesTxt = '';
@@ -475,16 +517,21 @@
         }
         html += '<div class="il-plates-hint tabular" data-il-plates="' + TOS.esc(cardKey) + '"' + (platesTxt ? '' : ' style="display:none"') + '>' + TOS.esc(platesTxt) + '</div>';
       }
-    } else if (dpTarget) {
-      html +=
-        '<div class="row" style="gap:6px;margin-top:8px">' +
-          '<button type="button" class="dp-target-btn tabular" style="flex:1;margin-top:0" data-dp-ex="' + TOS.esc(ex.id) + '"' + slotAttr +
-            ' data-dp-w="' + dpTarget.weight + '" data-dp-r="' + dpTarget.reps + '" data-dp-rir="' + TOS.esc(dpTarget.rir) + '">' +
-            '<span>🎯 Cíl: <strong>' + TOS.esc(dpTarget.label) + '</strong></span>' +
-          '</button>' +
-          '<button type="button" class="btn btn-sm btn-green" style="flex:0 0 auto;min-width:38px;padding:6px 12px" data-dp-quick="' + TOS.esc(ex.id) + '"' + slotAttr +
-            ' data-dp-w="' + dpTarget.weight + '" data-dp-r="' + dpTarget.reps + '" data-dp-rir="' + TOS.esc(dpTarget.rir) + '" title="1-tap zapsat cílový Top Set" aria-label="1-tap zapsat cílový Top Set">✓</button>' +
-        '</div>';
+    } else {
+      if (dpTarget) {
+        html +=
+          '<div class="row" style="gap:6px;margin-top:8px">' +
+            '<button type="button" class="dp-target-btn tabular" style="flex:1;margin-top:0" data-dp-ex="' + TOS.esc(ex.id) + '"' + slotAttr +
+              ' data-dp-w="' + dpTarget.weight + '" data-dp-r="' + dpTarget.reps + '" data-dp-rir="' + TOS.esc(dpTarget.rir) + '">' +
+              '<span>🎯 Cíl: <strong>' + TOS.esc(dpTarget.label) + '</strong></span>' +
+            '</button>' +
+            '<button type="button" class="btn btn-sm btn-green" style="flex:0 0 auto;min-width:38px;padding:6px 12px" data-dp-quick="' + TOS.esc(ex.id) + '"' + slotAttr +
+              ' data-dp-w="' + dpTarget.weight + '" data-dp-r="' + dpTarget.reps + '" data-dp-rir="' + TOS.esc(dpTarget.rir) + '" title="1-tap zapsat cílový Top Set" aria-label="1-tap zapsat cílový Top Set">✓</button>' +
+          '</div>';
+      }
+      if (hasRecentHist) {
+        html += '<div class="il-subbar"><div class="il-subbar-left">' + histChipHtml + '</div></div>' + recentHistPanelHtml;
+      }
     }
 
     if (ex.machineSetup) {
@@ -1128,7 +1175,7 @@
     );
   }
 
-  function renderCnsReadinessCardHtml() {
+  function renderCnsReadinessCardHtml(phaseCode) {
     const w = TOS.state.data.latestWellness;
     const rd = TOS.state.ui.readiness || 'full';
     const isManual = !!TOS.state.ui.readinessManualOverride;
@@ -1138,6 +1185,10 @@
     const wHrvDate = w ? (w.hrvDate || w.date || '') : '';
     const wHrvAge = wHrvDate ? TOS.daysBetween(wHrvDate, todayIso) : null;
     const canAutoFromW = !!(w && w.cnsStatus && (wHrvAge === null || (wHrvAge >= 0 && wHrvAge <= 2)));
+    const ctxHint = (phaseCode && TOS.getContextualReadinessHint) ? TOS.getContextualReadinessHint(phaseCode) : null;
+    const ctxHintHtml = ctxHint
+      ? ('<div class="cns-context-hint cns-ctx-' + ctxHint.level + '">' + TOS.esc(ctxHint.text) + '</div>')
+      : '';
 
     const rdButtonsHtml =
       '<div class="row-between" style="margin-top:8px;padding-top:8px;border-top:1px solid var(--border)">' +
@@ -1171,7 +1222,7 @@
           (hasIcuCreds ? '<button type="button" class="status-pill-sync" id="btn-cns-quick-intervals" title="Stáhnout data z Intervals.icu">↻</button>' : '') +
         '</div>';
       const stripHtml = '<div class="status-strip">' + cnsPill + big3PillHtml + '</div>';
-      if (isCollapsed) return stripHtml;
+      if (isCollapsed) return stripHtml + (ctxHint && ctxHint.level === 'amber' ? ctxHintHtml : '');
       return stripHtml +
         '<div class="card cns-card" style="padding:10px 12px">' +
           '<div class="row-between" style="gap:8px">' +
@@ -1180,6 +1231,7 @@
               ? '<button type="button" class="btn btn-sm btn-ghost" id="btn-cns-card-sync">↻ Načíst Intervals</button>'
               : '<button type="button" class="btn btn-sm btn-ghost" id="btn-cns-open-sync">Nastavit Sync</button>') +
           '</div>' +
+          ctxHintHtml +
           rdButtonsHtml +
         '</div>';
     }
@@ -1227,7 +1279,7 @@
       '</div>';
 
     const statusStripHtml = '<div class="status-strip">' + cnsPillHtml + big3PillHtml + '</div>';
-    if (isCollapsed) return statusStripHtml;
+    if (isCollapsed) return statusStripHtml + (ctxHint && ctxHint.level === 'amber' ? ctxHintHtml : '');
 
     let plateauCount = 0;
     const seenPlateauKeys = new Set();
@@ -1294,6 +1346,7 @@
         '</div>' +
         reasonsHtml +
         '<div class="cns-guidance cns-' + meta.status + '">' + TOS.esc(meta.guidance) + '</div>' +
+        ctxHintHtml +
         deloadTipHtml +
         rdButtonsHtml +
       '</div>';
@@ -1351,14 +1404,20 @@
         '</div>';
     }
 
-    // 1. Pás výběru fáze F1–F7 (s fajfkou splněných a šipkou přeskočených fází v tomto týdnu)
+    // 1. Pás výběru fáze F1–F7 (s fajfkou splněných, šipkou přeskočených a indikátorem stáří >= 10d)
+    const weeklyOverview = TOS.getWeeklyPhaseOverview ? TOS.getWeeklyPhaseOverview() : null;
     html += '<div class="scroll-strip">';
     schedule.forEach(function (ph, i) {
       const code = 'F' + (i + 1);
       const isDoneWk = doneThisWeek.has(code);
       const isSkippedWk = !isDoneWk && skippedThisWeek.has(code);
-      html += '<button type="button" class="chip ' + (i === idx ? 'active' : '') + (isDoneWk ? ' phase-done' : (isSkippedWk ? ' phase-skipped' : '')) + '" data-phase-idx="' + i + '">' +
+      const ageDays = (!isDoneWk && weeklyOverview && weeklyOverview.daysSinceByPhase && Object.prototype.hasOwnProperty.call(weeklyOverview.daysSinceByPhase, code))
+        ? weeklyOverview.daysSinceByPhase[code]
+        : null;
+      const isOverdueChip = ageDays !== null && ageDays >= 10;
+      html += '<button type="button" class="chip ' + (i === idx ? 'active' : '') + (isDoneWk ? ' phase-done' : (isSkippedWk ? ' phase-skipped' : '')) + (isOverdueChip ? ' phase-overdue' : '') + '" data-phase-idx="' + i + '">' +
         code + ' • ' + TOS.esc(ph.unit) + (isDoneWk ? ' ✓' : (isSkippedWk ? ' ↷' : '')) +
+        (isOverdueChip ? (' <span class="phase-age-badge tabular">' + ageDays + 'd</span>') : '') +
       '</button>';
     });
     html += '</div>';
@@ -1460,6 +1519,16 @@
       ? '<button type="button" id="btn-clear-daily-split" class="daily-override-chip" title="Zrušit jednorázový split a vrátit výchozí">Jen dnes ×</button>'
       : '';
 
+    const wkStrCnt = weeklyOverview ? weeklyOverview.strengthDoneCount : 0;
+    const wkEndCnt = weeklyOverview ? weeklyOverview.enduranceDoneCount : 0;
+    const weeklyBarHtml =
+      '<div class="phase-week-bar tabular">' +
+        '<span class="muted">Týden:</span>' +
+        '<span class="' + (wkStrCnt >= 3 ? 'week-ok' : 'muted') + '">Síla\u00A0' + wkStrCnt + '/3</span>' +
+        '<span class="muted">•</span>' +
+        '<span class="' + (wkEndCnt >= 2 ? 'week-ok' : 'muted') + '">Vytrv.\u00A0' + wkEndCnt + '/2</span>' +
+      '</div>';
+
     html +=
       '<div class="phase-header-bar">' +
         '<div class="row-between" style="gap:8px;align-items:center">' +
@@ -1472,6 +1541,7 @@
             (phase.context ? '<button type="button" id="btn-phase-ctx-toggle" class="phase-info-btn" title="Kontext fáze" aria-label="Kontext fáze">ⓘ</button>' : '') +
           '</div>' +
         '</div>' +
+        weeklyBarHtml +
         (splitKey ? (
           '<div class="phase-header-actions">' +
             switchSplitBtnHtml +
@@ -1483,7 +1553,7 @@
       '</div>';
 
     // 2b. Sjednocená 2čipová lišta stavu (CNS + McGill Big 3) + případně rozbalená karta CNS
-    html += renderCnsReadinessCardHtml();
+    html += renderCnsReadinessCardHtml(phaseCode);
 
     // 3. Obsah podle typu fáze
     if (splitKey) {
@@ -1700,6 +1770,17 @@
         TOS.toast('Vrácen výchozí split fáze ' + phaseCode);
       });
     }
+
+    container.querySelectorAll('[data-toggle-hist]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        const ck = btn.dataset.toggleHist;
+        if (!ck) return;
+        if (!TOS._workoutUI.expandedHistCards) TOS._workoutUI.expandedHistCards = {};
+        if (TOS._workoutUI.expandedHistCards[ck]) delete TOS._workoutUI.expandedHistCards[ck];
+        else TOS._workoutUI.expandedHistCards[ck] = true;
+        renderWorkout(container);
+      });
+    });
 
     const toggleHideDoneBtn = container.querySelector('[data-toggle-hide-done]');
     if (toggleHideDoneBtn) {
