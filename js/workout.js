@@ -807,116 +807,6 @@
     return html;
   }
 
-  /* ==================== REŽIM ✎ UPRAVIT (FLEXIBILNÍ SPLITY) ==================== */
-
-  function renderStrengthEditMode(phaseCode) {
-    if (!TOS._workoutUI.editDraft) {
-      TOS._workoutUI.editDraft = TOS.cloneTrainingSplitsForEdit();
-    }
-    const draft = TOS._workoutUI.editDraft;
-    const activeGym = TOS.getActiveGym();
-    const activeGymId = activeGym ? activeGym.id : '';
-    const scope = (activeGymId && TOS._workoutUI.editScope === 'gym') ? 'gym' : 'all';
-    const isDirty = !!TOS._workoutUI.editDirty;
-    const effGymId = scope === 'gym' ? activeGymId : '';
-    const activeDailyId = TOS.getDailySplitOverride ? TOS.getDailySplitOverride(phaseCode) : '';
-    const spId = (activeDailyId && draft && draft.splits && draft.splits[activeDailyId])
-      ? activeDailyId
-      : (draft && draft.phaseMap ? draft.phaseMap[phaseCode] : '');
-    const sp = (spId && draft && draft.splits) ? draft.splits[spId] : null;
-    const items = TOS.getPlanSlotsForPhase(phaseCode, { gymId: effGymId, splitsOverride: draft, splitId: sp ? sp.id : '' });
-    const hiddenItems = scope === 'gym' ? TOS.getHiddenSplitItemsForPhase(phaseCode, activeGymId, draft, sp ? sp.id : '') : [];
-    const hasGymOv = !!(activeGymId && sp && sp.gymOverrides && sp.gymOverrides[activeGymId]);
-
-    const scopeNote = scope === 'gym' && activeGym
-      ? ('Měníš pořadí, viditelnost a nové cviky jen pro <strong>' + TOS.esc(activeGym.name) + '</strong>.')
-      : 'Měníš globální rozložení pro <strong>všechna fitka</strong>.';
-
-    let html =
-      '<div class="split-edit-bar">' +
-        '<div class="row-between" style="gap:8px;margin-bottom:' + (activeGymId ? '8px' : '0') + '">' +
-          '<button type="button" id="btn-split-edit-cancel" class="btn btn-sm btn-ghost" style="min-height:38px">Zrušit</button>' +
-          '<span class="small muted" style="font-weight:700">' + (isDirty ? 'Neuložené změny' : 'Režim úprav') + '</span>' +
-          '<button type="button" id="btn-split-edit-save" class="btn btn-sm ' + (isDirty ? 'btn-green' : 'btn-primary') + '" style="min-height:38px">✓ Uložit</button>' +
-        '</div>' +
-        (activeGymId ? (
-          '<div class="split-scope-toggle">' +
-            '<button type="button" class="btn btn-sm ' + (scope === 'all' ? 'btn-primary' : '') + '" data-edit-scope="all" style="min-height:36px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Všechna fitka</button>' +
-            '<button type="button" class="btn btn-sm ' + (scope === 'gym' ? 'btn-primary' : '') + '" data-edit-scope="gym" style="min-height:36px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Jen ' + TOS.esc(activeGym.name) + '</button>' +
-          '</div>' +
-          '<div class="small muted" style="margin-top:6px;line-height:1.35">' + scopeNote + '</div>'
-        ) : (
-          '<div class="small muted" style="margin-top:6px;line-height:1.35">Upravuješ globální plán pro všechna fitka. Pro odchylky jen jednoho fitka si ho nahoře zvol.</div>'
-        )) +
-      '</div>';
-
-    if (!items.length) {
-      html += '<div class="card"><p class="small muted" style="margin:0">V této fázi teď nejsou žádné aktivní cviky. Přidej první přes tlačítko níže.</p></div>';
-    } else {
-      html += '<div class="section-label">Pořadí slotů (' + items.length + ') • ' + (scope === 'gym' && activeGym ? TOS.esc(activeGym.name) : 'Globálně') + '</div>';
-      items.forEach(function (sl, i) {
-        const defEx = sl.defaultExerciseId ? TOS.getCatalogById(sl.defaultExerciseId) : null;
-        const defName = defEx ? defEx.name : (sl.defaultExerciseId || 'Bez cviku');
-        const altCnt = Array.isArray(sl.alternativeIds) ? sl.alternativeIds.length : 0;
-        const prescParts = [];
-        if (sl.targetSets) prescParts.push(sl.targetSets + '\u00A0×\u00A0' + (sl.targetReps || '—'));
-        if (sl.targetRir) prescParts.push(sl.targetRir);
-        const onlyGym = sl.onlyGymId ? TOS.getGymById(sl.onlyGymId) : null;
-        const delTitle = (scope === 'gym' && sl.onlyGymId !== activeGymId) ? 'Skrýt v tomto fitku' : 'Odebrat ze splitu';
-
-        html +=
-          '<div class="split-edit-card">' +
-            '<div class="split-edit-main">' +
-              '<div class="row-wrap" style="gap:5px;margin-bottom:2px">' +
-                '<span class="split-edit-idx tabular">' + (i + 1) + '.</span>' +
-                '<strong style="font-size:14px">' + TOS.esc(sl.slotName || sl.slotId) + '</strong>' +
-                (onlyGym ? '<span class="badge badge-purple" style="font-size:10px;padding:1px 6px">Jen ' + TOS.esc(onlyGym.name) + '</span>' : '') +
-              '</div>' +
-              '<div class="small" style="color:var(--text-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' +
-                TOS.esc(defName) + (altCnt > 0 ? (' <span class="badge" style="font-size:10px;padding:1px 5px">+' + altCnt + ' alt.</span>') : '') +
-              '</div>' +
-              (prescParts.length ? '<div class="small muted tabular" style="margin-top:2px">' + TOS.esc(prescParts.join(' • ')) + '</div>' : '') +
-            '</div>' +
-            '<div class="split-edit-actions">' +
-              '<button type="button" class="btn btn-sm btn-ghost split-edit-btn" data-se-move="-1" data-se-uid="' + TOS.esc(sl.slotId) + '" ' + (i === 0 ? 'disabled' : '') + ' title="Posunout nahoru" aria-label="Posunout nahoru">↑</button>' +
-              '<button type="button" class="btn btn-sm btn-ghost split-edit-btn" data-se-move="1" data-se-uid="' + TOS.esc(sl.slotId) + '" ' + (i === items.length - 1 ? 'disabled' : '') + ' title="Posunout dolů" aria-label="Posunout dolů">↓</button>' +
-              '<button type="button" class="btn btn-sm btn-ghost split-edit-btn" data-se-edit="' + TOS.esc(sl.slotId) + '" title="Upravit slot a varianty" aria-label="Upravit slot">✎</button>' +
-              '<button type="button" class="btn btn-sm btn-ghost split-edit-btn split-edit-btn-danger" data-se-del="' + TOS.esc(sl.slotId) + '" title="' + TOS.esc(delTitle) + '" aria-label="' + TOS.esc(delTitle) + '">✕</button>' +
-            '</div>' +
-          '</div>';
-      });
-    }
-
-    if (scope === 'gym' && hiddenItems.length > 0 && activeGym) {
-      html += '<div class="section-label" style="margin-top:12px">Skryto v ' + TOS.esc(activeGym.name) + ' (' + hiddenItems.length + ')</div>';
-      hiddenItems.forEach(function (sl) {
-        const defEx = sl.defaultExerciseId ? TOS.getCatalogById(sl.defaultExerciseId) : null;
-        const defName = defEx ? defEx.name : (sl.defaultExerciseId || '');
-        html +=
-          '<div class="split-hidden-item">' +
-            '<div style="min-width:0;flex:1">' +
-              '<div style="font-size:13.5px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + TOS.esc(sl.slotName || sl.slotId) + '</div>' +
-              (defName ? '<div class="small muted" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + TOS.esc(defName) + '</div>' : '') +
-            '</div>' +
-            '<button type="button" class="btn btn-sm btn-ghost" data-se-restore="' + TOS.esc(sl.slotId) + '" style="min-height:36px;flex-shrink:0">+ Obnovit</button>' +
-          '</div>';
-      });
-    }
-
-    html +=
-      '<div style="display:flex;flex-direction:column;gap:8px;margin-top:12px;margin-bottom:14px">' +
-        '<button type="button" id="btn-se-add-item" class="btn btn-primary btn-block">+ Přidat cvik do fáze ' + TOS.esc(phaseCode) + '</button>' +
-        (scope === 'gym' && hasGymOv && activeGym
-          ? '<button type="button" id="btn-se-reset-gym" class="btn btn-ghost btn-block">↺ Vrátit globální pořadí pro ' + TOS.esc(activeGym.name) + '</button>'
-          : '') +
-        ((TOS.hasCustomTrainingSplits() || isDirty)
-          ? '<button type="button" id="btn-se-reset-all" class="btn btn-ghost btn-block" style="color:var(--gold)">↺ Obnovit výchozí plán z Plan_Sloty</button>'
-          : '') +
-      '</div>';
-
-    return html;
-  }
-
   /* ==================== RENDER VYTRVALOSTNÍCH A KOMPENZAČNÍCH FÁZÍ ==================== */
 
   function renderTodayPhaseActivities(phaseCode, typeHint) {
@@ -1449,6 +1339,17 @@
           '</div>';
       }
     }
+    if (suggestion && suggestion.overdueStrengthPhase && suggestion.overdueStrengthPhase.phaseIdx !== idx) {
+      const ov = suggestion.overdueStrengthPhase;
+      const ovDaysTxt = ov.daysAgo === 1 ? '1 den' : (ov.daysAgo >= 2 && ov.daysAgo <= 4 ? (ov.daysAgo + ' dny') : (ov.daysAgo + ' dní'));
+      html +=
+        '<div class="suggest-banner" style="border-color:rgba(245,158,11,0.45);background:rgba(245,158,11,0.08)">' +
+          '<span style="min-width:0;flex:1 1 180px">⚠ <strong>' + TOS.esc(ov.code) + '</strong> necvičena ' + ovDaysTxt + '</span>' +
+          '<div class="row" style="gap:6px;flex-shrink:0">' +
+            '<button type="button" class="btn btn-sm btn-gold" id="btn-accept-overdue" style="min-height:36px">Přepnout</button>' +
+          '</div>' +
+        '</div>';
+    }
 
     // 1. Pás výběru fáze F1–F7 (s fajfkou splněných a šipkou přeskočených fází v tomto týdnu)
     html += '<div class="scroll-strip">';
@@ -1539,7 +1440,6 @@
       }
     }
 
-    const isEditMode = !!(splitKey && TOS._workoutUI && TOS._workoutUI.editMode);
     const activePhaseMeta = splitKey && TOS.getPhaseSplitMeta ? TOS.getPhaseSplitMeta(phaseCode) : null;
     const dailySplitOvId = (splitKey && TOS.getDailySplitOverride) ? TOS.getDailySplitOverride(phaseCode) : '';
     const isDailySplitOv = !!(dailySplitOvId && activePhaseMeta && activePhaseMeta.isDailyOverride);
@@ -1548,20 +1448,15 @@
       : phase.focus;
     const isCurDone = doneThisWeek.has(phaseCode);
     const isCurSkipped = !isCurDone && skippedThisWeek.has(phaseCode);
-    const phaseSkipActionHtml = (!isEditMode && !isCurDone)
+    const phaseSkipActionHtml = !isCurDone
       ? (isCurSkipped
         ? '<button type="button" id="btn-phase-unskip" class="btn btn-sm btn-gold" style="min-height:36px;padding:4px 9px;font-size:12px;white-space:nowrap">Vrátit fázi</button>'
         : '<button type="button" id="btn-phase-skip" class="btn btn-sm btn-ghost" style="min-height:36px;padding:4px 9px;font-size:12px;white-space:nowrap" title="Přeskočit tuto fázi pro tento týden">Přeskočit →</button>')
       : '';
-    const switchSplitBtnHtml = (splitKey && !isEditMode)
+    const switchSplitBtnHtml = splitKey
       ? '<button type="button" id="btn-switch-split" class="btn btn-sm btn-ghost" style="min-height:36px;padding:4px 9px;font-size:12px;white-space:nowrap" title="Přepnout split jen pro dnešek nebo trvale">⇄ Split</button>'
       : '';
-    const editToggleBtnHtml = splitKey
-      ? (isEditMode
-        ? '<span class="badge badge-gold" style="font-size:11px;padding:3px 8px;white-space:nowrap">Úprava splitu</span>'
-        : '<button type="button" id="btn-toggle-split-edit" class="btn btn-sm btn-ghost" style="min-height:36px;padding:4px 9px;font-size:12px;white-space:nowrap" title="Upravit pořadí, varianty a cviky fáze">✎ Upravit</button>')
-      : '';
-    const dailyOvChipHtml = (isDailySplitOv && !isEditMode)
+    const dailyOvChipHtml = isDailySplitOv
       ? '<button type="button" id="btn-clear-daily-split" class="daily-override-chip" title="Zrušit jednorázový split a vrátit výchozí">Jen dnes ×</button>'
       : '';
 
@@ -1573,30 +1468,25 @@
             dailyOvChipHtml +
           '</div>' +
           '<div class="row" style="gap:6px;flex-shrink:0">' +
-            (isEditMode ? editToggleBtnHtml : (!splitKey ? phaseSkipActionHtml : '')) +
-            (!isEditMode && phase.context ? '<button type="button" id="btn-phase-ctx-toggle" class="phase-info-btn" title="Kontext fáze" aria-label="Kontext fáze">ⓘ</button>' : '') +
+            (!splitKey ? phaseSkipActionHtml : '') +
+            (phase.context ? '<button type="button" id="btn-phase-ctx-toggle" class="phase-info-btn" title="Kontext fáze" aria-label="Kontext fáze">ⓘ</button>' : '') +
           '</div>' +
         '</div>' +
-        (splitKey && !isEditMode ? (
+        (splitKey ? (
           '<div class="phase-header-actions">' +
             switchSplitBtnHtml +
-            editToggleBtnHtml +
             phaseSkipActionHtml +
           '</div>'
         ) : '') +
-        (!isEditMode && phase.context && local.phaseContextOpen ? '<p class="small muted" style="margin:6px 0 0">' + TOS.esc(phase.context) + '</p>' : '') +
-        (!isEditMode ? phaseProgHtml : '') +
+        (phase.context && local.phaseContextOpen ? '<p class="small muted" style="margin:6px 0 0">' + TOS.esc(phase.context) + '</p>' : '') +
+        phaseProgHtml +
       '</div>';
 
     // 2b. Sjednocená 2čipová lišta stavu (CNS + McGill Big 3) + případně rozbalená karta CNS
-    if (!isEditMode) {
-      html += renderCnsReadinessCardHtml();
-    }
+    html += renderCnsReadinessCardHtml();
 
     // 3. Obsah podle typu fáze
-    if (isEditMode) {
-      html += renderStrengthEditMode(phaseCode);
-    } else if (splitKey) {
+    if (splitKey) {
       html += renderStrengthPhase(idx, phaseCode, splitKey);
     } else if (idx === 1) {
       html += renderF2Phase();
@@ -1730,22 +1620,22 @@
       return (startIdx + 1) % total;
     }
 
-    function confirmLeaveEditMode() {
-      if (!TOS._workoutUI.editMode) return true;
-      if (TOS._workoutUI.editDirty && !confirm('Máš neuložené úpravy splitu. Zahodit změny?')) {
-        return false;
-      }
-      TOS._workoutUI.editMode = false;
-      TOS._workoutUI.editDraft = null;
-      TOS._workoutUI.editDirty = false;
-      return true;
-    }
-
     const sugBtn = container.querySelector('#btn-accept-sug');
     if (sugBtn && suggestion) {
       sugBtn.addEventListener('click', function () {
-        if (!confirmLeaveEditMode()) return;
         TOS.state.ui.currentPhaseIdx = suggestion.nextPhaseIdx;
+        TOS._workoutUI.hideDoneCards = false;
+        TOS.save({ uiOnly: true });
+        resetScrollNextRender = true;
+        renderWorkout(container);
+      });
+    }
+
+    const overdueBtn = container.querySelector('#btn-accept-overdue');
+    if (overdueBtn && suggestion && suggestion.overdueStrengthPhase) {
+      overdueBtn.addEventListener('click', function () {
+        TOS.state.ui.currentPhaseIdx = suggestion.overdueStrengthPhase.phaseIdx;
+        TOS._workoutUI.hideDoneCards = false;
         TOS.save({ uiOnly: true });
         resetScrollNextRender = true;
         renderWorkout(container);
@@ -1787,7 +1677,6 @@
       btn.addEventListener('click', function () {
         const nextIdx = parseInt(btn.dataset.phaseIdx, 10);
         if (nextIdx === idx) return;
-        if (!confirmLeaveEditMode()) return;
         TOS.state.ui.currentPhaseIdx = nextIdx;
         TOS._workoutUI.hideDoneCards = false;
         TOS.save({ uiOnly: true });
@@ -1809,147 +1698,6 @@
         TOS.setDailySplitOverride(phaseCode, '');
         renderWorkout(container);
         TOS.toast('Vrácen výchozí split fáze ' + phaseCode);
-      });
-    }
-
-    function getEditSplitTargetId() {
-      const dr = TOS._workoutUI.editDraft;
-      const ovId = TOS.getDailySplitOverride ? TOS.getDailySplitOverride(phaseCode) : '';
-      if (ovId && dr && dr.splits && dr.splits[ovId]) return ovId;
-      if (dr && dr.phaseMap && dr.phaseMap[phaseCode] && dr.splits && dr.splits[dr.phaseMap[phaseCode]]) {
-        return dr.phaseMap[phaseCode];
-      }
-      return phaseCode;
-    }
-
-    // Listenery režimu ✎ Upravit (flexibilní splity)
-    const toggleEditBtn = container.querySelector('#btn-toggle-split-edit');
-    if (toggleEditBtn) {
-      toggleEditBtn.addEventListener('click', function () {
-        TOS._workoutUI.editMode = true;
-        TOS._workoutUI.editDraft = TOS.cloneTrainingSplitsForEdit();
-        TOS._workoutUI.editDirty = false;
-        TOS._workoutUI.editScope = 'all';
-        renderWorkout(container);
-      });
-    }
-    const cancelEditBtn = container.querySelector('#btn-split-edit-cancel');
-    if (cancelEditBtn) {
-      cancelEditBtn.addEventListener('click', function () {
-        if (!confirmLeaveEditMode()) return;
-        renderWorkout(container);
-      });
-    }
-    const saveEditBtn = container.querySelector('#btn-split-edit-save');
-    if (saveEditBtn) {
-      saveEditBtn.addEventListener('click', function () {
-        const res = TOS.saveTrainingSplits(TOS._workoutUI.editDraft);
-        if (!res || !res.ok) return;
-        TOS._workoutUI.editMode = false;
-        TOS._workoutUI.editDraft = null;
-        TOS._workoutUI.editDirty = false;
-        renderWorkout(container);
-        const canSyncNow = !!(TOS.state.settings.apiUrl && TOS.state.settings.apiToken && navigator.onLine !== false);
-        TOS.toast(canSyncNow ? 'Split uložen & odeslán do Sheetu' : 'Split uložen lokálně (čeká ve frontě)');
-      });
-    }
-    container.querySelectorAll('[data-edit-scope]').forEach(function (btn) {
-      btn.addEventListener('click', function () {
-        TOS._workoutUI.editScope = btn.dataset.editScope === 'gym' ? 'gym' : 'all';
-        renderWorkout(container);
-      });
-    });
-    container.querySelectorAll('[data-se-move]').forEach(function (btn) {
-      btn.addEventListener('click', function () {
-        const delta = parseInt(btn.dataset.seMove, 10) || 0;
-        const itemUid = btn.dataset.seUid;
-        const activeGymId = TOS.state.ui.activeGymId || '';
-        const scope = (activeGymId && TOS._workoutUI.editScope === 'gym') ? 'gym' : 'all';
-        if (TOS.moveDraftSplitItem(TOS._workoutUI.editDraft, getEditSplitTargetId(), itemUid, delta, scope, activeGymId)) {
-          TOS._workoutUI.editDirty = true;
-          renderWorkout(container);
-        }
-      });
-    });
-    container.querySelectorAll('[data-se-edit]').forEach(function (btn) {
-      btn.addEventListener('click', function () {
-        const itemUid = btn.dataset.seEdit;
-        TOS.openEditSplitItemModal(getEditSplitTargetId(), itemUid, {
-          draft: TOS._workoutUI.editDraft,
-          onSaved: function () {
-            TOS._workoutUI.editDirty = true;
-            renderWorkout(container);
-          }
-        });
-      });
-    });
-    container.querySelectorAll('[data-se-del]').forEach(function (btn) {
-      btn.addEventListener('click', function () {
-        const itemUid = btn.dataset.seDel;
-        const activeGymId = TOS.state.ui.activeGymId || '';
-        const scope = (activeGymId && TOS._workoutUI.editScope === 'gym') ? 'gym' : 'all';
-        const targetId = getEditSplitTargetId();
-        const curSlot = TOS.getPlanSlotsForPhase(phaseCode, {
-          gymId: scope === 'gym' ? activeGymId : '',
-          splitsOverride: TOS._workoutUI.editDraft,
-          splitId: (TOS._workoutUI.editDraft && TOS._workoutUI.editDraft.splits && TOS._workoutUI.editDraft.splits[targetId]) ? targetId : ''
-        }).find(function (s) { return s.slotId === itemUid; });
-        const willHideInGym = !!(scope === 'gym' && activeGymId && curSlot && curSlot.onlyGymId !== activeGymId);
-        if (TOS.removeDraftSplitItem(TOS._workoutUI.editDraft, targetId, itemUid, scope, activeGymId)) {
-          TOS._workoutUI.editDirty = true;
-          renderWorkout(container);
-          TOS.toast(willHideInGym ? 'Slot skryt pro toto fitko' : 'Slot odebrán ze splitu');
-        }
-      });
-    });
-    container.querySelectorAll('[data-se-restore]').forEach(function (btn) {
-      btn.addEventListener('click', function () {
-        const itemUid = btn.dataset.seRestore;
-        const activeGymId = TOS.state.ui.activeGymId || '';
-        if (TOS.restoreDraftSplitItemInGym(TOS._workoutUI.editDraft, getEditSplitTargetId(), itemUid, activeGymId)) {
-          TOS._workoutUI.editDirty = true;
-          renderWorkout(container);
-          TOS.toast('Slot obnoven pro toto fitko');
-        }
-      });
-    });
-    const addSplitItemBtn = container.querySelector('#btn-se-add-item');
-    if (addSplitItemBtn) {
-      addSplitItemBtn.addEventListener('click', function () {
-        const activeGymId = TOS.state.ui.activeGymId || '';
-        const scope = (activeGymId && TOS._workoutUI.editScope === 'gym') ? 'gym' : 'all';
-        TOS.openAddSplitItemModal(getEditSplitTargetId(), {
-          draft: TOS._workoutUI.editDraft,
-          scope: scope,
-          gymId: activeGymId,
-          onAdded: function () {
-            TOS._workoutUI.editDirty = true;
-            renderWorkout(container);
-          }
-        });
-      });
-    }
-    const resetGymBtn = container.querySelector('#btn-se-reset-gym');
-    if (resetGymBtn) {
-      resetGymBtn.addEventListener('click', function () {
-        const activeGymId = TOS.state.ui.activeGymId || '';
-        if (TOS.resetDraftGymOverrides(TOS._workoutUI.editDraft, getEditSplitTargetId(), activeGymId)) {
-          TOS._workoutUI.editDirty = true;
-          renderWorkout(container);
-          TOS.toast('Odchylky fitka odstraněny');
-        }
-      });
-    }
-    const resetAllSplitsBtn = container.querySelector('#btn-se-reset-all');
-    if (resetAllSplitsBtn) {
-      resetAllSplitsBtn.addEventListener('click', function () {
-        if (!confirm('Obnovit všechny silové fáze na výchozí plán z listu Plan_Sloty? Všechny vlastní úpravy splitů se smažou.')) return;
-        TOS.resetTrainingSplitsToDefault();
-        TOS._workoutUI.editMode = false;
-        TOS._workoutUI.editDraft = null;
-        TOS._workoutUI.editDirty = false;
-        renderWorkout(container);
-        TOS.toast('Obnoven výchozí plán z Plan_Sloty');
       });
     }
 

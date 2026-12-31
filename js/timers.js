@@ -501,11 +501,6 @@
     updateIntervalTimerUI();
     TOS.restTimer.syncExternalBar();
 
-    const box = document.getElementById('iv-timer-box');
-    if (box && box.scrollIntoView) {
-      box.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-    }
-
     iv.timerId = setInterval(tickIntervalTimer, 250);
   }
 

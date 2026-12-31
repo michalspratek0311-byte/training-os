@@ -71,10 +71,22 @@
   function toggleBig3Date(iso, onRefresh) {
     const doneSet = new Set(TOS.state.data.big3Dates || []);
     if (doneSet.has(iso)) {
-      if (confirm('Zrušit záznam McGill Big 3 pro ' + TOS.formatDateCZ(iso) + '?')) {
-        TOS.deleteActivity('', iso, 'big3');
-        TOS.toast('Big 3 zrušeno (' + TOS.formatDateShortCZ(iso) + ')');
-      }
+      TOS.deleteActivity('', iso, 'big3');
+      TOS.toast('Big 3 zrušeno (' + TOS.formatDateShortCZ(iso) + ')', 4500, {
+        label: 'Zpět',
+        onClick: function () {
+          TOS.logActivity({
+            id: 'big3_' + iso,
+            date: iso,
+            type: 'big3',
+            phase: 'Big3',
+            detail: 'McGill Big 3 (ruční zápis)',
+            value: 'hotovo'
+          });
+          TOS.toast('Big 3 obnoveno');
+          if (typeof onRefresh === 'function') onRefresh();
+        }
+      });
     } else {
       TOS.logActivity({
         id: 'big3_' + iso,

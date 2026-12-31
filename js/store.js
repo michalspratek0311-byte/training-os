@@ -266,7 +266,6 @@
     if (Object.prototype.hasOwnProperty.call(incoming, 'trainingSplits') && incoming.trainingSplits !== undefined) {
       target.trainingSplits = incoming.trainingSplits === null ? null : normalizeTrainingSplits_(incoming.trainingSplits);
     }
-    target.bodyweight = target.bodyWeightKg;
   }
 
   const CNS_PRIORITY_MAP = {
@@ -411,7 +410,6 @@
         map: 360,
         vt1: 132,
         bodyWeightKg: 96,
-        bodyweight: 96,
         bodyWeightManualOverride: false,
         sound: true,
         voice: true,
@@ -446,10 +444,7 @@
       },
       data: {
         schedule: DEFAULT_SCHEDULE.slice(),
-        planStrength: { F1: [], F3: [], F6: [] },
         planSlots: [],
-        zones: [],
-        ideas: [],
         gyms: [],
         catalog: [],
         strengthLogs: [],
@@ -685,10 +680,7 @@
       }),
       data: {
         schedule: Array.isArray(pData.schedule) && pData.schedule.length ? pData.schedule : def.data.schedule,
-        planStrength: Object.assign({ F1: [], F3: [], F6: [] }, pData.planStrength || {}),
         planSlots: Array.isArray(pData.planSlots) ? pData.planSlots : [],
-        zones: Array.isArray(pData.zones) ? pData.zones : [],
-        ideas: Array.isArray(pData.ideas) ? pData.ideas : [],
         gyms: Array.isArray(pData.gyms) ? pData.gyms : [],
         catalog: Array.isArray(pData.catalog) ? pData.catalog : [],
         strengthLogs: Array.isArray(pData.strengthLogs) ? pData.strengthLogs : [],
@@ -733,23 +725,20 @@
       normalized.ui.sessionTimes = {};
     }
     normalized.ui.pauseAutoPullUntil = Math.max(0, toNum(normalized.ui.pauseAutoPullUntil));
-    // Sjednocení bodyWeightKg a bodyweight (výchozí 96 kg; automaticky z latestWellness.weight bez ručního override)
+    // Sjednocení bodyWeightKg (výchozí 96 kg; migrace starého aliasu bodyweight a auto-sync z latestWellness.weight bez ručního override)
     const pSet = p.settings || {};
     normalized.settings.bodyWeightManualOverride = parseBoolSetting_(pSet.bodyWeightManualOverride, false);
     const wellnessW = computedLatestWellness ? toNum(computedLatestWellness.weight) : 0;
     if (!normalized.settings.bodyWeightManualOverride && wellnessW >= 35) {
       normalized.settings.bodyWeightKg = round1(wellnessW);
-      normalized.settings.bodyweight = normalized.settings.bodyWeightKg;
     } else if (pSet.bodyWeightKg !== undefined && toNum(pSet.bodyWeightKg) > 0) {
       normalized.settings.bodyWeightKg = toNum(pSet.bodyWeightKg);
-      normalized.settings.bodyweight = normalized.settings.bodyWeightKg;
     } else if (pSet.bodyweight !== undefined && toNum(pSet.bodyweight) > 0) {
       normalized.settings.bodyWeightKg = toNum(pSet.bodyweight);
-      normalized.settings.bodyweight = normalized.settings.bodyWeightKg;
     } else {
       normalized.settings.bodyWeightKg = 96;
-      normalized.settings.bodyweight = 96;
     }
+    delete normalized.settings.bodyweight;
     // Bezpečná kontrola rozsahu currentPhaseIdx
     const schedLen = normalized.data.schedule.length || 7;
     if (typeof normalized.ui.currentPhaseIdx !== 'number' || normalized.ui.currentPhaseIdx < 0 || normalized.ui.currentPhaseIdx >= schedLen) {
@@ -1104,7 +1093,7 @@
     if (m.durationMin > 0) pills.push('<span class="badge tabular">' + m.durationMin + ' min</span>');
     if (m.avgHr > 0) pills.push('<span class="badge badge-red tabular">' + m.avgHr + ' bpm</span>');
     if (m.avgWatts > 0) pills.push('<span class="badge badge-gold tabular">' + m.avgWatts + ' W</span>');
-    const bw = TOS && typeof TOS.getBodyWeightKg === 'function' ? TOS.getBodyWeightKg() : (TOS && TOS.state && TOS.state.settings ? toNum(TOS.state.settings.bodyWeightKg || TOS.state.settings.bodyweight) : 0);
+    const bw = TOS && typeof TOS.getBodyWeightKg === 'function' ? TOS.getBodyWeightKg() : (TOS && TOS.state && TOS.state.settings ? toNum(TOS.state.settings.bodyWeightKg) : 0);
     if (m.avgWatts > 0 && bw > 0) pills.push('<span class="badge badge-blue tabular">' + (m.avgWatts / bw).toFixed(2) + ' W/kg</span>');
     if (m.npWatts > 0 && m.npWatts !== m.avgWatts) pills.push('<span class="badge badge-purple tabular">NP ' + m.npWatts + ' W</span>');
     if (m.ef > 0) pills.push('<span class="badge badge-green tabular">EF ' + m.ef.toFixed(2) + '</span>');
@@ -1545,18 +1534,13 @@
       expandedInlineExIds: {},
       expandedDoneCards: {},
       hideDoneCards: false,
-      f7Mode: 'full',
-      editMode: false,
-      editScope: 'all',
-      editDraft: null,
-      editDirty: false
+      f7Mode: 'full'
     },
 
     // Konstanty (jediný zdroj pravdy)
     MUSCLES: MUSCLES,
     PATTERNS: PATTERNS,
     PATTERN_DEFAULTS: PATTERN_DEFAULTS,
-    SYNCED_SETTING_KEYS: SYNCED_SETTING_KEYS,
     SPORTS: SPORTS,
     isTimeExercise: isTimeExercise,
     resolveActivitySport: resolveActivitySport,
@@ -1607,16 +1591,14 @@
     getISOWeekInfo: getISOWeekInfo,
     getBodyWeightKg: function () {
       const s = (this.state && this.state.settings) || {};
-      return Math.max(0, round1(toNum(s.bodyWeightKg || s.bodyweight || 96)));
+      return Math.max(0, round1(toNum(s.bodyWeightKg || 96)));
     },
-    uid: uid,
     toNum: toNum,
     round1: round1,
     round2: round2,
     calcE1RM: calcE1RM,
     calcTonnage: calcTonnage,
     computeMachineKey: computeMachineKey,
-    getCnsPriority: getCnsPriority,
     phaseIdxToSplitKey: phaseIdxToSplitKey,
     phaseIdxToCode: phaseIdxToCode,
     isWeightedBodyweightName: isWeightedBodyweightName,
@@ -1629,7 +1611,6 @@
     renderActivityMetricPills: renderActivityMetricPills,
     isExtraActivity: isExtraActivity,
     renderActivityPhaseBadge: renderActivityPhaseBadge,
-    computeWellnessSummary: computeWellnessSummary,
     normalizeState: normalizeState,
 
     // Hardware & UI
@@ -1969,11 +1950,6 @@
     },
 
     switchTab: function (tabName) {
-      if (tabName !== 'workout' && this._workoutUI && this._workoutUI.editMode) {
-        this._workoutUI.editMode = false;
-        this._workoutUI.editDraft = null;
-        this._workoutUI.editDirty = false;
-      }
       this.ensureTodayReadiness();
       this.state.ui.activeTab = tabName;
       document.querySelectorAll('.tab-view').forEach(function (sec) {
@@ -2051,9 +2027,6 @@
     setActiveGym: function (gymId) {
       const nextGymId = gymId || '';
       this.state.ui.activeGymId = nextGymId;
-      if (!nextGymId && this._workoutUI && this._workoutUI.editScope === 'gym') {
-        this._workoutUI.editScope = 'all';
-      }
       // Přepočítat předvyplněné varianty pro sloty bez dnešní zalogované série
       this.recomputeEmptySlotChoices(nextGymId);
       this.save({ uiOnly: true });
@@ -2183,13 +2156,6 @@
       this.state.ui.dailySplitOverridesDate = todayISO();
       this.recomputeEmptySlotChoices(this.state.ui.activeGymId);
       this.save({ uiOnly: true });
-    },
-
-    ensureEditableSplits: function () {
-      if (this.state.settings && this.state.settings.trainingSplits && this.state.settings.trainingSplits.splits) {
-        return this.state.settings.trainingSplits;
-      }
-      return this.buildDefaultTrainingSplits();
     },
 
     getActiveSplitForPhase: function (phaseCode, splitsOverride) {
@@ -2384,50 +2350,6 @@
           onlyGymId: String(it.onlyGymId || ''),
           _isCustomSplitItem: true,
           _isHiddenInGym: false
-        };
-      });
-    },
-
-    getHiddenSplitItemsForPhase: function (phaseCode, gymId, splitsOverride, splitIdOpt) {
-      const effGymId = String(gymId || '');
-      if (!effGymId) return [];
-      const target = String(phaseCode || '').trim().toUpperCase();
-      let ts = splitsOverride !== undefined
-        ? splitsOverride
-        : (this.state.settings ? this.state.settings.trainingSplits : null);
-      let sp = null;
-      if (splitIdOpt) {
-        const effTs = (ts && ts.splits) ? ts : this.buildDefaultTrainingSplits();
-        sp = effTs && effTs.splits ? effTs.splits[splitIdOpt] : null;
-      } else {
-        sp = this.getActiveSplitForPhase(target, splitsOverride);
-      }
-      if (!sp || !Array.isArray(sp.items) || !sp.gymOverrides || !sp.gymOverrides[effGymId]) return [];
-      const hiddenSet = new Set(sp.gymOverrides[effGymId].hiddenUids || []);
-      if (!hiddenSet.size) return [];
-      return sp.items.filter(function (it) {
-        if (!it || !it.uid) return false;
-        if (it.onlyGymId && it.onlyGymId !== effGymId) return false;
-        return hiddenSet.has(it.uid);
-      }).map(function (it) {
-        const exIds = Array.isArray(it.exerciseIds) ? it.exerciseIds : [];
-        const rng = parseTargetSetsRange_(it.targetSetsRaw || ((it.targetSetsMin && it.targetSetsMax) ? (it.targetSetsMin + '–' + it.targetSetsMax) : it.targetSets));
-        return {
-          slotId: it.uid,
-          sourceSlotId: it.sourceSlotId || null,
-          phase: target,
-          slotName: it.slotName || it.uid,
-          targetSets: rng.raw,
-          targetSetsMin: rng.min,
-          targetSetsMax: rng.max,
-          targetReps: String(it.targetReps || ''),
-          targetRir: String(it.targetRir || ''),
-          defaultExerciseId: exIds[0] || '',
-          alternativeIds: exIds.length > 1 ? exIds.slice(1) : [],
-          note: String(it.note || ''),
-          supersetGroup: String(it.supersetGroup || '').trim().toUpperCase(),
-          onlyGymId: String(it.onlyGymId || ''),
-          _isHiddenInGym: true
         };
       });
     },
@@ -2693,27 +2615,6 @@
       return true;
     },
 
-    restoreDraftSplitItemInGym: function (draft, phaseOrSplitId, itemUid, gymId) {
-      const sp = resolveTargetSplit_(draft, phaseOrSplitId, this.state.ui.dailySplitOverrides);
-      const effGymId = String(gymId || '');
-      if (!sp || !itemUid || !effGymId || !sp.gymOverrides[effGymId]) return false;
-      const ov = sp.gymOverrides[effGymId];
-      ov.hiddenUids = (ov.hiddenUids || []).filter(function (id) { return id !== itemUid; });
-      if (Array.isArray(ov.order) && ov.order.length > 0 && ov.order.indexOf(itemUid) === -1) {
-        ov.order.push(itemUid);
-      }
-      if (!ov.order.length && !ov.hiddenUids.length) delete sp.gymOverrides[effGymId];
-      return true;
-    },
-
-    resetDraftGymOverrides: function (draft, phaseOrSplitId, gymId) {
-      const sp = resolveTargetSplit_(draft, phaseOrSplitId, this.state.ui.dailySplitOverrides);
-      const effGymId = String(gymId || '');
-      if (!sp || !effGymId || !sp.gymOverrides[effGymId]) return false;
-      delete sp.gymOverrides[effGymId];
-      return true;
-    },
-
     saveTrainingSplits: function (nextSplits) {
       if (nextSplits === null) {
         this.updateSettings({ trainingSplits: null });
@@ -2737,10 +2638,6 @@
       this.recomputeEmptySlotChoices(this.state.ui.activeGymId);
       this.save({ uiOnly: true });
       return { ok: true };
-    },
-
-    resetTrainingSplitsToDefault: function () {
-      return this.saveTrainingSplits(null);
     },
 
     /**
@@ -3575,6 +3472,7 @@
     getSuggestedNextPhase: function () {
       const today = todayISO();
       let latest = null; // { date, phaseIdx, label }
+      const lastStrDate = { F1: '', F3: '', F6: '' };
 
       function consider(date, phaseIdx, label) {
         if (!date || date > today || phaseIdx < 0 || phaseIdx > 6) return;
@@ -3584,11 +3482,18 @@
       }
 
       this.state.data.strengthLogs.forEach((l) => {
-        if (!l.date) return;
+        if (!l.date || l.date > today) return;
         const ph = this.resolvePhaseCodeForLog(l);
-        if (ph === 'F1') consider(l.date, 0, 'F1 ' + (l.split || 'Full Body A'));
-        else if (ph === 'F3') consider(l.date, 2, 'F3 ' + (l.split || 'Upper'));
-        else if (ph === 'F6') consider(l.date, 5, 'F6 ' + (l.split || 'Full Body B'));
+        if (ph === 'F1') {
+          if (!lastStrDate.F1 || l.date > lastStrDate.F1) lastStrDate.F1 = l.date;
+          consider(l.date, 0, 'F1 ' + (l.split || 'Full Body A'));
+        } else if (ph === 'F3') {
+          if (!lastStrDate.F3 || l.date > lastStrDate.F3) lastStrDate.F3 = l.date;
+          consider(l.date, 2, 'F3 ' + (l.split || 'Upper'));
+        } else if (ph === 'F6') {
+          if (!lastStrDate.F6 || l.date > lastStrDate.F6) lastStrDate.F6 = l.date;
+          consider(l.date, 5, 'F6 ' + (l.split || 'Full Body B'));
+        }
       });
 
       (this.state.data.activityLogs || []).forEach(function (a) {
@@ -3618,12 +3523,39 @@
           tries++;
         }
       }
+      const daysSinceStrength = {
+        F1: lastStrDate.F1 ? daysBetween(lastStrDate.F1, today) : null,
+        F3: lastStrDate.F3 ? daysBetween(lastStrDate.F3, today) : null,
+        F6: lastStrDate.F6 ? daysBetween(lastStrDate.F6, today) : null
+      };
+      let overdueStrengthPhase = null;
+      if (nextIdx === 0 || nextIdx === 2 || nextIdx === 5) {
+        const strPhases = [
+          { code: 'F1', phaseIdx: 0 },
+          { code: 'F3', phaseIdx: 2 },
+          { code: 'F6', phaseIdx: 5 }
+        ];
+        strPhases.forEach(function (sp) {
+          if (sp.phaseIdx === nextIdx) return;
+          const d = daysSinceStrength[sp.code];
+          if (d === null) return;
+          const others = strPhases
+            .filter(function (x) { return x.code !== sp.code; })
+            .map(function (x) { return daysSinceStrength[x.code]; });
+          const isOverdue = d >= 10 || (others.every(function (v) { return v !== null; }) && (d - Math.max(others[0], others[1])) >= 5);
+          if (isOverdue && (!overdueStrengthPhase || d > overdueStrengthPhase.daysAgo)) {
+            overdueStrengthPhase = { phaseIdx: sp.phaseIdx, code: sp.code, daysAgo: d };
+          }
+        });
+      }
       return {
         lastDate: latest.date,
         daysAgo: daysAgo,
         lastPhaseIdx: latest.phaseIdx,
         lastLabel: latest.label,
-        nextPhaseIdx: nextIdx
+        nextPhaseIdx: nextIdx,
+        overdueStrengthPhase: overdueStrengthPhase,
+        daysSinceStrength: daysSinceStrength
       };
     },
 
@@ -4210,7 +4142,6 @@
         const wVal = this.state.data.latestWellness ? toNum(this.state.data.latestWellness.weight) : 0;
         if (wVal >= 35) {
           s.bodyWeightKg = round1(wVal);
-          s.bodyweight = s.bodyWeightKg;
         }
       }
 
@@ -4485,10 +4416,7 @@
           applySyncedSettings_(this.state.settings, json.settings);
         }
         if (Array.isArray(json.schedule) && json.schedule.length) this.state.data.schedule = json.schedule;
-        if (json.strength) this.state.data.planStrength = json.strength;
         if (Array.isArray(json.planSlots)) this.state.data.planSlots = json.planSlots;
-        if (Array.isArray(json.zones)) this.state.data.zones = json.zones;
-        if (Array.isArray(json.ideas)) this.state.data.ideas = json.ideas;
         if (Array.isArray(json.gyms)) this.state.data.gyms = json.gyms;
         if (Array.isArray(json.catalog)) this.state.data.catalog = json.catalog;
         if (json.logs && Array.isArray(json.logs.strength)) this.state.data.strengthLogs = json.logs.strength;
@@ -4502,7 +4430,6 @@
           const wVal = this.state.data.latestWellness ? toNum(this.state.data.latestWellness.weight) : 0;
           if (!this.state.settings.bodyWeightManualOverride && wVal >= 35) {
             this.state.settings.bodyWeightKg = round1(wVal);
-            this.state.settings.bodyweight = this.state.settings.bodyWeightKg;
           }
           if (!this.state.ui.readinessManualOverride) {
             this.syncReadinessFromWellness();
@@ -4525,7 +4452,7 @@
         this.save();
         const activeEl = document.activeElement;
         const isEditingInput = !!(activeEl && (activeEl.tagName === 'INPUT' || activeEl.tagName === 'TEXTAREA' || activeEl.tagName === 'SELECT'));
-        if (silent && (modalOpenFlag || isEditingInput || (this._workoutUI && this._workoutUI.editMode))) {
+        if (silent && (modalOpenFlag || isEditingInput)) {
           this._deferredRender = true;
         } else {
           this._deferredRender = false;
@@ -4860,15 +4787,15 @@
       this.switchTab(this.state.ui.activeTab || 'workout');
       const splashEl = document.getElementById('boot-splash');
       if (splashEl) {
-        const elapsed = Date.now() - (window.__tosBootAt || Date.now());
-        const wait = Math.max(0, 400 - elapsed);
-        setTimeout(function () {
+        const hideSplash = function () {
           if (!splashEl.parentNode) return;
           splashEl.classList.add('hide');
           setTimeout(function () {
             if (splashEl.parentNode) splashEl.remove();
           }, 240);
-        }, wait);
+        };
+        if (typeof requestAnimationFrame === 'function') requestAnimationFrame(hideSplash);
+        else hideSplash();
       }
       const bootPullPaused = (this.state.ui.pauseAutoPullUntil && Date.now() < this.state.ui.pauseAutoPullUntil) ||
         (this._pauseAutoPullUntil && Date.now() < this._pauseAutoPullUntil);

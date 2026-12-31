@@ -249,12 +249,26 @@
 
       const delBtn = bodyEl.querySelector('#end-del');
       if (delBtn && editAct) {
+        let delArmTimer = null;
+        const delOrigText = delBtn.textContent;
         delBtn.addEventListener('click', function () {
-          if (confirm('Opravdu smazat tuto aktivitu?')) {
+          if (delBtn.dataset.armed === '1') {
+            if (delArmTimer) { clearTimeout(delArmTimer); delArmTimer = null; }
             TOS.deleteActivity(editAct.id, editAct.date, editAct.type);
             TOS.closeModal();
             TOS.toast('Aktivita smazána');
+            return;
           }
+          delBtn.dataset.armed = '1';
+          delBtn.classList.add('btn-danger-armed');
+          delBtn.textContent = 'Opravdu smazat?';
+          delArmTimer = setTimeout(function () {
+            delArmTimer = null;
+            if (!delBtn.isConnected) return;
+            delete delBtn.dataset.armed;
+            delBtn.classList.remove('btn-danger-armed');
+            delBtn.textContent = delOrigText;
+          }, 3500);
         });
       }
     });

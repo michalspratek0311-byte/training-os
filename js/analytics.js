@@ -19,11 +19,8 @@
     efMin30: true,            // výchozí zapnuto (jen >= 30 min)
     endScope: 'plan',         // 'plan' (výchozí F2/F4/F5) | 'all' (vč. Extra)
     endHistOnlyExtra: false,
-    selectedHrvIdx: -1,
-    selectedTsbIdx: -1,
-    selectedWeightIdx: -1,
-    selectedSleepIdx: -1,
-    wellnessMetric: 'hrv',    // 'hrv' | 'tsb' | 'weight' | 'sleep'
+    pendingImport: null,
+    pendingImportTimer: null,
     statsWindowDays: 7,       // 7 (výchozí týdenní objem) | 30 | 0 (vše)
     bodyMapIncludeEndurance: false,
     selectedBodyZone: '',
@@ -80,45 +77,24 @@
     return String(Math.round(val));
   }
 
-  /* ==================== INTERAKTIVNÍ SVG GRAF VÝVOJE SÍLY ==================== */
+  /* ==================== SDÍLENÝ SVG SPOJNICOVÝ GRAF (SÍLA & EF) ==================== */
 
-  function buildStrengthSVG(points, isPureBW, usesBW, selectedIdx, isTime) {
-    const W = 420;
-    const H = 200;
-    const padL = 38;
-    const padR = 14;
-    const padT = 16;
-    const padB = 30;
+  function buildLineChartSVG(cfg) {
+    const points = cfg.points || [];
+    const W = cfg.width || 420;
+    const H = cfg.height || 200;
+    const padL = cfg.padL !== undefined ? cfg.padL : 38;
+    const padR = cfg.padR !== undefined ? cfg.padR : 14;
+    const padT = cfg.padT !== undefined ? cfg.padT : 16;
+    const padB = cfg.padB !== undefined ? cfg.padB : 30;
     const plotW = W - padL - padR;
     const plotH = H - padT - padB;
-
-    if (!points.length) {
-      return '<div class="muted small" style="padding:18px 0;text-align:center">Pro tento cvik zatím nejsou žádné Top Sety.</div>';
-    }
-
-    const activeIdx = (selectedIdx >= 0 && selectedIdx < points.length) ? selectedIdx : (points.length - 1);
-    const hasAddedWeight = !!isTime && points.some(function (p) { return p.weight > 0; });
-    const hasZeroAdded = hasAddedWeight && points.some(function (p) { return p.weight === 0; });
-    const showSecondary = isTime ? hasAddedWeight : !isPureBW;
-    const hasZeroNonBw = !isTime && !isPureBW && !usesBW && showSecondary && points.some(function (p) { return p.weight === 0; });
-    const primaryVals = points.map(function (p) { return (isTime || isPureBW) ? p.reps : p.e1rm; });
-    const secondaryVals = showSecondary
-      ? points.map(function (p) { return isTime ? p.weight : (usesBW ? p.effectiveWeight : p.weight); })
-      : [];
-    const allVals = primaryVals.filter(function (v) { return v > 0; })
-      .concat(secondaryVals.filter(function (v) { return ((isTime && hasZeroAdded) || hasZeroNonBw) ? v >= 0 : v > 0; }));
-    let minV = Math.min.apply(null, allVals);
-    let maxV = Math.max.apply(null, allVals);
-    if (!isFinite(minV) || !isFinite(maxV)) { minV = 0; maxV = 10; }
-    if (minV === maxV) {
-      minV = Math.max(0, minV - 5);
-      maxV = maxV + 5;
-    } else {
-      const margin = (maxV - minV) * 0.12;
-      minV = Math.max(0, minV - margin);
-      maxV = maxV + margin;
-    }
-    const range = maxV - minV;
+    const minV = cfg.minV;
+    const maxV = cfg.maxV;
+    const range = maxV - minV || 1;
+    const activeIdx = cfg.activeIdx;
+    const primary = cfg.primary;
+    const secondary = cfg.secondary || null;
 
     function xAt(i) {
       if (points.length === 1) return padL + plotW / 2;
@@ -134,31 +110,32 @@
     for (let g = 0; g <= 3; g++) {
       const val = minV + (range * (3 - g)) / 3;
       const y = padT + (plotH * g) / 3;
+      const yLbl = cfg.formatY ? cfg.formatY(val, range) : formatYTick(val, range);
       svg += '<line x1="' + padL + '" y1="' + y.toFixed(1) + '" x2="' + (W - padR) + '" y2="' + y.toFixed(1) + '" stroke="#27344a" stroke-dasharray="3,3" stroke-width="1"/>';
-      svg += '<text x="' + (padL - 6) + '" y="' + (y + 4).toFixed(1) + '" fill="#94a3b8" font-size="11" text-anchor="end">' + formatYTick(val, range) + '</text>';
+      svg += '<text x="' + (padL - 6) + '" y="' + (y + 4).toFixed(1) + '" fill="#94a3b8" font-size="11" text-anchor="end">' + yLbl + '</text>';
     }
 
-    // Sekundární křivka (pracovní / efektivní váha kg, u izometrie přidaná zátěž kg)
-    if (showSecondary && points.length > 1) {
-      const dW = points.map(function (p, i) {
-        const wVal = isTime ? p.weight : (usesBW ? p.effectiveWeight : p.weight);
-        return (i === 0 ? 'M' : 'L') + xAt(i).toFixed(1) + ',' + yAt(wVal).toFixed(1);
+    // Volitelná sekundární křivka
+    if (secondary && points.length > 1) {
+      const d2 = points.map(function (p, i) {
+        return (i === 0 ? 'M' : 'L') + xAt(i).toFixed(1) + ',' + yAt(secondary.getVal(p)).toFixed(1);
       }).join(' ');
-      svg += '<path d="' + dW + '" fill="none" stroke="#f59e0b" stroke-width="2" stroke-dasharray="5,4" opacity="0.85"/>';
+      svg += '<path d="' + d2 + '" fill="none" stroke="' + secondary.stroke + '" stroke-width="' + (secondary.strokeWidth || 2) + '"' +
+        (secondary.dashArray ? (' stroke-dasharray="' + secondary.dashArray + '"') : '') +
+        (secondary.opacity !== undefined ? (' opacity="' + secondary.opacity + '"') : '') + '/>';
     }
 
-    // Primární křivka (Odhad 1RM, výdrž s, nebo opakování)
+    // Primární křivka
     if (points.length > 1) {
       const d1 = points.map(function (p, i) {
-        const v = (isTime || isPureBW) ? p.reps : p.e1rm;
-        return (i === 0 ? 'M' : 'L') + xAt(i).toFixed(1) + ',' + yAt(v).toFixed(1);
+        return (i === 0 ? 'M' : 'L') + xAt(i).toFixed(1) + ',' + yAt(primary.getVal(p)).toFixed(1);
       }).join(' ');
-      svg += '<path d="' + d1 + '" fill="none" stroke="#3b82f6" stroke-width="2.6" stroke-linejoin="round" stroke-linecap="round"/>';
+      svg += '<path d="' + d1 + '" fill="none" stroke="' + primary.stroke + '" stroke-width="' + (primary.strokeWidth || 2.6) + '" stroke-linejoin="round" stroke-linecap="round"/>';
     }
 
     // Vertikální vodící linka vybraného bodu
     const selX = xAt(activeIdx);
-    svg += '<line x1="' + selX.toFixed(1) + '" y1="' + padT + '" x2="' + selX.toFixed(1) + '" y2="' + (H - padB) + '" stroke="#60a5fa" stroke-width="1" stroke-dasharray="2,2" opacity="0.5"/>';
+    svg += '<line x1="' + selX.toFixed(1) + '" y1="' + padT + '" x2="' + selX.toFixed(1) + '" y2="' + (H - padB) + '" stroke="' + (cfg.guideStroke || primary.stroke) + '" stroke-width="1" stroke-dasharray="2,2" opacity="0.5"/>';
 
     // Body + celovýškové dotykové sloupce + popisky osy X bez překryvu
     const colW = points.length > 1 ? Math.max(18, Math.min(44, plotW / (points.length - 1))) : plotW;
@@ -167,18 +144,21 @@
     let lastDrawnX = -999;
     points.forEach(function (p, i) {
       const x = xAt(i);
-      const v1 = (isTime || isPureBW) ? p.reps : p.e1rm;
-      const y1 = yAt(v1);
+      const y1 = yAt(primary.getVal(p));
       const isSel = i === activeIdx;
 
-      if (showSecondary) {
-        const yw = yAt(isTime ? p.weight : (usesBW ? p.effectiveWeight : p.weight));
-        svg += '<circle cx="' + x.toFixed(1) + '" cy="' + yw.toFixed(1) + '" r="' + (isSel ? '4.5' : '3') + '" fill="#f59e0b"/>';
+      if (secondary) {
+        const y2 = yAt(secondary.getVal(p));
+        svg += '<circle cx="' + x.toFixed(1) + '" cy="' + y2.toFixed(1) + '" r="' + (isSel ? '4.5' : '3') + '" fill="' + (secondary.dotFill || secondary.stroke) + '"/>';
       }
-      svg += '<circle cx="' + x.toFixed(1) + '" cy="' + y1.toFixed(1) + '" r="' + (isSel ? '6.5' : (p.isAllTimeBest ? '5' : '4')) + '" fill="' + (p.isAllTimeBest ? '#f59e0b' : '#3b82f6') + '" stroke="' + (isSel ? '#ffffff' : '#0b0f17') + '" stroke-width="' + (isSel ? '2' : '1.5') + '"/>';
+      const r1 = primary.getDotRadius ? primary.getDotRadius(p, isSel) : (isSel ? '6' : '4');
+      const f1 = primary.getDotFill ? primary.getDotFill(p) : primary.stroke;
+      const sw1 = primary.getDotStrokeWidth ? primary.getDotStrokeWidth(p, isSel) : '1.8';
+      const s1 = isSel ? '#ffffff' : '#0b0f17';
+      svg += '<circle cx="' + x.toFixed(1) + '" cy="' + y1.toFixed(1) + '" r="' + r1 + '" fill="' + f1 + '" stroke="' + s1 + '" stroke-width="' + sw1 + '"/>';
       const rectX = Math.max(padL, x - colW / 2);
       const rectW = Math.max(12, Math.min(W - padR, x + colW / 2) - rectX);
-      svg += '<rect class="chart-point-hit" data-str-pt="' + i + '" x="' + rectX.toFixed(1) + '" y="' + padT + '" width="' + rectW.toFixed(1) + '" height="' + plotH + '" fill="transparent"/>';
+      svg += '<rect class="chart-point-hit" ' + cfg.hitAttr + '="' + i + '" x="' + rectX.toFixed(1) + '" y="' + padT + '" width="' + rectW.toFixed(1) + '" height="' + plotH + '" fill="transparent"/>';
 
       const isLast = i === points.length - 1;
       const wantLbl = i === 0 || isLast || (i % labelStep === 0 && (lastX - x) >= 48);
@@ -190,6 +170,66 @@
     });
 
     svg += '</svg>';
+    return svg;
+  }
+
+  /* ==================== INTERAKTIVNÍ SVG GRAF VÝVOJE SÍLY ==================== */
+
+  function buildStrengthSVG(points, isPureBW, usesBW, selectedIdx, isTime) {
+    if (!points.length) {
+      return '<div class="muted small" style="padding:18px 0;text-align:center">Pro tento cvik zatím nejsou žádné Top Sety.</div>';
+    }
+
+    const activeIdx = (selectedIdx >= 0 && selectedIdx < points.length) ? selectedIdx : (points.length - 1);
+    const hasAddedWeight = !!isTime && points.some(function (p) { return p.weight > 0; });
+    const hasZeroAdded = hasAddedWeight && points.some(function (p) { return p.weight === 0; });
+    const showSecondary = isTime ? hasAddedWeight : !isPureBW;
+    const hasZeroNonBw = !isTime && !isPureBW && !usesBW && showSecondary && points.some(function (p) { return p.weight === 0; });
+    const getPrimaryVal = function (p) { return (isTime || isPureBW) ? p.reps : p.e1rm; };
+    const getSecondaryVal = function (p) { return isTime ? p.weight : (usesBW ? p.effectiveWeight : p.weight); };
+    const primaryVals = points.map(getPrimaryVal);
+    const secondaryVals = showSecondary ? points.map(getSecondaryVal) : [];
+    const allVals = primaryVals.filter(function (v) { return v > 0; })
+      .concat(secondaryVals.filter(function (v) { return ((isTime && hasZeroAdded) || hasZeroNonBw) ? v >= 0 : v > 0; }));
+    let minV = Math.min.apply(null, allVals);
+    let maxV = Math.max.apply(null, allVals);
+    if (!isFinite(minV) || !isFinite(maxV)) { minV = 0; maxV = 10; }
+    if (minV === maxV) {
+      minV = Math.max(0, minV - 5);
+      maxV = maxV + 5;
+    } else {
+      const margin = (maxV - minV) * 0.12;
+      minV = Math.max(0, minV - margin);
+      maxV = maxV + margin;
+    }
+
+    const svg = buildLineChartSVG({
+      points: points,
+      activeIdx: activeIdx,
+      width: 420,
+      height: 200,
+      minV: minV,
+      maxV: maxV,
+      formatY: formatYTick,
+      guideStroke: '#60a5fa',
+      hitAttr: 'data-str-pt',
+      primary: {
+        getVal: getPrimaryVal,
+        stroke: '#3b82f6',
+        strokeWidth: 2.6,
+        getDotFill: function (p) { return p.isAllTimeBest ? '#f59e0b' : '#3b82f6'; },
+        getDotRadius: function (p, isSel) { return isSel ? '6.5' : (p.isAllTimeBest ? '5' : '4'); },
+        getDotStrokeWidth: function (p, isSel) { return isSel ? '2' : '1.5'; }
+      },
+      secondary: showSecondary ? {
+        getVal: getSecondaryVal,
+        stroke: '#f59e0b',
+        strokeWidth: 2,
+        dashArray: '5,4',
+        opacity: 0.85,
+        dotFill: '#f59e0b'
+      } : null
+    });
 
     const selPt = points[activeIdx];
     const tooltipHtml = selPt
@@ -218,15 +258,6 @@
   /* ==================== INTERAKTIVNÍ SVG GRAF AEROBNÍ EFEKTIVITY (EF = W/HR) ==================== */
 
   function buildEfSVG(points, selectedIdx) {
-    const W = 420;
-    const H = 185;
-    const padL = 38;
-    const padR = 14;
-    const padT = 16;
-    const padB = 30;
-    const plotW = W - padL - padR;
-    const plotH = H - padT - padB;
-
     if (!points.length) {
       return '<div class="setup-box" style="margin:8px 0 2px;text-align:center">' +
         'Pro zvolený filtr zatím nejsou žádné vytrvalostní aktivity s watty a tepem. ' +
@@ -246,55 +277,27 @@
       minV = Math.max(0, minV - m);
       maxV = maxV + m;
     }
-    const range = maxV - minV || 0.1;
+    if (maxV - minV === 0) maxV = minV + 0.1;
 
-    function xAt(i) {
-      if (points.length === 1) return padL + plotW / 2;
-      return padL + (i / (points.length - 1)) * plotW;
-    }
-    function yAt(v) {
-      return padT + plotH - ((v - minV) / range) * plotH;
-    }
-
-    let svg = '<svg viewBox="0 0 ' + W + ' ' + H + '" xmlns="http://www.w3.org/2000/svg">';
-    for (let g = 0; g <= 3; g++) {
-      const val = minV + (range * (3 - g)) / 3;
-      const y = padT + (plotH * g) / 3;
-      svg += '<line x1="' + padL + '" y1="' + y.toFixed(1) + '" x2="' + (W - padR) + '" y2="' + y.toFixed(1) + '" stroke="#27344a" stroke-dasharray="3,3" stroke-width="1"/>';
-      svg += '<text x="' + (padL - 6) + '" y="' + (y + 4).toFixed(1) + '" fill="#94a3b8" font-size="11" text-anchor="end">' + val.toFixed(2) + '</text>';
-    }
-
-    if (points.length > 1) {
-      const d = points.map(function (p, i) {
-        return (i === 0 ? 'M' : 'L') + xAt(i).toFixed(1) + ',' + yAt(p.efVal).toFixed(1);
-      }).join(' ');
-      svg += '<path d="' + d + '" fill="none" stroke="#10b981" stroke-width="2.6" stroke-linejoin="round" stroke-linecap="round"/>';
-    }
-
-    const selX = xAt(activeIdx);
-    svg += '<line x1="' + selX.toFixed(1) + '" y1="' + padT + '" x2="' + selX.toFixed(1) + '" y2="' + (H - padB) + '" stroke="#34d399" stroke-width="1" stroke-dasharray="2,2" opacity="0.5"/>';
-
-    const colW = points.length > 1 ? Math.max(18, Math.min(44, plotW / (points.length - 1))) : plotW;
-    const labelStep = Math.max(1, Math.ceil(points.length / 5));
-    const lastX = xAt(points.length - 1);
-    let lastDrawnX = -999;
-    points.forEach(function (p, i) {
-      const x = xAt(i);
-      const y = yAt(p.efVal);
-      const isSel = i === activeIdx;
-      svg += '<circle cx="' + x.toFixed(1) + '" cy="' + y.toFixed(1) + '" r="' + (isSel ? '6' : '4') + '" fill="#10b981" stroke="' + (isSel ? '#fff' : '#0b0f17') + '" stroke-width="1.8"/>';
-      const rectX = Math.max(padL, x - colW / 2);
-      const rectW = Math.max(12, Math.min(W - padR, x + colW / 2) - rectX);
-      svg += '<rect class="chart-point-hit" data-ef-pt="' + i + '" x="' + rectX.toFixed(1) + '" y="' + padT + '" width="' + rectW.toFixed(1) + '" height="' + plotH + '" fill="transparent"/>';
-      const isLast = i === points.length - 1;
-      const wantLbl = i === 0 || isLast || (i % labelStep === 0 && (lastX - x) >= 48);
-      if (wantLbl && (x - lastDrawnX >= 44 || isLast)) {
-        const anchor = i === 0 && points.length > 1 ? 'start' : (isLast && points.length > 1 ? 'end' : 'middle');
-        svg += '<text x="' + x.toFixed(1) + '" y="' + (H - 8) + '" fill="#94a3b8" font-size="11" text-anchor="' + anchor + '">' + TOS.esc(TOS.formatDateShortCZ(p.date)) + '</text>';
-        lastDrawnX = x;
+    const svg = buildLineChartSVG({
+      points: points,
+      activeIdx: activeIdx,
+      width: 420,
+      height: 185,
+      minV: minV,
+      maxV: maxV,
+      formatY: function (val) { return val.toFixed(2); },
+      guideStroke: '#34d399',
+      hitAttr: 'data-ef-pt',
+      primary: {
+        getVal: function (p) { return p.efVal; },
+        stroke: '#10b981',
+        strokeWidth: 2.6,
+        getDotFill: function () { return '#10b981'; },
+        getDotRadius: function (p, isSel) { return isSel ? '6' : '4'; },
+        getDotStrokeWidth: function () { return '1.8'; }
       }
     });
-    svg += '</svg>';
 
     const sel = points[activeIdx];
     let tip = '';
@@ -936,188 +939,6 @@
     return html;
   }
 
-  /* ==================== WELLNESS 28D MINI-GRAFY (HRV, TSB, VÁHA, SPÁNEK) ==================== */
-
-  function buildWellnessMiniSVG(points, mode, selectedIdx) {
-    const W = 420;
-    const H = 168;
-    const padL = 38;
-    const padR = 14;
-    const padT = 16;
-    const padB = 30;
-    const plotW = W - padL - padR;
-    const plotH = H - padT - padB;
-    const isHrv = mode === 'hrv';
-    const isTsb = mode === 'tsb';
-    const isWeight = mode === 'weight';
-    const isSleep = mode === 'sleep';
-    const valOf = function (p) {
-      if (isHrv) return TOS.toNum(p.hrv);
-      if (isWeight) return TOS.toNum(p.weight);
-      if (isSleep) return TOS.toNum(p.sleepHours);
-      return TOS.toNum(p.tsb);
-    };
-    const emptyName = isHrv ? 'HRV' : (isWeight ? 'tělesnou váhu' : (isSleep ? 'spánek' : 'TSB'));
-
-    if (!points.length) {
-      return '<div class="muted small" style="padding:12px 0;text-align:center">Za posledních 28 dní zatím nejsou data pro ' + emptyName + '.</div>';
-    }
-
-    const activeIdx = (selectedIdx >= 0 && selectedIdx < points.length) ? selectedIdx : (points.length - 1);
-    const vals = points.map(valOf);
-    // Skutečný 7denní kalendářní klouzavý průměr pro tělesnou váhu
-    const ma7 = isWeight ? points.map(function (pt, idx) {
-      let sum = 0;
-      let cnt = 0;
-      for (let j = idx; j >= 0; j--) {
-        const gap = TOS.daysBetween(points[j].date, pt.date);
-        if (gap !== null && gap >= 0 && gap <= 6) {
-          sum += vals[j];
-          cnt++;
-        } else if (gap !== null && gap > 6) {
-          break;
-        }
-      }
-      return cnt > 0 ? (sum / cnt) : vals[idx];
-    }) : [];
-
-    let minV = Math.min.apply(null, vals);
-    let maxV = Math.max.apply(null, vals);
-    if (isTsb) {
-      minV = Math.min(minV, 0);
-      maxV = Math.max(maxV, 0);
-    } else if (isSleep) {
-      minV = Math.min(minV, 5);
-      maxV = Math.max(maxV, 8.5);
-    }
-    if (minV === maxV) {
-      const pad = isWeight || isSleep ? 1 : 5;
-      minV -= pad;
-      maxV += pad;
-    } else {
-      const m = (maxV - minV) * 0.14;
-      minV -= m;
-      maxV += m;
-      if (isHrv || isSleep) minV = Math.max(0, minV);
-    }
-    const range = maxV - minV || 1;
-    const avgVal = vals.reduce(function (a, b) { return a + b; }, 0) / vals.length;
-
-    function xAt(i) {
-      if (points.length === 1) return padL + plotW / 2;
-      return padL + (i / (points.length - 1)) * plotW;
-    }
-    function yAt(v) {
-      return padT + plotH - ((v - minV) / range) * plotH;
-    }
-
-    let svg = '<svg viewBox="0 0 ' + W + ' ' + H + '" xmlns="http://www.w3.org/2000/svg">';
-    for (let g = 0; g <= 3; g++) {
-      const val = minV + (range * (3 - g)) / 3;
-      const y = padT + (plotH * g) / 3;
-      const lbl = (isWeight || isSleep) ? TOS.round1(val).toFixed(1) : String(Math.round(val));
-      svg += '<line x1="' + padL + '" y1="' + y.toFixed(1) + '" x2="' + (W - padR) + '" y2="' + y.toFixed(1) + '" stroke="#27344a" stroke-dasharray="3,3" stroke-width="1"/>';
-      svg += '<text x="' + (padL - 6) + '" y="' + (y + 4).toFixed(1) + '" fill="#94a3b8" font-size="11" text-anchor="end">' + lbl + '</text>';
-    }
-
-    // Referenční linka: průměr u HRV, nula u TSB, 7.5 h u spánku
-    if (isHrv) {
-      const yAvg = yAt(avgVal);
-      svg += '<line x1="' + padL + '" y1="' + yAvg.toFixed(1) + '" x2="' + (W - padR) + '" y2="' + yAvg.toFixed(1) + '" stroke="#60a5fa" stroke-dasharray="4,4" stroke-width="1.2" opacity="0.7"/>';
-    } else if (isTsb) {
-      const yZero = yAt(0);
-      svg += '<line x1="' + padL + '" y1="' + yZero.toFixed(1) + '" x2="' + (W - padR) + '" y2="' + yZero.toFixed(1) + '" stroke="#94a3b8" stroke-width="1.2" opacity="0.7"/>';
-    } else if (isSleep) {
-      const yGoal = yAt(7.5);
-      svg += '<line x1="' + padL + '" y1="' + yGoal.toFixed(1) + '" x2="' + (W - padR) + '" y2="' + yGoal.toFixed(1) + '" stroke="#10b981" stroke-dasharray="4,4" stroke-width="1.2" opacity="0.7"/>';
-    }
-
-    if (points.length > 1) {
-      const d = points.map(function (p, i) {
-        return (i === 0 ? 'M' : 'L') + xAt(i).toFixed(1) + ',' + yAt(valOf(p)).toFixed(1);
-      }).join(' ');
-      const strokeCol = isHrv ? '#3b82f6' : (isWeight ? '#64748b' : (isSleep ? '#06b6d4' : '#a855f7'));
-      svg += '<path d="' + d + '" fill="none" stroke="' + strokeCol + '" stroke-width="' + (isWeight ? '1.6' : '2.4') + '" stroke-linejoin="round" stroke-linecap="round"' + (isWeight ? ' opacity="0.65"' : '') + '/>';
-
-      if (isWeight && ma7.length > 1) {
-        const dMa = ma7.map(function (v, i) {
-          return (i === 0 ? 'M' : 'L') + xAt(i).toFixed(1) + ',' + yAt(v).toFixed(1);
-        }).join(' ');
-        svg += '<path d="' + dMa + '" fill="none" stroke="#f59e0b" stroke-width="2.6" stroke-linejoin="round" stroke-linecap="round"/>';
-      }
-    }
-
-    const selX = xAt(activeIdx);
-    svg += '<line x1="' + selX.toFixed(1) + '" y1="' + padT + '" x2="' + selX.toFixed(1) + '" y2="' + (H - padB) + '" stroke="#94a3b8" stroke-width="1" stroke-dasharray="2,2" opacity="0.5"/>';
-
-    const colW = points.length > 1 ? Math.max(16, Math.min(40, plotW / (points.length - 1))) : plotW;
-    const labelStep = Math.max(1, Math.ceil(points.length / 5));
-    const lastX = xAt(points.length - 1);
-    let lastDrawnX = -999;
-    const attrName = isHrv ? 'data-hrv-pt' : (isWeight ? 'data-wt-pt' : (isSleep ? 'data-slp-pt' : 'data-tsb-pt'));
-    points.forEach(function (p, i) {
-      const v = valOf(p);
-      const x = xAt(i);
-      const y = yAt(v);
-      const isSel = i === activeIdx;
-      let dotColor = '#10b981';
-      if (isHrv) dotColor = v >= avgVal ? '#10b981' : '#f59e0b';
-      else if (isTsb) dotColor = v >= 0 ? '#10b981' : (v < -20 ? '#ef4444' : '#f59e0b');
-      else if (isWeight) dotColor = '#f59e0b';
-      else if (isSleep) dotColor = v >= 7.5 ? '#10b981' : (v < 6.5 ? '#ef4444' : '#f59e0b');
-
-      svg += '<circle cx="' + x.toFixed(1) + '" cy="' + y.toFixed(1) + '" r="' + (isSel ? '5.5' : '3.5') + '" fill="' + dotColor + '" stroke="' + (isSel ? '#fff' : '#0b0f17') + '" stroke-width="1.5"/>';
-      const rectX = Math.max(padL, x - colW / 2);
-      const rectW = Math.max(12, Math.min(W - padR, x + colW / 2) - rectX);
-      svg += '<rect class="chart-point-hit" ' + attrName + '="' + i + '" x="' + rectX.toFixed(1) + '" y="' + padT + '" width="' + rectW.toFixed(1) + '" height="' + plotH + '" fill="transparent"/>';
-      const isLast = i === points.length - 1;
-      const wantLbl = i === 0 || isLast || (i % labelStep === 0 && (lastX - x) >= 48);
-      if (wantLbl && (x - lastDrawnX >= 44 || isLast)) {
-        const anchor = i === 0 && points.length > 1 ? 'start' : (isLast && points.length > 1 ? 'end' : 'middle');
-        svg += '<text x="' + x.toFixed(1) + '" y="' + (H - 8) + '" fill="#94a3b8" font-size="11" text-anchor="' + anchor + '">' + TOS.esc(TOS.formatDateShortCZ(p.date)) + '</text>';
-        lastDrawnX = x;
-      }
-    });
-    svg += '</svg>';
-
-    const sel = points[activeIdx];
-    let tip = '';
-    if (sel) {
-      if (isHrv) {
-        const hrvExtras = [];
-        if (TOS.toNum(sel.rhr) > 0) hrvExtras.push('RHR ' + Math.round(TOS.toNum(sel.rhr)) + ' t/m');
-        if (TOS.toNum(sel.sleepHours) > 0) hrvExtras.push('Spánek ' + TOS.round1(TOS.toNum(sel.sleepHours)) + ' h');
-        tip = '<div class="chart-tooltip tabular">' +
-          '<span><strong>' + TOS.formatDateCZ(sel.date) + '</strong> • HRV <strong>' + Math.round(TOS.toNum(sel.hrv)) + ' ms</strong> (28d Ø ' + Math.round(avgVal) + ')</span>' +
-          (hrvExtras.length ? ('<span>' + hrvExtras.join(' • ') + '</span>') : '') +
-        '</div>';
-      } else if (isWeight) {
-        const wCur = TOS.round1(TOS.toNum(sel.weight));
-        const wMa = ma7[activeIdx] ? TOS.round1(ma7[activeIdx]) : wCur;
-        const ftp = TOS.toNum(TOS.state.settings.ftp);
-        tip = '<div class="chart-tooltip tabular">' +
-          '<span><strong>' + TOS.formatDateCZ(sel.date) + '</strong> • Váha <strong>' + wCur.toFixed(1) + ' kg</strong> (7d Ø ' + wMa.toFixed(1) + ' kg)</span>' +
-          '<span>' + (ftp > 0 && wCur > 0 ? ('FTP ' + (ftp / wCur).toFixed(2) + ' W/kg') : '') + '</span>' +
-        '</div>';
-      } else if (isSleep) {
-        const sh = TOS.round1(TOS.toNum(sel.sleepHours));
-        const sc = TOS.toNum(sel.sleepScore);
-        tip = '<div class="chart-tooltip tabular">' +
-          '<span><strong>' + TOS.formatDateCZ(sel.date) + '</strong> • Spánek <strong>' + sh.toFixed(1) + ' h</strong> (28d Ø ' + TOS.round1(avgVal).toFixed(1) + ' h)</span>' +
-          '<span>' + (sc > 0 ? ('Skóre ' + Math.round(sc) + '/100') : '') + '</span>' +
-        '</div>';
-      } else {
-        const t = Math.round(TOS.toNum(sel.tsb));
-        tip = '<div class="chart-tooltip tabular">' +
-          '<span><strong>' + TOS.formatDateCZ(sel.date) + '</strong> • TSB <strong>' + (t > 0 ? '+' : '') + t + '</strong></span>' +
-          '<span>CTL ' + Math.round(TOS.toNum(sel.ctl)) + ' • ATL ' + Math.round(TOS.toNum(sel.atl)) + '</span>' +
-        '</div>';
-      }
-    }
-
-    return '<div class="chart-wrap">' + svg + '</div>' + tip;
-  }
-
   function renderSubStats(allLogs) {
     const rec = TOS.getRecoveryStatus();
     const today = TOS.todayISO();
@@ -1155,48 +976,6 @@
           '<div class="stat-box"><div class="stat-val">' + rec.weeklyCounts.twoWeeksAgo + '</div><div class="stat-lbl">Před 2 týdny</div></div>' +
         '</div>' +
         (rec.lastSession ? '<div class="small muted" style="margin-top:8px">Poslední silový trénink: <strong>' + TOS.formatDateCZ(rec.lastSession.date) + '</strong> (' + TOS.esc(rec.lastSession.split || '—') + (rec.lastSession.gymName ? (' • ' + TOS.esc(rec.lastSession.gymName)) : '') + ')</div>' : '') +
-      '</div>';
-
-    // 1b. Sjednocená 1 karta Wellness trend — 28 dní (Intervals.icu) s přepínačem 4 metrik
-    const rawWellness = (TOS.state.data.wellnessLogs || []).slice().sort(function (a, b) {
-      return String(a.date || '').localeCompare(String(b.date || ''));
-    });
-    const last28Wellness = rawWellness.filter(function (w) {
-      const d = TOS.daysBetween(w.date, today);
-      return d !== null && d >= 0 && d <= 28;
-    });
-    const hrvPts = last28Wellness.filter(function (w) { return TOS.toNum(w.hrv) > 0; });
-    const tsbPts = last28Wellness.filter(function (w) { return w.tsb !== null && w.tsb !== undefined && String(w.tsb).trim() !== '' && isFinite(Number(w.tsb)); });
-    const weightPts = last28Wellness.filter(function (w) { return TOS.toNum(w.weight) > 0; });
-    const sleepPts = last28Wellness.filter(function (w) { return TOS.toNum(w.sleepHours) > 0; });
-
-    const wellnessTabs = [
-      { id: 'hrv', lbl: 'HRV', sub: 'HRV (rMSSD, ms)', pts: hrvPts, selIdx: local.selectedHrvIdx },
-      { id: 'tsb', lbl: 'Forma (TSB)', sub: 'Forma (TSB)', pts: tsbPts, selIdx: local.selectedTsbIdx },
-      { id: 'weight', lbl: 'Váha', sub: 'Tělesná váha (kg + zlatý 7d průměr)', pts: weightPts, selIdx: local.selectedWeightIdx },
-      { id: 'sleep', lbl: 'Spánek', sub: 'Spánek (hodiny, cíl 7,5 h)', pts: sleepPts, selIdx: local.selectedSleepIdx }
-    ];
-    const availWellnessTabs = wellnessTabs.filter(function (t) { return t.pts.length > 0; });
-    let activeWellnessTab = availWellnessTabs.find(function (t) { return t.id === local.wellnessMetric; }) || availWellnessTabs[0] || wellnessTabs[0];
-    if (activeWellnessTab && activeWellnessTab.id !== local.wellnessMetric && availWellnessTabs.length > 0) {
-      local.wellnessMetric = activeWellnessTab.id;
-    }
-
-    html +=
-      '<div class="card">' +
-        '<div class="row-between" style="margin-bottom:8px;gap:8px">' +
-          '<h3 class="card-title">Wellness trend — 28 dní</h3>' +
-          '<span class="small muted tabular">' + last28Wellness.length + ' dnů</span>' +
-        '</div>' +
-        (availWellnessTabs.length > 0
-          ? '<div class="row-wrap" style="margin-bottom:8px;gap:5px">' +
-              availWellnessTabs.map(function (t) {
-                return '<button type="button" class="chip ' + (activeWellnessTab.id === t.id ? 'active-gold' : '') + '" style="font-size:12px" data-wmetric="' + t.id + '">' + t.lbl + '</button>';
-              }).join('') +
-            '</div>' +
-            '<div class="small muted" style="font-weight:700;margin-bottom:2px">' + TOS.esc(activeWellnessTab.sub) + '</div>' +
-            buildWellnessMiniSVG(activeWellnessTab.pts, activeWellnessTab.id, activeWellnessTab.selIdx)
-          : '<div class="muted small" style="padding:10px 0;text-align:center">Za posledních 28 dní zatím nejsou data z Intervals.icu.</div>') +
       '</div>';
 
     // 2. Týdenní tonáž a týdenní frekvence (posledních 8 týdnů)
@@ -1821,41 +1600,6 @@
         renderAnalytics(container);
       });
     }
-
-    container.querySelectorAll('[data-hrv-pt]').forEach(function (pt) {
-      pt.addEventListener('click', function () {
-        local.selectedHrvIdx = parseInt(pt.dataset.hrvPt, 10);
-        renderAnalytics(container);
-      });
-    });
-
-    container.querySelectorAll('[data-tsb-pt]').forEach(function (pt) {
-      pt.addEventListener('click', function () {
-        local.selectedTsbIdx = parseInt(pt.dataset.tsbPt, 10);
-        renderAnalytics(container);
-      });
-    });
-
-    container.querySelectorAll('[data-wt-pt]').forEach(function (pt) {
-      pt.addEventListener('click', function () {
-        local.selectedWeightIdx = parseInt(pt.dataset.wtPt, 10);
-        renderAnalytics(container);
-      });
-    });
-
-    container.querySelectorAll('[data-slp-pt]').forEach(function (pt) {
-      pt.addEventListener('click', function () {
-        local.selectedSleepIdx = parseInt(pt.dataset.slpPt, 10);
-        renderAnalytics(container);
-      });
-    });
-
-    container.querySelectorAll('[data-wmetric]').forEach(function (btn) {
-      btn.addEventListener('click', function () {
-        local.wellnessMetric = btn.dataset.wmetric;
-        renderAnalytics(container);
-      });
-    });
 
     const toggleAllHist = container.querySelector('#btn-toggle-all-hist');
     if (toggleAllHist) {
@@ -2604,6 +2348,13 @@
           '<button type="button" id="set-export" class="btn btn-sm">Exportovat JSON</button>' +
           '<label class="btn btn-sm" style="cursor:pointer">Importovat JSON<input id="set-import" type="file" accept="application/json" style="display:none"></label>' +
         '</div>' +
+        (local.pendingImport
+          ? '<div class="setup-box" style="margin-bottom:8px;border-color:rgba(239,68,68,0.5);background:rgba(239,68,68,0.08)">' +
+              '<div class="small" style="margin-bottom:6px">Nahradí lokální data a vymaže nevyřízenou frontu:</div>' +
+              '<button type="button" id="set-import-confirm" class="btn btn-sm btn-danger-armed btn-block" style="min-height:36px;margin-bottom:6px">Klikni znovu pro potvrzení importu (' + TOS.esc(local.pendingImport.fileName) + ')</button>' +
+              '<button type="button" id="set-import-cancel" class="btn btn-sm btn-ghost btn-block" style="min-height:36px">Zrušit</button>' +
+            '</div>'
+          : '') +
         (outbox.length > 0
           ? '<details style="margin-bottom:8px"' + (outbox.some(function (it) { return !!(it && it._lastError); }) ? ' open' : '') + '><summary>Detail čekající fronty (' + outbox.length + ')</summary>' +
             '<div style="margin-top:6px">' +
@@ -2706,6 +2457,30 @@
       TOS.toast('Záloha stažena (bez API tokenu)');
     });
 
+    function armDangerButton(btn, armedText, origText, timeoutMs, onConfirm) {
+      let armTimer = null;
+      btn.addEventListener('click', function () {
+        if (btn.dataset.armed === '1') {
+          if (armTimer) { clearTimeout(armTimer); armTimer = null; }
+          delete btn.dataset.armed;
+          btn.classList.remove('btn-danger-armed');
+          btn.textContent = origText;
+          onConfirm();
+          return;
+        }
+        btn.dataset.armed = '1';
+        btn.classList.add('btn-danger-armed');
+        btn.textContent = armedText;
+        armTimer = setTimeout(function () {
+          armTimer = null;
+          if (!btn.isConnected) return;
+          delete btn.dataset.armed;
+          btn.classList.remove('btn-danger-armed');
+          btn.textContent = origText;
+        }, timeoutMs);
+      });
+    }
+
     container.querySelector('#set-import').addEventListener('change', function (e) {
       const file = e.target.files && e.target.files[0];
       if (!file) return;
@@ -2714,26 +2489,15 @@
         try {
           const parsed = JSON.parse(String(reader.result));
           if (!parsed || !parsed.data || !parsed.settings) throw new Error('Neplatný formát zálohy');
-          if (!confirm('Obnovení zálohy nahradí lokální data v aplikaci a vymaže nevyřízenou frontu. Pokračovat?')) {
-            return;
-          }
-          const prevTab = TOS.state.ui.activeTab;
-          const prevToken = TOS.state.settings.apiToken;
-          const prevUrl = TOS.state.settings.apiUrl;
-          if (typeof TOS.cancelPendingUndoDeletes === 'function') TOS.cancelPendingUndoDeletes();
-          TOS._mutationSeq++;
-          TOS.state = TOS.normalizeState(parsed);
-          if (!TOS.state.settings.apiToken && prevToken) TOS.state.settings.apiToken = prevToken;
-          if (!TOS.state.settings.apiUrl && prevUrl) TOS.state.settings.apiUrl = prevUrl;
-          TOS.state.outbox = [];
-          TOS.state.ui.syncStatus = 'online';
-          TOS.state.ui.activeTab = prevTab || 'settings';
-          const pauseUntil = Date.now() + 10 * 60 * 1000;
-          TOS.state.ui.pauseAutoPullUntil = pauseUntil;
-          TOS._pauseAutoPullUntil = pauseUntil;
-          TOS.save();
-          TOS.renderAll();
-          TOS.toast('Záloha bezpečně obnovena (auto-sync pozastaven na 10 min)', 4500);
+          if (local.pendingImportTimer) { clearTimeout(local.pendingImportTimer); local.pendingImportTimer = null; }
+          local.pendingImport = { parsed: parsed, fileName: file.name };
+          local.pendingImportTimer = setTimeout(function () {
+            local.pendingImportTimer = null;
+            if (!local.pendingImport) return;
+            local.pendingImport = null;
+            if (TOS.state.ui.activeTab === 'settings') renderSettings(container);
+          }, 6000);
+          renderSettings(container);
         } catch (err) {
           TOS.toast('Chyba importu: ' + err.message, 3500);
         } finally {
@@ -2742,6 +2506,42 @@
       };
       reader.readAsText(file);
     });
+
+    const importCancelBtn = container.querySelector('#set-import-cancel');
+    if (importCancelBtn) {
+      importCancelBtn.addEventListener('click', function () {
+        if (local.pendingImportTimer) { clearTimeout(local.pendingImportTimer); local.pendingImportTimer = null; }
+        local.pendingImport = null;
+        renderSettings(container);
+      });
+    }
+
+    const importConfirmBtn = container.querySelector('#set-import-confirm');
+    if (importConfirmBtn) {
+      importConfirmBtn.addEventListener('click', function () {
+        const pending = local.pendingImport;
+        if (local.pendingImportTimer) { clearTimeout(local.pendingImportTimer); local.pendingImportTimer = null; }
+        local.pendingImport = null;
+        if (!pending || !pending.parsed) return;
+        const prevTab = TOS.state.ui.activeTab;
+        const prevToken = TOS.state.settings.apiToken;
+        const prevUrl = TOS.state.settings.apiUrl;
+        if (typeof TOS.cancelPendingUndoDeletes === 'function') TOS.cancelPendingUndoDeletes();
+        TOS._mutationSeq++;
+        TOS.state = TOS.normalizeState(pending.parsed);
+        if (!TOS.state.settings.apiToken && prevToken) TOS.state.settings.apiToken = prevToken;
+        if (!TOS.state.settings.apiUrl && prevUrl) TOS.state.settings.apiUrl = prevUrl;
+        TOS.state.outbox = [];
+        TOS.state.ui.syncStatus = 'online';
+        TOS.state.ui.activeTab = prevTab || 'settings';
+        const pauseUntil = Date.now() + 10 * 60 * 1000;
+        TOS.state.ui.pauseAutoPullUntil = pauseUntil;
+        TOS._pauseAutoPullUntil = pauseUntil;
+        TOS.save();
+        TOS.renderAll();
+        TOS.toast('Záloha bezpečně obnovena (auto-sync pozastaven na 10 min)', 4500);
+      });
+    }
 
     container.querySelectorAll('[data-drop-outbox]').forEach(function (btn) {
       btn.addEventListener('click', function () {
@@ -2768,33 +2568,52 @@
 
     const clearOutBtn = container.querySelector('#set-clear-outbox');
     if (clearOutBtn) {
-      clearOutBtn.addEventListener('click', function () {
-        const curLen = TOS.state.outbox.length;
-        if (confirm('Opravdu zahodit neodeslanou frontu (' + curLen + ' položek)?')) {
-          TOS.state.outbox = [];
-          TOS.state.ui.syncStatus = 'online';
-          TOS.save({ uiOnly: true });
-          renderSettings(container);
-          TOS.toast('Fronta vymazána');
-        }
+      const curLen = TOS.state.outbox.length;
+      armDangerButton(clearOutBtn, 'Klikni znovu pro potvrzení (' + curLen + ')', clearOutBtn.textContent, 4000, function () {
+        TOS.state.outbox = [];
+        TOS.state.ui.syncStatus = 'online';
+        TOS.save({ uiOnly: true });
+        renderSettings(container);
+        TOS.toast('Fronta vymazána');
       });
     }
 
-    container.querySelector('#set-reset-cache').addEventListener('click', async function () {
-      if (!navigator.onLine) {
-        TOS.toast('Jsi offline — nelze obnovit data ze Sheetu.', 3200);
-        return;
-      }
-      if (TOS.state.outbox.length > 0) {
-        TOS.toast('Nejdřív odešli nebo smaž čekající frontu.', 3200);
-        return;
-      }
-      if (!confirm('Stáhnout kompletně čerstvá data z Google Sheetu a nahradit lokální cache?')) return;
-      const res = await TOS.pullFromServer(false);
-      if (res && res.ok) {
-        renderSettings(container);
-      }
-    });
+    const resetCacheBtn = container.querySelector('#set-reset-cache');
+    if (resetCacheBtn) {
+      let rcArmTimer = null;
+      const rcOrigText = resetCacheBtn.textContent;
+      resetCacheBtn.addEventListener('click', async function () {
+        if (!navigator.onLine) {
+          TOS.toast('Jsi offline — nelze obnovit data ze Sheetu.', 3200);
+          return;
+        }
+        if (TOS.state.outbox.length > 0) {
+          TOS.toast('Nejdřív odešli nebo smaž čekající frontu.', 3200);
+          return;
+        }
+        if (resetCacheBtn.dataset.armed === '1') {
+          if (rcArmTimer) { clearTimeout(rcArmTimer); rcArmTimer = null; }
+          delete resetCacheBtn.dataset.armed;
+          resetCacheBtn.classList.remove('btn-danger-armed');
+          resetCacheBtn.textContent = rcOrigText;
+          const res = await TOS.pullFromServer(false);
+          if (res && res.ok) {
+            renderSettings(container);
+          }
+          return;
+        }
+        resetCacheBtn.dataset.armed = '1';
+        resetCacheBtn.classList.add('btn-danger-armed');
+        resetCacheBtn.textContent = 'Klikni znovu pro potvrzení';
+        rcArmTimer = setTimeout(function () {
+          rcArmTimer = null;
+          if (!resetCacheBtn.isConnected) return;
+          delete resetCacheBtn.dataset.armed;
+          resetCacheBtn.classList.remove('btn-danger-armed');
+          resetCacheBtn.textContent = rcOrigText;
+        }, 4000);
+      });
+    }
   }
 
   function renderCalendarTab(container) {
@@ -2857,10 +2676,21 @@
             return a.date === iso && String(a.type || '').toLowerCase().indexOf('big3') !== -1;
           });
         if (done) {
-          if (confirm('Zrušit McGill Big 3 pro ' + TOS.formatDateCZ(iso) + '?')) {
-            TOS.deleteActivity('', iso, 'big3');
-            TOS.toast('Big 3 zrušeno');
-          }
+          TOS.deleteActivity('', iso, 'big3');
+          TOS.toast('Big 3 zrušeno (' + TOS.formatDateShortCZ(iso) + ')', 4500, {
+            label: 'Zpět',
+            onClick: function () {
+              TOS.logActivity({
+                id: 'big3_' + iso,
+                date: iso,
+                type: 'big3',
+                phase: 'Big3',
+                detail: 'McGill Big 3 (zapsáno z kalendáře)',
+                value: 'hotovo'
+              });
+              TOS.toast('Big 3 obnoveno');
+            }
+          });
         } else {
           TOS.logActivity({
             id: 'big3_' + iso,
