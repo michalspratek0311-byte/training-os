@@ -16,6 +16,7 @@
     vo2Scope: 'f4',           // 'f4' | 'all'
     selectedEfIdx: -1,
     efPhaseFilter: 'z2',      // 'z2' (výchozí) | 'vo2' | 'all'
+    efChartMode: 'ef',        // 'ef' | 'drift'
     efMin30: true,            // výchozí zapnuto (jen >= 30 min)
     endScope: 'plan',         // 'plan' (výchozí F2/F4/F5) | 'all' (vč. Extra)
     endHistOnlyExtra: false,
@@ -73,7 +74,7 @@
   }
 
   function formatYTick(val, range) {
-    if (range < 8) return String(Math.round(val * 10) / 10);
+    if (range < 8) return TOS.fmtCZ(val, 1);
     return String(Math.round(val));
   }
 
@@ -123,6 +124,17 @@
       svg += '<path d="' + d2 + '" fill="none" stroke="' + secondary.stroke + '" stroke-width="' + (secondary.strokeWidth || 2) + '"' +
         (secondary.dashArray ? (' stroke-dasharray="' + secondary.dashArray + '"') : '') +
         (secondary.opacity !== undefined ? (' opacity="' + secondary.opacity + '"') : '') + '/>';
+    }
+
+    // Volitelná vodorovná referenční linie (např. Cíl ≤ 5 % u Drift %)
+    if (cfg.refLine && isFinite(cfg.refLine.value)) {
+      const ry = yAt(cfg.refLine.value);
+      if (ry >= padT - 4 && ry <= H - padB + 4) {
+        svg += '<line x1="' + padL + '" y1="' + ry.toFixed(1) + '" x2="' + (W - padR) + '" y2="' + ry.toFixed(1) + '" stroke="' + (cfg.refLine.stroke || '#f59e0b') + '" stroke-width="1.3" stroke-dasharray="4,3" opacity="0.85"/>';
+        if (cfg.refLine.label) {
+          svg += '<text x="' + (W - padR) + '" y="' + Math.max(padT + 10, ry - 4).toFixed(1) + '" fill="' + (cfg.refLine.stroke || '#f59e0b') + '" font-size="10.5" font-weight="700" text-anchor="end">' + TOS.esc(cfg.refLine.label) + '</text>';
+        }
+      }
     }
 
     // Primární křivka
@@ -237,10 +249,10 @@
           '<span><strong>' + TOS.formatDateCZ(selPt.date) + '</strong> • ' + TOS.esc(selPt.perfText) + '</span>' +
           '<span>' +
             (isTime
-              ? ('<strong>' + selPt.reps + ' s</strong>' + (selPt.weight > 0 ? (' (+' + selPt.weight + ' kg)') : ''))
+              ? ('<strong>' + selPt.reps + '\u00A0s</strong>' + (selPt.weight > 0 ? (' (+' + TOS.fmtCZ(selPt.weight, 2) + '\u00A0kg)') : ''))
               : (isPureBW
-                ? ('<strong>' + selPt.reps + ' op.</strong>')
-                : ('1RM <strong>' + selPt.e1rm + ' kg</strong>' + (usesBW ? (' (celk. ' + selPt.effectiveWeight + ' kg)') : '')))) +
+                ? ('<strong>' + selPt.reps + '\u00A0op.</strong>')
+                : ('1RM <strong>' + TOS.fmtCZ(selPt.e1rm, 1) + '\u00A0kg</strong>' + (usesBW ? (' (celk. ' + TOS.fmtCZ(selPt.effectiveWeight, 1) + '\u00A0kg)') : '')))) +
             (selPt.isAllTimeBest ? ' <span style="color:var(--gold)">★ PR</span>' : '') +
           '</span>' +
         '</div>'
@@ -286,7 +298,7 @@
       height: 185,
       minV: minV,
       maxV: maxV,
-      formatY: function (val) { return val.toFixed(2); },
+      formatY: function (val) { return TOS.fmtCZ(val, 2, true); },
       guideStroke: '#34d399',
       hitAttr: 'data-ef-pt',
       primary: {
@@ -303,16 +315,129 @@
     let tip = '';
     if (sel) {
       const powerText = sel.npWatts > 0
-        ? ('NP ' + sel.npWatts + ' W' + (sel.avgWatts > 0 && sel.avgWatts !== sel.npWatts ? (' / Avg ' + sel.avgWatts + ' W') : ''))
-        : ('Avg ' + sel.avgWatts + ' W');
-      const driftText = sel.decouplingPct !== null ? (' • Drift ' + sel.decouplingPct.toFixed(1) + ' %') : '';
+        ? ('NP\u00A0' + sel.npWatts + '\u00A0W' + (sel.avgWatts > 0 && sel.avgWatts !== sel.npWatts ? (' / Avg\u00A0' + sel.avgWatts + '\u00A0W') : ''))
+        : ('Avg\u00A0' + sel.avgWatts + '\u00A0W');
+      const driftText = sel.decouplingPct !== null ? (' • Drift\u00A0' + TOS.fmtCZ(sel.decouplingPct, 1, true) + '\u00A0%') : '';
       tip = '<div class="chart-tooltip tabular">' +
         '<span><strong>' + TOS.formatDateCZ(sel.date) + '</strong> • ' + TOS.esc(sel.detail || sel.type) + '</span>' +
-        '<span><strong>EF ' + sel.efVal.toFixed(2) + '</strong> • ' + TOS.esc(powerText) + ' • ' + sel.avgHr + ' bpm' + TOS.esc(driftText) + '</span>' +
+        '<span><strong>EF\u00A0' + TOS.fmtCZ(sel.efVal, 2, true) + '</strong> • ' + TOS.esc(powerText) + ' • ' + sel.avgHr + '\u00A0bpm' + TOS.esc(driftText) + '</span>' +
       '</div>';
     }
 
     return '<div class="chart-wrap">' + svg + '</div>' + tip;
+  }
+
+  /* ==================== INTERAKTIVNÍ SVG GRAF AEROBNÍHO DECOUPLINGU (DRIFT %) ==================== */
+
+  function buildDriftSVG(points, selectedIdx) {
+    if (!points.length) {
+      return '<div class="setup-box" style="margin:8px 0 2px;text-align:center">' +
+        'Pro zvolený filtr zatím nejsou žádné aktivity s naměřeným aerobním driftem (Pa:Hr %).' +
+      '</div>';
+    }
+
+    const activeIdx = (selectedIdx >= 0 && selectedIdx < points.length) ? selectedIdx : (points.length - 1);
+    const vals = points.map(function (p) { return p.decouplingPct; });
+    let minV = Math.min(0, Math.min.apply(null, vals));
+    let maxV = Math.max(6, Math.max.apply(null, vals));
+    const pad = Math.max(0.8, (maxV - minV) * 0.14);
+    minV = Math.floor((minV - (minV < 0 ? pad * 0.5 : 0)) * 2) / 2;
+    maxV = Math.ceil((maxV + pad) * 2) / 2;
+    if (maxV - minV < 2) maxV = minV + 2;
+
+    const driftDotColor = function (d) {
+      return d <= 5 ? '#10b981' : (d <= 8 ? '#f59e0b' : '#ef4444');
+    };
+
+    const svg = buildLineChartSVG({
+      points: points,
+      activeIdx: activeIdx,
+      width: 420,
+      height: 185,
+      minV: minV,
+      maxV: maxV,
+      formatY: function (val) { return TOS.fmtCZ(val, 1) + ' %'; },
+      guideStroke: '#f59e0b',
+      hitAttr: 'data-ef-pt',
+      refLine: {
+        value: 5,
+        stroke: '#10b981',
+        label: 'Cíl ≤ 5 %'
+      },
+      primary: {
+        getVal: function (p) { return p.decouplingPct; },
+        stroke: '#60a5fa',
+        strokeWidth: 2.3,
+        getDotFill: function (p) { return driftDotColor(p.decouplingPct); },
+        getDotRadius: function (p, isSel) { return isSel ? '6' : '4.2'; },
+        getDotStrokeWidth: function () { return '1.8'; }
+      }
+    });
+
+    const sel = points[activeIdx];
+    let tip = '';
+    if (sel) {
+      const powerText = sel.npWatts > 0
+        ? ('NP\u00A0' + sel.npWatts + '\u00A0W')
+        : (sel.avgWatts > 0 ? ('Avg\u00A0' + sel.avgWatts + '\u00A0W') : '');
+      const efText = sel.efVal > 0 ? (' • EF\u00A0' + TOS.fmtCZ(sel.efVal, 2, true)) : '';
+      const hrText = sel.avgHr > 0 ? (' • ' + sel.avgHr + '\u00A0bpm') : '';
+      const dCol = driftDotColor(sel.decouplingPct);
+      tip = '<div class="chart-tooltip tabular">' +
+        '<span><strong>' + TOS.formatDateCZ(sel.date) + '</strong> • ' + TOS.esc(sel.detail || sel.type) + '</span>' +
+        '<span><strong style="color:' + dCol + '">Drift\u00A0' + TOS.fmtCZ(sel.decouplingPct, 1, true) + '\u00A0%</strong>' + (powerText ? (' • ' + TOS.esc(powerText)) : '') + hrText + efText + '</span>' +
+      '</div>';
+    }
+
+    return '<div class="chart-wrap">' + svg + '</div>' + tip;
+  }
+
+  function renderEnduranceHistoryItemMetrics(a) {
+    const ftp = Math.max(0, TOS.toNum(TOS.state.settings && TOS.state.settings.ftp));
+    const facts = [];
+    if (a.durationMin > 0) facts.push(a.durationMin + '\u00A0min');
+    if (a.avgWatts > 0 && a.npWatts > 0 && a.npWatts !== a.avgWatts) {
+      facts.push(a.avgWatts + '\u00A0W (NP\u00A0' + a.npWatts + '\u00A0W)');
+    } else if (a.avgWatts > 0) {
+      facts.push(a.avgWatts + '\u00A0W');
+    } else if (a.npWatts > 0) {
+      facts.push('NP\u00A0' + a.npWatts + '\u00A0W');
+    }
+    if (a.avgHr > 0) facts.push(a.avgHr + '\u00A0bpm');
+    const pForIf = a.npWatts > 0 ? a.npWatts : a.avgWatts;
+    if (pForIf > 0 && ftp > 0) {
+      facts.push('IF\u00A0' + Math.round((pForIf / ftp) * 100) + '\u00A0%');
+    } else if (a.avgCadence > 0 && pForIf <= 0) {
+      facts.push(a.avgCadence + (a.sportCode === 'run' ? '\u00A0SPM' : '\u00A0RPM'));
+    }
+
+    const pills = [];
+    if (a.ef > 0) pills.push('<span class="badge badge-green tabular">EF\u00A0' + TOS.fmtCZ(a.ef, 2, true) + '</span>');
+    if (a.decouplingPct !== null) {
+      const cls = a.decouplingPct <= 5 ? 'badge-green' : (a.decouplingPct <= 8 ? 'badge-gold' : 'badge-red');
+      pills.push('<span class="badge ' + cls + ' tabular">Drift\u00A0' + TOS.fmtCZ(a.decouplingPct, 1, true) + '\u00A0%</span>');
+    }
+    const isIntense = String(a.phase || '').toUpperCase() === 'F4' || a.z5Min >= 2;
+    if (a.z5Min > 0 && (isIntense || a.z5Min >= 1)) {
+      const z5Cls = (a.z5Min >= 10 && a.z5Min <= 16)
+        ? 'badge-green'
+        : (a.z5Min < 10 ? 'badge-gold' : (a.z5Min > 20 ? 'badge-red' : 'badge-blue'));
+      pills.push('<span class="badge ' + z5Cls + ' tabular">Z5+\u00A0' + TOS.fmtCZ(a.z5Min, 1, true) + '\u00A0min</span>');
+    }
+    if (isIntense && a.hrrc > 0) {
+      pills.push('<span class="badge badge-purple tabular">HRRc\u00A0' + a.hrrc + '\u00A0bpm</span>');
+    }
+
+    let out = '';
+    if (facts.length) {
+      out += '<div class="end-hist-facts small muted tabular">' + TOS.esc(facts.join(' • ')) + '</div>';
+    } else if (a.value) {
+      out += '<div class="end-hist-facts small muted tabular">' + TOS.esc(a.value) + '</div>';
+    }
+    if (pills.length) {
+      out += '<div class="row-wrap">' + pills.join('') + '</div>';
+    }
+    return out;
   }
 
   /* ==================== PODZÁLOŽKY PROGRESU ==================== */
@@ -325,10 +450,14 @@
     scoredLogs.forEach(function (l) {
       const k = l.machineKey || l.exerciseName;
       if (!byKey[k]) {
-        byKey[k] = { key: k, muscle: l.muscle || 'Ostatní', split: l.split || '', count: 0, logs: [] };
+        byKey[k] = { key: k, muscle: l.muscle || 'Ostatní', split: l.split || '', count: 0, daySet: new Set(), dayCount: 0, logs: [] };
       }
       byKey[k].count++;
+      if (l.date) byKey[k].daySet.add(l.date);
       byKey[k].logs.push(l);
+    });
+    Object.keys(byKey).forEach(function (k) {
+      byKey[k].dayCount = byKey[k].daySet.size;
     });
 
     const keys = Object.values(byKey).sort(function (a, b) {
@@ -342,7 +471,7 @@
     }
 
     if (!local.selectedMachineKey || !byKey[local.selectedMachineKey]) {
-      const bestDefault = keys.slice().sort(function (a, b) { return b.count - a.count; })[0];
+      const bestDefault = keys.slice().sort(function (a, b) { return (b.dayCount - a.dayCount) || (b.count - a.count); })[0];
       local.selectedMachineKey = bestDefault ? bestDefault.key : keys[0].key;
       local.selectedChartIdx = -1;
       local.showAllStrengthHist = false;
@@ -387,8 +516,8 @@
       : 0;
     const spanDays = displaySeries.length > 1 ? Math.max(1, TOS.daysBetween(first.date, latest.date) || 1) : 0;
     const monthlyTrend = spanDays >= 14 ? Math.round((delta / spanDays) * 30 * 10) / 10 : null;
-    const deltaUnit = hasTimeWeight ? ' b.' : (isTime ? ' s' : (isPureBW ? ' op.' : ' kg'));
-    const trendUnit = hasTimeWeight ? ' b./m' : (isTime ? ' s/m' : (isPureBW ? ' op./m' : ' kg/m'));
+    const deltaUnit = hasTimeWeight ? '\u00A0b.' : (isTime ? '\u00A0s' : (isPureBW ? '\u00A0op.' : '\u00A0kg'));
+    const trendUnit = hasTimeWeight ? 'b./měs.' : (isTime ? 's/měs.' : (isPureBW ? 'op./měs.' : 'kg/měs.'));
 
     keys.forEach(function (k) {
       k.lastDate = k.logs.length ? String(k.logs[k.logs.length - 1].date || '') : '';
@@ -402,7 +531,7 @@
       }).forEach(function (k) {
         const dtStr = k.lastDate ? (' • ' + TOS.formatDateShortCZ(k.lastDate)) : '';
         optionsHtml += '<option value="' + TOS.esc(k.key) + '" ' + (k.key === local.selectedMachineKey ? 'selected' : '') + '>' +
-          TOS.esc(k.key) + ' (' + k.count + '×' + dtStr + ')</option>';
+          TOS.esc(k.key) + ' (' + k.dayCount + '×' + dtStr + ')</option>';
       });
     } else {
       const musclesOrder = {};
@@ -414,7 +543,7 @@
         optionsHtml += '<optgroup label="' + TOS.esc(m) + '">';
         musclesOrder[m].forEach(function (k) {
           optionsHtml += '<option value="' + TOS.esc(k.key) + '" ' + (k.key === local.selectedMachineKey ? 'selected' : '') + '>' +
-            TOS.esc(k.key) + ' (' + k.count + '×)</option>';
+            TOS.esc(k.key) + ' (' + k.dayCount + '×)</option>';
         });
         optionsHtml += '</optgroup>';
       });
@@ -439,9 +568,9 @@
           '<select id="an-machine-sel" class="select">' + optionsHtml + '</select>' +
         '</div>' +
         '<div class="grid-3" style="margin-bottom:10px">' +
-          '<div class="stat-box"><div class="stat-val">' + (isTime ? (latest.reps + ' s' + (latest.weight > 0 ? (' +' + latest.weight + 'kg') : '')) : (isPureBW ? (latest.reps + ' op.') : (latest.e1rm + ' kg'))) + '</div><div class="stat-lbl">Poslední ' + (isTime ? 'výdrž' : (isPureBW ? 'výkon' : '1RM')) + '</div></div>' +
-          '<div class="stat-box"><div class="stat-val" style="color:var(--gold)">' + (isTime ? (best.reps + ' s' + (best.weight > 0 ? (' +' + best.weight + 'kg') : '')) : (isPureBW ? (best.reps + ' op.') : (best.e1rm + ' kg'))) + '</div><div class="stat-lbl">Absolutní PR</div></div>' +
-          '<div class="stat-box"><div class="stat-val" style="color:' + (delta >= 0 ? 'var(--green)' : 'var(--red)') + '">' + (delta >= 0 ? '+' : '') + delta + deltaUnit + '</div><div class="stat-lbl" style="white-space:nowrap">' + (monthlyTrend !== null ? ('Trend\u00A0' + (monthlyTrend >= 0 ? '+' : '') + monthlyTrend + '\u00A0' + trendUnit.trim()) : 'Změna v okně') + '</div></div>' +
+          '<div class="stat-box"><div class="stat-val">' + (isTime ? (latest.reps + '\u00A0s' + (latest.weight > 0 ? (' +' + TOS.fmtCZ(latest.weight, 2) + '\u00A0kg') : '')) : (isPureBW ? (latest.reps + '\u00A0op.') : (TOS.fmtCZ(latest.e1rm, 1) + '\u00A0kg'))) + '</div><div class="stat-lbl">Poslední ' + (isTime ? 'výdrž' : (isPureBW ? 'výkon' : '1RM')) + '</div></div>' +
+          '<div class="stat-box"><div class="stat-val" style="color:var(--gold)">' + (isTime ? (best.reps + '\u00A0s' + (best.weight > 0 ? (' +' + TOS.fmtCZ(best.weight, 2) + '\u00A0kg') : '')) : (isPureBW ? (best.reps + '\u00A0op.') : (TOS.fmtCZ(best.e1rm, 1) + '\u00A0kg'))) + '</div><div class="stat-lbl">Absolutní PR</div></div>' +
+          '<div class="stat-box"><div class="stat-val" style="color:' + (delta >= 0 ? 'var(--green)' : 'var(--red)') + '">' + (delta >= 0 ? '+' : '') + TOS.fmtCZ(delta, 1) + deltaUnit + '</div><div class="stat-lbl" style="white-space:nowrap">' + (monthlyTrend !== null ? ('Trend\u00A0' + (monthlyTrend >= 0 ? '+' : '') + TOS.fmtCZ(monthlyTrend, 1) + '\u00A0' + trendUnit) : 'Změna v okně') + '</div></div>' +
         '</div>' +
         '<div class="row-wrap" style="margin-bottom:6px">' +
           [{ d: 30, l: '30 dní' }, { d: 90, l: '90 dní' }, { d: 0, l: 'Vše' }].map(function (o) {
@@ -468,7 +597,7 @@
     visibleLogs.forEach(function (l) {
       const rUnit = l.isTime ? ' s' : ' op.';
       const wArrow = l.weightUp
-        ? ('<span class="prog-arrow prog-weight" title="Minule ' + (l.prevWeight !== null ? (l.prevWeight + ' kg') : '—') + '">↑ +' + l.deltaWeight + ' kg</span>')
+        ? ('<span class="prog-arrow prog-weight" title="Minule ' + (l.prevWeight !== null ? (TOS.fmtCZ(l.prevWeight, 2) + '\u00A0kg') : '—') + '">↑ +' + TOS.fmtCZ(l.deltaWeight, 2) + '\u00A0kg</span>')
         : '';
       const rArrow = l.repsUp
         ? ('<span class="prog-arrow prog-reps" title="Minule ' + (l.prevReps !== null ? (l.prevReps + rUnit) : '—') + '">↑ +' + l.deltaReps + rUnit + '</span>')
@@ -488,7 +617,7 @@
             '</div>' +
             (l.setupNote ? '<div class="small muted" style="margin-top:2px">' + TOS.esc(l.setupNote) + '</div>' : '') +
           '</div>' +
-          (!l.isTime && !l.isBW ? '<div class="small muted tabular" style="text-align:right;white-space:nowrap;flex-shrink:0">1RM<br><strong>' + l.e1rm + '\u00A0kg</strong></div>' : '') +
+          (!l.isTime && !l.isBW ? '<div class="small muted tabular" style="text-align:right;white-space:nowrap;flex-shrink:0">1RM<br><strong>' + TOS.fmtCZ(l.e1rm, 1) + '\u00A0kg</strong></div>' : '') +
         '</div>';
     });
     if (reversedLogs.length > 15) {
@@ -597,11 +726,28 @@
       : null;
     const driftColor = avgZ2Drift === null ? 'var(--text)' : (avgZ2Drift <= 5 ? 'var(--green)' : (avgZ2Drift <= 8 ? 'var(--gold)' : 'var(--red)'));
 
+    const driftSeries = acts.filter(function (a) {
+      if (a.decouplingPct === null) return false;
+      if (local.efMin30 && a.durationMin < 30) return false;
+      if (local.efPhaseFilter === 'z2' && a.bucket !== 'z2') return false;
+      if (local.efPhaseFilter === 'vo2' && a.bucket !== 'vo2') return false;
+      return true;
+    }).map(function (a) {
+      return Object.assign({}, a, { efVal: TOS.computeActivityEf(a) });
+    });
+    const isDriftChart = local.efChartMode === 'drift';
+
     let html =
       '<div class="card">' +
-        '<div class="row-between" style="margin-bottom:8px">' +
-          '<h3 class="card-title">Aerobní efektivita (EF)</h3>' +
-          '<span class="badge badge-green">NP / HR</span>' +
+        '<div class="row-between" style="margin-bottom:8px;gap:8px;flex-wrap:wrap">' +
+          '<div class="row" style="gap:6px">' +
+            '<h3 class="card-title">' + (isDriftChart ? 'Aerobní decoupling (Drift)' : 'Aerobní efektivita (EF)') + '</h3>' +
+            (!isDriftChart ? '<span class="badge badge-green">NP / HR</span>' : '') +
+          '</div>' +
+          '<div class="seg-mini" role="tablist" aria-label="Přepínač grafu">' +
+            '<button type="button" class="seg-mini-btn' + (!isDriftChart ? ' active' : '') + '" data-ef-mode="ef">EF</button>' +
+            '<button type="button" class="seg-mini-btn' + (isDriftChart ? ' active' : '') + '" data-ef-mode="drift">Drift\u00A0%</button>' +
+          '</div>' +
         '</div>' +
         '<div class="scroll-strip" style="margin-bottom:6px">' +
           [{ id: 'z2', lbl: 'Z2 (F2)' }, { id: 'vo2', lbl: 'VO2max / Tempo (F4)' }, { id: 'all', lbl: 'Vše s watty' }].map(function (f) {
@@ -612,16 +758,16 @@
           '<button type="button" class="chip ' + (local.efMin30 ? 'active-gold' : '') + '" style="font-size:12px" id="btn-ef-min30">' + (local.efMin30 ? '✓ ' : '') + 'Jen ≥ 30 min</button>' +
         '</div>' +
         '<div class="grid-3" style="margin-bottom:8px">' +
-          '<div class="stat-box"><div class="stat-val" style="color:var(--green)">' + (latestEf ? latestEf.toFixed(2) : '—') + '</div><div class="stat-lbl">Poslední EF</div></div>' +
+          '<div class="stat-box"><div class="stat-val" style="color:var(--green)">' + (latestEf ? TOS.fmtCZ(latestEf, 2, true) : '—') + '</div><div class="stat-lbl">Poslední EF</div></div>' +
           '<div class="stat-box">' +
-            '<div class="stat-val">' + (avg30 ? avg30.toFixed(2) : '—') + '</div>' +
+            '<div class="stat-val">' + (avg30 ? TOS.fmtCZ(avg30, 2, true) : '—') + '</div>' +
             '<div class="stat-lbl">Ø 30 dní' +
-              (efTrendPct !== null ? (' <strong style="color:' + (efTrendPct >= 0 ? 'var(--green)' : 'var(--red)') + '">(' + (efTrendPct >= 0 ? '+' : '') + efTrendPct + ' %)</strong>') : '') +
+              (efTrendPct !== null ? (' <strong style="color:' + (efTrendPct >= 0 ? 'var(--green)' : 'var(--red)') + '">(' + (efTrendPct >= 0 ? '+' : '') + TOS.fmtCZ(efTrendPct, 1) + '\u00A0%)</strong>') : '') +
             '</div>' +
           '</div>' +
-          '<div class="stat-box"><div class="stat-val" style="color:' + driftColor + '">' + (avgZ2Drift !== null ? (avgZ2Drift.toFixed(1) + ' %') : '—') + '</div><div class="stat-lbl">Ø Drift Z2 (30d)</div></div>' +
+          '<div class="stat-box"><div class="stat-val" style="color:' + driftColor + '">' + (avgZ2Drift !== null ? (TOS.fmtCZ(avgZ2Drift, 1, true) + '\u00A0%') : '—') + '</div><div class="stat-lbl">Ø Drift Z2 (30d)</div></div>' +
         '</div>' +
-        buildEfSVG(filteredEf, local.selectedEfIdx) +
+        (isDriftChart ? buildDriftSVG(driftSeries, local.selectedEfIdx) : buildEfSVG(filteredEf, local.selectedEfIdx)) +
       '</div>';
 
     // ===== Karta VO2max stimul (F4) — selektivní metriky z Intervals.icu (Z5_Min, Max_HR, HRRc, Avg_Cadence) =====
@@ -647,40 +793,45 @@
         if (z5 > 20) return 'var(--red)';
         return 'var(--accent)';
       };
-      const fmt1CZ = function (v) { return v.toFixed(1).replace('.', ','); };
-
-      const latestVo2 = vo2All[0];
-      const z5Samples = vo2All.filter(function (a) { return a.z5Min > 0; }).slice(0, 5);
+      const fmt1CZ = function (v) { return TOS.fmtCZ(v, 1, true); };
+      const isTestActivity = function (a) {
+        return /\b(ramp|ftp)\s*test\b/i.test(String((a && (a.detail || a.type)) || ''));
+      };
+      const nonTestVo2 = vo2All.filter(function (a) { return !isTestActivity(a); });
+      const latestVo2 = nonTestVo2[0] || vo2All[0];
+      const z5Samples = nonTestVo2.filter(function (a) { return a.z5Min > 0; }).slice(0, 5);
       const avgZ5 = z5Samples.length
         ? TOS.round1(z5Samples.reduce(function (s, a) { return s + a.z5Min; }, 0) / z5Samples.length)
         : 0;
 
       const hrrcValText = latestVo2.hrrc > 0
-        ? (latestVo2.hrrc + ' bpm')
-        : (latestVo2.maxHr > 0 ? (latestVo2.maxHr + ' bpm') : '—');
+        ? (latestVo2.hrrc + '\u00A0bpm')
+        : (latestVo2.maxHr > 0 ? (latestVo2.maxHr + '\u00A0bpm') : '—');
       const hrrcLblText = (latestVo2.hrrc <= 0 && latestVo2.maxHr > 0) ? 'Poslední Max TF' : 'Poslední HRRc';
       const hrrcValStyle = latestVo2.hrrc > 0 ? ' style="color:var(--purple)"' : '';
 
       const vo2RowsHtml = vo2All.slice(0, 8).map(function (a) {
+        const isTest = isTestActivity(a);
         const z5Badge = a.z5Min > 0
-          ? ('<span class="badge ' + z5BadgeClass(a.z5Min) + ' tabular">Z5+ ' + fmt1CZ(a.z5Min) + ' min</span>')
+          ? ('<span class="badge ' + (isTest ? '' : z5BadgeClass(a.z5Min)) + ' tabular">Z5+\u00A0' + fmt1CZ(a.z5Min) + '\u00A0min</span>')
           : '<span class="badge tabular">Z5+ —</span>';
         const metaParts = [];
-        if (a.npWatts > 0) metaParts.push('NP ' + a.npWatts + ' W');
-        else if (a.avgWatts > 0) metaParts.push('Avg ' + a.avgWatts + ' W');
-        else if (a.avgCadence > 0) metaParts.push(a.avgCadence + (a.sportCode === 'run' ? ' SPM' : ' RPM'));
-        if (a.maxHr > 0) metaParts.push('Max ' + a.maxHr + ' bpm');
-        if (a.hrrc > 0) metaParts.push('HRRc ' + a.hrrc);
-        if (!metaParts.length && a.durationMin > 0) metaParts.push(a.durationMin + ' min');
+        if (a.npWatts > 0) metaParts.push('NP\u00A0' + a.npWatts + '\u00A0W');
+        else if (a.avgWatts > 0) metaParts.push('Avg\u00A0' + a.avgWatts + '\u00A0W');
+        else if (a.avgCadence > 0) metaParts.push(a.avgCadence + (a.sportCode === 'run' ? '\u00A0SPM' : '\u00A0RPM'));
+        if (a.maxHr > 0) metaParts.push('Max\u00A0' + a.maxHr + '\u00A0bpm');
+        if (a.hrrc > 0) metaParts.push('HRRc\u00A0' + a.hrrc + '\u00A0bpm');
+        if (!metaParts.length && a.durationMin > 0) metaParts.push(a.durationMin + '\u00A0min');
 
         const barPct = a.z5Min > 0 ? Math.min(100, Math.max(4, Math.round((a.z5Min / 20) * 100))) : 0;
-        const barCol = a.z5Min > 0 ? z5Color(a.z5Min) : 'var(--border)';
+        const barCol = a.z5Min > 0 ? (isTest ? 'var(--text-dim)' : z5Color(a.z5Min)) : 'var(--border)';
 
         return '<div class="vo2-row" data-end-edit="' + TOS.esc(a.id) + '">' +
           '<div class="vo2-row-top">' +
             '<div class="vo2-row-title-wrap">' +
               '<span class="small muted tabular">' + TOS.formatDateShortCZ(a.date) + '</span>' +
               TOS.renderActivityPhaseBadge(a) +
+              (isTest ? '<span class="badge">Test</span>' : '') +
               '<strong class="vo2-row-title">' + TOS.esc(a.detail || a.sport || a.type) + '</strong>' +
             '</div>' +
             z5Badge +
@@ -744,8 +895,8 @@
           '</div>' +
         '</div>' +
         '<div class="grid-3">' +
-          '<div class="stat-box"><div class="stat-val">' + min7 + ' m</div><div class="stat-lbl">Objem 7 dní</div></div>' +
-          '<div class="stat-box"><div class="stat-val">' + Math.round(min30 / 60 * 10) / 10 + ' h</div><div class="stat-lbl">Objem 30 dní</div></div>' +
+          '<div class="stat-box"><div class="stat-val">' + min7 + '\u00A0m</div><div class="stat-lbl">Objem 7 dní</div></div>' +
+          '<div class="stat-box"><div class="stat-val">' + TOS.fmtCZ(min30 / 60, 1) + '\u00A0h</div><div class="stat-lbl">Objem 30 dní</div></div>' +
           '<div class="stat-box"><div class="stat-val">' + vo2_30 + '×</div><div class="stat-lbl">VO2max (30d)</div></div>' +
         '</div>' +
         (showBreakdown30
@@ -765,6 +916,9 @@
     let polLowCount = 0;
     let polMidCount = 0;
     let polHighCount = 0;
+    let polLowMin = 0;
+    let polMidMin = 0;
+    let polHighMin = 0;
     let polLoad28 = 0;
     const wkMap = {};
     volActs.forEach(function (a) {
@@ -778,10 +932,13 @@
           const isMid = !isHigh && a.avgHr > vt1 && a.avgHr <= (vt1 + 15);
           if (isHigh) {
             polHighCount++;
+            polHighMin += dur;
           } else if (isMid) {
             polMidCount++;
+            polMidMin += dur;
           } else {
             polLowCount++;
+            polLowMin += dur;
           }
         }
         if (a.load > 0) polLoad28 += a.load;
@@ -807,16 +964,17 @@
     const maxMins = weeks.reduce(function (m, w) { return Math.max(m, w.mins); }, 1);
     const hasAnyEndWeekData = weeks.some(function (w) { return w.mins > 0; });
     const polTotalCount = polLowCount + polMidCount + polHighCount;
+    const polTotalMin = polLowMin + polMidMin + polHighMin;
     let polLowPct = 0;
     let polMidPct = 0;
     let polHighPct = 0;
-    if (polTotalCount > 0) {
-      const buckets = [
-        { c: polLowCount },
-        { c: polMidCount },
-        { c: polHighCount }
-      ];
-      const rawPcts = buckets.map(function (b) { return b.c > 0 ? Math.round((b.c / polTotalCount) * 100) : 0; });
+    if (polTotalMin > 0 || polTotalCount > 0) {
+      const useMins = polTotalMin > 0;
+      const denom = useMins ? polTotalMin : polTotalCount;
+      const buckets = useMins
+        ? [{ c: polLowMin }, { c: polMidMin }, { c: polHighMin }]
+        : [{ c: polLowCount }, { c: polMidCount }, { c: polHighCount }];
+      const rawPcts = buckets.map(function (b) { return b.c > 0 ? Math.round((b.c / denom) * 100) : 0; });
       const sumP = rawPcts[0] + rawPcts[1] + rawPcts[2];
       if (sumP !== 100) {
         let bestI = 0;
@@ -830,7 +988,11 @@
       polHighPct = rawPcts[2];
     }
 
-    html += '<div class="card"><h3 class="card-title" style="margin-bottom:10px">Týdenní vytrvalostní objem (8 týdnů)</h3>';
+    html += '<div class="card">' +
+      '<div class="row-between" style="margin-bottom:10px;gap:6px;flex-wrap:wrap">' +
+        '<h3 class="card-title">Týdenní vytrvalostní objem (8 týdnů)</h3>' +
+        '<span class="badge badge-green">Cíl: ≥\u00A0120\u00A0min</span>' +
+      '</div>';
     if (polTotalCount > 0) {
       html +=
         '<div class="pol-box">' +
@@ -855,11 +1017,12 @@
     } else {
       weeks.slice().reverse().forEach(function (w) {
         const pct = w.mins > 0 ? Math.max(5, Math.round((w.mins / maxMins) * 100)) : 0;
+        const wkLbl = TOS.formatWeekLabelCZ ? TOS.formatWeekLabelCZ(w.key, today) : w.key;
         html +=
           '<div class="hbar-row">' +
             '<div class="hbar-head">' +
-              '<strong>' + TOS.esc(w.key) + '</strong>' +
-              '<span class="tabular"><strong>' + w.mins + ' min</strong> (' + w.count + '×)' +
+              '<strong>' + TOS.esc(wkLbl) + '</strong>' +
+              '<span class="tabular"><strong>' + w.mins + '\u00A0min</strong> (' + w.count + '×)' +
                 (w.vo2 ? (' • ' + w.vo2 + '× VO2') : '') +
                 (w.load > 0 ? (' • Load ' + Math.round(w.load)) : '') +
               '</span>' +
@@ -897,7 +1060,7 @@
               '<div class="row-wrap">' + TOS.renderActivityPhaseBadge(a) + TOS.renderActivitySportBadge(a) + '<span class="small muted tabular">' + TOS.formatDateCZ(a.date) + '</span><strong>' + TOS.esc(a.detail || a.type) + '</strong></div>' +
               '<span class="small muted">✎</span>' +
             '</div>' +
-            '<div class="row-wrap">' + TOS.renderActivityMetricPills(a) + '</div>' +
+            renderEnduranceHistoryItemMetrics(a) +
             (a.note ? '<div class="small muted">' + TOS.esc(a.note) + '</div>' : '') +
           '</div>';
       });
@@ -965,7 +1128,7 @@
             '<span class="badge ' + badgeLvl(rec.upper.level) + '">' + TOS.esc(rec.upper.label) + '</span>' +
           '</div>' +
           '<div class="stat-box">' +
-            '<div class="small muted">Lower / CNS ' + (rec.lower.source ? ('(' + TOS.esc(rec.lower.source) + ')') : '') + '</div>' +
+            '<div class="small muted">Lower / CNS' + (rec.lower.source ? (' • ' + TOS.esc(rec.lower.source)) : '') + '</div>' +
             '<div style="font-weight:700;margin:2px 0">' + (rec.lower.days !== null ? (TOS.formatDaysAgoCZ(rec.lower.days) + ' (' + TOS.formatDateShortCZ(rec.lower.date) + ')') : '—') + '</div>' +
             '<span class="badge ' + badgeLvl(rec.lower.level) + '">' + TOS.esc(rec.lower.label) + '</span>' +
           '</div>' +
@@ -975,7 +1138,7 @@
           '<div class="stat-box"><div class="stat-val">' + rec.weeklyCounts.lastWeek + '</div><div class="stat-lbl">Minulý týden</div></div>' +
           '<div class="stat-box"><div class="stat-val">' + rec.weeklyCounts.twoWeeksAgo + '</div><div class="stat-lbl">Před 2 týdny</div></div>' +
         '</div>' +
-        (rec.lastSession ? '<div class="small muted" style="margin-top:8px">Poslední silový trénink: <strong>' + TOS.formatDateCZ(rec.lastSession.date) + '</strong> (' + TOS.esc(rec.lastSession.split || '—') + (rec.lastSession.gymName ? (' • ' + TOS.esc(rec.lastSession.gymName)) : '') + ')</div>' : '') +
+        (rec.lastSession ? '<div class="small muted" style="margin-top:8px">Poslední silový trénink: <strong>' + TOS.formatDateCZ(rec.lastSession.date) + '</strong>' + (rec.lastSession.split ? (' • ' + TOS.esc(rec.lastSession.split)) : '') + (rec.lastSession.gymName ? (' • ' + TOS.esc(rec.lastSession.gymName)) : '') + '</div>' : '') +
       '</div>';
 
     // 2. Týdenní tonáž a týdenní frekvence (posledních 8 týdnů)
@@ -1000,17 +1163,22 @@
     const maxTon = weeks.reduce(function (m, w) { return Math.max(m, w.tonnage); }, 1);
     const hasAnyStrWeek = weeks.some(function (w) { return w.sets > 0; });
 
-    html += '<div class="card"><h3 class="card-title" style="margin-bottom:10px">Týdenní tonáž & frekvence (8 týdnů)</h3>';
+    html += '<div class="card">' +
+      '<div class="row-between" style="margin-bottom:10px;gap:6px;flex-wrap:wrap">' +
+        '<h3 class="card-title">Týdenní tonáž & frekvence (8 týdnů)</h3>' +
+        '<span class="badge badge-green">Cíl: ≥\u00A03×/týd.</span>' +
+      '</div>';
     if (!hasAnyStrWeek) {
       html += '<div class="small muted">Zatím bez dat.</div>';
     } else {
       weeks.slice().reverse().forEach(function (w) {
         const pct = w.tonnage > 0 ? Math.max(4, Math.round((w.tonnage / maxTon) * 100)) : 0;
+        const wkLbl = TOS.formatWeekLabelCZ ? TOS.formatWeekLabelCZ(w.key, today) : w.key;
         html +=
           '<div class="hbar-row">' +
             '<div class="hbar-head">' +
-              '<strong>' + TOS.esc(w.key) + '</strong>' +
-              '<span class="tabular">' + Math.round(w.tonnage).toLocaleString('cs-CZ') + ' kg • <strong>' + w.sessions + '×</strong> trénink (' + w.sets + ' sér.)</span>' +
+              '<strong>' + TOS.esc(wkLbl) + '</strong>' +
+              '<span class="tabular">' + Math.round(w.tonnage).toLocaleString('cs-CZ') + '\u00A0kg • <strong>' + w.sessions + '×</strong> trénink (' + w.sets + ' sér.)</span>' +
             '</div>' +
             '<div class="hbar-track"><div class="hbar-fill" style="width:' + pct + '%;background:' + (w.sessions >= 3 ? 'var(--green)' : 'var(--accent)') + '"></div></div>' +
           '</div>';
@@ -1025,6 +1193,9 @@
           return '<button type="button" class="chip ' + (local.statsWindowDays === o.d ? 'active' : '') + '" data-swin="' + o.d + '">' + o.l + '</button>';
         }).join('') +
       '</div>';
+
+    const statsPeriodLbl = local.statsWindowDays === 7 ? '7 dní' : (local.statsWindowDays === 30 ? '30 dní' : 'Vše');
+    const periodBadgeHtml = '<span class="badge stats-period-badge">' + statsPeriodLbl + '</span>';
 
     // 3.0 Anatomická SVG mapa zatížení svalů (s frakčním objemem synergistů a volitelnou vytrvalostí)
     if (window.TOSBodyMap) {
@@ -1042,8 +1213,11 @@
       });
       html +=
         '<div class="card" id="bm-stats-card">' +
-          '<div class="row-between" style="margin-bottom:6px;gap:8px">' +
-            '<h3 class="card-title">Mapa zatížení svalů</h3>' +
+          '<div class="row-between" style="margin-bottom:6px;gap:8px;flex-wrap:wrap">' +
+            '<div class="row" style="gap:6px">' +
+              '<h3 class="card-title">Mapa zatížení svalů</h3>' +
+              periodBadgeHtml +
+            '</div>' +
             '<button type="button" class="chip ' + (local.bodyMapIncludeEndurance ? 'active-gold' : '') + '" style="font-size:12px" id="btn-bm-endurance">' +
               (local.bodyMapIncludeEndurance ? '✓ ' : '') + '+ Vytrvalost' +
             '</button>' +
@@ -1104,7 +1278,10 @@
 
     html +=
       '<div class="card">' +
-        '<h3 class="card-title" style="margin-bottom:10px">Vyváženost tréninku</h3>' +
+        '<div class="row-between" style="margin-bottom:10px;gap:6px">' +
+          '<h3 class="card-title">Vyváženost tréninku</h3>' +
+          periodBadgeHtml +
+        '</div>' +
         renderBalanceRow('Tlaky vs. Tahy (vícekloubové)', 'Tlaky', pushSets, 'Tahy', pullSets) +
         renderBalanceRow('Kvadricepsy vs. Hamstringy', 'Kvadricepsy', quadSets, 'Hamstringy', hamSets) +
         renderBalanceRow('Triceps vs. Biceps', 'Triceps', triSets, 'Biceps', biSets) +
@@ -1168,7 +1345,10 @@
 
     html +=
       '<div class="card">' +
-        '<h3 class="card-title" style="margin-bottom:10px">HIT audit intenzity (RIR)</h3>' +
+        '<div class="row-between" style="margin-bottom:10px;gap:6px">' +
+          '<h3 class="card-title">HIT audit intenzity (RIR)</h3>' +
+          periodBadgeHtml +
+        '</div>' +
         buildRirAuditBlock('Vícekloubové cviky', 'Cíl HIT: RIR 1–2 (ochrana CNS)', compoundLogs, true) +
         buildRirAuditBlock('Izolace & kompenzace', 'Cíl HIT: RIR 0–1', isoLogs, false) +
       '</div>';
@@ -1207,8 +1387,8 @@
         }
         html +=
           '<div class="hbar-row">' +
-            '<div class="hbar-head"><span>' + TOS.esc(z.label) + '</span><span class="tabular"><strong>' + String(strScore).replace('.', ',') + '</strong> ef. sér.' +
-              (endScore > 0 ? (' <span style="color:#fb923c">(+' + String(endScore).replace('.', ',') + ' kardio)</span>') : '') +
+            '<div class="hbar-head"><span>' + TOS.esc(z.label) + '</span><span class="tabular"><strong>' + TOS.fmtCZ(strScore, 1) + '</strong> ef. sér.' +
+              (endScore > 0 ? (' <span style="color:#fb923c">(+' + TOS.fmtCZ(endScore, 1) + ' kardio)</span>') : '') +
               ' <span class="muted">(' + z.directSets + ' přím.)</span></span></div>' +
             '<div class="hbar-track" style="display:flex">' +
               (strPct > 0 ? ('<div class="hbar-fill" style="width:' + strPct + '%;background:' + barColor + (endPct > 0 ? ';border-top-right-radius:0;border-bottom-right-radius:0' : '') + '"></div>') : '') +
@@ -1262,7 +1442,7 @@
               '<div class="small muted tabular">' + TOS.esc(pr.perfText) + ' • ' + TOS.formatDateCZ(pr.date) + '</div>' +
             '</div>' +
             '<div style="text-align:right;flex-shrink:0">' +
-              '<span class="badge badge-gold tabular" style="white-space:nowrap">' + (pr.isTime ? ((pr.weight > 0 ? ('+' + pr.weight + ' kg × ') : '') + pr.reps + ' s') : (pr.isBW ? (pr.reps + ' op.') : ('1RM\u00A0' + pr.e1rm + '\u00A0kg'))) + '</span>' +
+              '<span class="badge badge-gold tabular" style="white-space:nowrap">' + (pr.isTime ? ((pr.weight > 0 ? ('+' + TOS.fmtCZ(pr.weight, 2) + '\u00A0kg × ') : '') + pr.reps + '\u00A0s') : (pr.isBW ? (pr.reps + '\u00A0op.') : ('1RM\u00A0' + TOS.fmtCZ(pr.e1rm, 1) + '\u00A0kg'))) + '</span>' +
             '</div>' +
           '</div>';
       });
@@ -1324,6 +1504,7 @@
     Object.keys(dayInfo).forEach(function (iso) {
       if (dayInfo[iso].big3 && TOS.getISOWeekInfo(iso).key === curWk) wkBig3Count++;
     });
+    const showBig3 = !!(TOS.state.settings && TOS.state.settings.showBig3);
     const wkZ5Color = (wkZ5Min >= 10 && wkZ5Min <= 16) ? 'var(--green)' : (wkZ5Min > 0 ? 'var(--gold)' : 'var(--text-muted)');
 
     let html =
@@ -1332,11 +1513,11 @@
           '<strong class="small">Tento týden (Hybrid Scorecard)</strong>' +
           '<span class="small muted tabular">' + TOS.esc(curWk) + '</span>' +
         '</div>' +
-        '<div class="scorecard-grid tabular">' +
+        '<div class="scorecard-grid' + (showBig3 ? '' : ' scorecard-3') + ' tabular">' +
           '<div class="stat-box"><div class="stat-val" style="color:' + (wkStrengthCount >= 3 ? 'var(--green)' : 'var(--text)') + '">' + wkStrengthCount + '/3</div><div class="stat-lbl">Síla</div></div>' +
-          '<div class="stat-box"><div class="stat-val">' + Math.round(wkZ2Min) + ' m</div><div class="stat-lbl">Zóna 2</div></div>' +
-          '<div class="stat-box"><div class="stat-val" style="color:' + wkZ5Color + '">' + String(wkZ5Min).replace('.', ',') + ' m</div><div class="stat-lbl">VO2 Z5+</div></div>' +
-          '<div class="stat-box"><div class="stat-val" style="color:' + (wkBig3Count >= 5 ? 'var(--green)' : 'var(--text)') + '">' + wkBig3Count + '/7</div><div class="stat-lbl">Big 3</div></div>' +
+          '<div class="stat-box"><div class="stat-val">' + Math.round(wkZ2Min) + '\u00A0m</div><div class="stat-lbl">Zóna 2</div></div>' +
+          '<div class="stat-box"><div class="stat-val" style="color:' + wkZ5Color + '">' + TOS.fmtCZ(wkZ5Min, 1) + '\u00A0m</div><div class="stat-lbl">VO2 Z5+</div></div>' +
+          (showBig3 ? '<div class="stat-box"><div class="stat-val" style="color:' + (wkBig3Count >= 5 ? 'var(--green)' : 'var(--text)') + '">' + wkBig3Count + '/7</div><div class="stat-lbl">Big 3</div></div>' : '') +
         '</div>' +
       '</div>' +
       '<div class="card">' +
@@ -1375,7 +1556,7 @@
           dots.push('<span class="cal-dot" style="background:' + col + '" title="' + TOS.esc(phKey === 'EXTRA' ? 'Extra aktivita' : phKey) + '"></span>');
         });
       }
-      if (info && info.big3) dots.push('<span class="cal-dot" style="background:#a3e635" title="McGill Big 3"></span>');
+      if (showBig3 && info && info.big3) dots.push('<span class="cal-dot" style="background:#a3e635" title="McGill Big 3"></span>');
 
       html +=
         '<button type="button" class="cal-cell ' + (iso === today ? 'today ' : '') + (isSelected ? 'selected' : '') + '" data-cal-day="' + iso + '" style="cursor:pointer">' +
@@ -1392,7 +1573,7 @@
           '<span><span class="cal-dot" style="background:#38bdf8;display:inline-block"></span> F5</span>' +
           '<span><span class="cal-dot" style="background:var(--purple);display:inline-block"></span> F7</span>' +
           '<span><span class="cal-dot" style="background:var(--gold);display:inline-block"></span> Extra</span>' +
-          '<span><span class="cal-dot" style="background:#a3e635;display:inline-block"></span> Big 3</span>' +
+          (showBig3 ? '<span><span class="cal-dot" style="background:#a3e635;display:inline-block"></span> Big 3</span>' : '') +
         '</div>' +
       '</div>';
 
@@ -1404,7 +1585,7 @@
 
     if (sel && sel.big3) {
       html += '<div class="set-row" style="cursor:pointer;border-left:3px solid var(--green)" id="cal-toggle-b3"><strong>McGill Big 3</strong><span class="badge badge-green">Splněno (zrušit)</span></div>';
-    } else if (isPastOrToday) {
+    } else if (showBig3 && isPastOrToday) {
       html += '<button type="button" id="cal-toggle-b3" class="btn btn-sm btn-ghost btn-block" style="margin-bottom:8px">+ Dopsat McGill Big 3 pro tento den</button>';
     }
     if (isPastOrToday) {
@@ -1419,7 +1600,7 @@
         html +=
           '<div class="set-row" style="cursor:pointer;border-left:3px solid ' + (isEx ? 'var(--border)' : 'var(--gold)') + ';flex-direction:column;align-items:stretch;gap:5px" data-cal-edit-act="' + TOS.esc(a.id) + '">' +
             '<div class="row-between"><div class="row-wrap">' + TOS.renderActivityPhaseBadge(a) + TOS.renderActivitySportBadge(a) + '<strong>' + TOS.esc(a.detail || a.type) + '</strong></div><span class="small muted">✎</span></div>' +
-            '<div class="row-wrap">' + TOS.renderActivityMetricPills(a) + '</div>' +
+            renderEnduranceHistoryItemMetrics(a) +
             (a.note ? '<div class="small muted">' + TOS.esc(a.note) + '</div>' : '') +
           '</div>';
       });
@@ -1430,7 +1611,7 @@
         html +=
           '<div class="row-between" style="margin:10px 0 6px;gap:8px">' +
             '<div style="min-width:0">' +
-              '<strong>Silový trénink (' + TOS.esc(splitName) + (gymName ? (' • ' + TOS.esc(gymName)) : '') + ')</strong>' +
+              '<strong>Silový trénink' + (splitName ? (' • ' + TOS.esc(splitName)) : '') + (gymName ? (' • ' + TOS.esc(gymName)) : '') + '</strong>' +
               '<div class="small muted tabular">' + sel.strength.length + ' sér. • ' + Math.round(dayTon).toLocaleString('cs-CZ') + ' kg</div>' +
             '</div>' +
             '<button type="button" class="btn btn-sm btn-primary" data-open-summary="' + TOS.esc(local.calSelectedDate) + '">Souhrn</button>' +
@@ -1441,7 +1622,7 @@
             '<div class="set-row ' + (isTop ? 'top-set' : 'backoff-set') + '" style="cursor:pointer" data-cal-edit-set="' + TOS.esc(s.id) + '">' +
               '<div>' +
                 '<div style="font-weight:600">' + TOS.esc(s.exerciseName) + '</div>' +
-                '<div class="small muted tabular">' + TOS.esc(s.setType) + ' • ' + TOS.esc(s.perfText) + (s.e1rm ? (' • 1RM ' + s.e1rm + ' kg') : '') + '</div>' +
+                '<div class="small muted tabular">' + TOS.esc(s.setType) + ' • ' + TOS.esc(s.perfText) + (s.e1rm ? (' • 1RM ' + TOS.fmtCZ(s.e1rm, 1) + '\u00A0kg') : '') + '</div>' +
               '</div>' +
               '<div class="row">' +
                 (s.isPR ? '<span class="badge badge-gold">PR</span>' : '') +
@@ -1498,6 +1679,8 @@
 
   function renderAnalytics(container) {
     if (local.analyticsSub === 'zones') local.analyticsSub = 'endurance';
+    TOS._activeAnalyticsSub = local.analyticsSub;
+    if (typeof TOS.updateTopbar === 'function') TOS.updateTopbar();
     const prevScrollY = window.scrollY || window.pageYOffset || 0;
     const allLogs = TOS.getEnrichedLogs();
     const tabs = [
@@ -1507,9 +1690,10 @@
       { id: 'pr', lbl: 'Síň slávy (PR)' }
     ];
 
-    let html = '<div class="scroll-strip">' +
+    let html = '<div class="subtab-bar" role="tablist" aria-label="Sekce Progresu">' +
       tabs.map(function (t) {
-        return '<button type="button" class="chip ' + (local.analyticsSub === t.id ? 'active-gold' : '') + '" data-asub="' + t.id + '">' + t.lbl + '</button>';
+        const isAct = local.analyticsSub === t.id;
+        return '<button type="button" role="tab" aria-selected="' + (isAct ? 'true' : 'false') + '" class="subtab-btn' + (isAct ? ' active' : '') + '" data-asub="' + t.id + '">' + t.lbl + '</button>';
       }).join('') +
       '</div>';
 
@@ -1520,7 +1704,7 @@
 
     container.innerHTML = html;
 
-    const activeSubChip = container.querySelector('.scroll-strip .chip.active-gold[data-asub]');
+    const activeSubChip = container.querySelector('.subtab-bar .subtab-btn.active[data-asub]');
     if (activeSubChip) TOS.centerChipHorizontally(activeSubChip);
     if (resetAnalyticsScrollNextRender) {
       resetAnalyticsScrollNextRender = false;
@@ -1580,6 +1764,14 @@
     container.querySelectorAll('[data-ef-pt]').forEach(function (pt) {
       pt.addEventListener('click', function () {
         local.selectedEfIdx = parseInt(pt.dataset.efPt, 10);
+        renderAnalytics(container);
+      });
+    });
+
+    container.querySelectorAll('[data-ef-mode]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        local.efChartMode = btn.dataset.efMode === 'drift' ? 'drift' : 'ef';
+        local.selectedEfIdx = -1;
         renderAnalytics(container);
       });
     });
@@ -2164,6 +2356,8 @@
     const activeExCount = catalog.filter(function (c) { return !c.archived; }).length;
     const splitsCount = TOS.listSplits ? TOS.listSplits().length : 0;
     const sub = local.catalogSub === 'splits' ? 'splits' : 'exercises';
+    TOS._activeCatalogSub = sub;
+    if (typeof TOS.updateTopbar === 'function') TOS.updateTopbar();
 
     const subToggleHtml =
       '<div class="catalog-sub-toggle">' +
@@ -2321,7 +2515,7 @@
         '<div class="grid-3">' +
           '<div class="field"><label>Indoor FTP (W)</label><input id="set-ftp" class="input tabular" type="number" value="' + s.ftp + '"></div>' +
           '<div class="field"><label>MAP (W)</label><input id="set-map" class="input tabular" type="number" value="' + s.map + '"></div>' +
-          '<div class="field"><label>VT1 (t/m)</label><input id="set-vt1" class="input tabular" type="number" value="' + s.vt1 + '"></div>' +
+          '<div class="field"><label>VT1 (bpm)</label><input id="set-vt1" class="input tabular" type="number" value="' + s.vt1 + '"></div>' +
         '</div>' +
         '<div class="grid-3">' +
           '<div class="field"><label>Váha těla (kg)</label><input id="set-bw" class="input tabular" type="number" step="0.5" value="' + TOS.getBodyWeightKg() + '"></div>' +
@@ -2334,9 +2528,13 @@
         '</label>' +
         '<div class="small muted" style="margin-bottom:10px">Váha těla slouží k výpočtu systémové váhy (SW) u dipů/shybů v RAMP/PAPE zahřívání i pro 1RM.</div>' +
         '<div class="row-between" style="margin-bottom:8px">' +
-          '<label class="row small" style="cursor:pointer"><input id="set-sound" type="checkbox" ' + (s.sound ? 'checked' : '') + ' style="width:18px;height:18px"> Zvukové signály</label>' +
-          '<label class="row small" style="cursor:pointer"><input id="set-voice" type="checkbox" ' + (s.voice ? 'checked' : '') + ' style="width:18px;height:18px"> Český hlas</label>' +
+          '<label class="row small" style="cursor:pointer;min-height:36px"><input id="set-sound" type="checkbox" ' + (s.sound ? 'checked' : '') + ' style="width:18px;height:18px"> Zvukové signály</label>' +
+          '<label class="row small" style="cursor:pointer;min-height:36px"><input id="set-voice" type="checkbox" ' + (s.voice ? 'checked' : '') + ' style="width:18px;height:18px"> Český hlas</label>' +
         '</div>' +
+        '<label class="row small" style="margin-bottom:10px;cursor:pointer;min-height:36px">' +
+          '<input id="set-show-big3" type="checkbox" ' + (s.showBig3 ? 'checked' : '') + ' style="width:18px;height:18px">' +
+          '<span>Zobrazovat McGill Big 3 (lokální nastavení)</span>' +
+        '</label>' +
         '<button type="button" id="set-save-cal" class="btn btn-primary btn-block">Uložit nastavení</button>' +
       '</div>';
 
@@ -2423,6 +2621,14 @@
       await TOS.syncAll(false);
       if (TOS.state.ui.activeTab === 'settings') renderSettings(container);
     });
+    const showBig3Cb = container.querySelector('#set-show-big3');
+    if (showBig3Cb) {
+      showBig3Cb.addEventListener('change', function () {
+        TOS.state.settings.showBig3 = showBig3Cb.checked;
+        TOS.save({ uiOnly: true });
+        TOS.toast(showBig3Cb.checked ? 'McGill Big 3 zobrazeno' : 'McGill Big 3 skryto');
+      });
+    }
     const origBwSetting = TOS.getBodyWeightKg();
     container.querySelector('#set-save-cal').addEventListener('click', function () {
       const nextBw = Math.max(35, TOS.round1(TOS.toNum(container.querySelector('#set-bw').value) || 96));

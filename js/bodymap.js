@@ -353,13 +353,18 @@
     if (showChips && heatMap) {
       const chipZids = ['tibialis', 'adductors', 'forearms', 'calves'].filter(function (zid) {
         return !!heatMap[zid];
+      }).sort(function (a, b) {
+        const diff = (heatMap[b].score || 0) - (heatMap[a].score || 0);
+        if (diff !== 0) return diff;
+        return String(heatMap[a].label || a).localeCompare(String(heatMap[b].label || b), 'cs');
       });
       if (chipZids.length) {
         quickChipsHtml = '<div class="bm-quick-chips">' + chipZids.map(function (zid) {
           const z = heatMap[zid];
           const isSel = selectedZone === zid;
+          const scoreStr = (window.TOS && typeof TOS.fmtCZ === 'function') ? TOS.fmtCZ(z.score, 1) : fmtCZ(z.score);
           return '<button type="button" class="bm-zone-chip' + (isSel ? ' bm-active' : '') + '" data-bm-zone="' + zid + '">' +
-            TOS.esc(z.label) + (z.score > 0 ? (' <span class="tabular">' + fmtCZ(z.score) + '</span>') : '') +
+            TOS.esc(z.label) + (z.score > 0 ? (' <span class="tabular">' + scoreStr + '</span>') : '') +
           '</button>';
         }).join('') + '</div>';
       }

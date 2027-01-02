@@ -63,7 +63,7 @@
       '<div id="end-metrics-grid" class="' + (isKomp ? 'field' : (wantsWattsInit ? 'grid-3' : 'grid-2')) + '">' +
         '<div class="field"><label>Délka (min)</label><input id="end-dur" class="input tabular" type="number" min="1" value="' + TOS.esc(durInit) + '"></div>' +
         '<div id="end-w-wrap" class="field" style="' + (!wantsWattsInit ? 'display:none' : '') + '"><label>Prům. výkon (W)</label><input id="end-w" class="input tabular" type="number" min="0" placeholder="např. 165" value="' + TOS.esc(wattsInit) + '"></div>' +
-        '<div id="end-hr-wrap" class="field" style="' + (isKomp ? 'display:none' : '') + '"><label>Prům. tep (t/m)</label><input id="end-hr" class="input tabular" type="number" min="0" placeholder="např. 128" value="' + TOS.esc(hrInit) + '"></div>' +
+        '<div id="end-hr-wrap" class="field" style="' + (isKomp ? 'display:none' : '') + '"><label>Prům. tep (bpm)</label><input id="end-hr" class="input tabular" type="number" min="0" placeholder="např. 128" value="' + TOS.esc(hrInit) + '"></div>' +
       '</div>' +
       '<div id="end-ef-preview" class="small muted tabular" style="margin-bottom:10px;' + (!wantsWattsInit ? 'display:none' : '') + '"></div>' +
       '<div class="field"><label>Poznámka (pocit, drift tepu, terén...)</label><input id="end-note" class="input" value="' + TOS.esc(noteInit) + '" placeholder="Volitelná poznámka..."></div>' +
@@ -117,19 +117,18 @@
         const w = (wantsWatts && wIn) ? TOS.toNum(wIn.value) : 0;
         const hr = TOS.toNum(hrIn.value);
         const vt1Warn = (hr > 0 && hr > TOS.state.settings.vt1 && (curPhase === 'F2' || curPhase === 'F5'))
-          ? '<span style="color:var(--gold);font-weight:700">⚠ Tep nad VT1 (' + TOS.state.settings.vt1 + ' t/m)</span>'
+          ? '<span style="color:var(--gold);font-weight:700">⚠ Tep nad VT1 (' + TOS.state.settings.vt1 + '\u00A0bpm)</span>'
           : '';
         if (wantsWatts && w > 0 && hr > 0) {
           let ef = TOS.round2(w / hr);
           let npNote = '';
-          if (editAct && w === origAvgWatts && hr === origAvgHr && origEf !== null) {
-            ef = origEf;
-            if (origNpWatts > 0) npNote = ' (NP ' + origNpWatts + ' W)';
-          } else if (editAct && w === origAvgWatts && origNpWatts > 0) {
+          if (editAct && w === origAvgWatts && origNpWatts > 0) {
             ef = TOS.round2(origNpWatts / hr);
-            npNote = ' (NP ' + origNpWatts + ' W)';
+            npNote = ' (NP ' + origNpWatts + '\u00A0W)';
+          } else if (editAct && w === origAvgWatts && hr === origAvgHr && origEf !== null) {
+            ef = origEf;
           }
-          efEl.innerHTML = 'Aerobní efektivita (EF): <strong>' + ef + ' W/t/m</strong>' + TOS.esc(npNote) + (vt1Warn ? (' • ' + vt1Warn) : '');
+          efEl.innerHTML = 'Aerobní efektivita (EF): <strong>' + TOS.fmtCZ(ef, 2, true) + '\u00A0W/bpm</strong>' + TOS.esc(npNote) + (vt1Warn ? (' • ' + vt1Warn) : '');
         } else if (vt1Warn) {
           efEl.innerHTML = vt1Warn;
         } else if (wantsWatts) {
@@ -350,7 +349,8 @@
         w = TOS.computeBackoffWeight(refTop.weight, isBwNamed, bw);
       }
       const r = ref ? ref.reps : (isTime ? 45 : 8);
-      const rir = ref && ref.rir !== '' ? String(ref.rir) : (exercise.targetRir && exercise.targetRir.indexOf('0') !== -1 ? '0' : '1');
+      const rirPresc = (slotObj && slotObj.targetRir) || exercise.targetRir || '';
+      const rir = ref && ref.rir !== '' ? String(ref.rir) : (TOS.resolveDefaultTargetRir ? TOS.resolveDefaultTargetRir(rirPresc) : '1');
       return { weight: w, reps: r, rir: rir, note: '' };
     }
 
@@ -369,13 +369,13 @@
     if (lastTop || lastBack || bestPR) {
       html += '<div class="setup-box" style="margin-top:0;margin-bottom:10px">';
       if (lastTop) {
-        html += '<div><strong>Minulý Top Set:</strong> ' + TOS.esc(lastTop.perfText) + (!isTime && lastTop.e1rm ? ' (1RM ' + lastTop.e1rm + ' kg)' : '') + ' • ' + TOS.formatDateShortCZ(lastTop.date) + '</div>';
+        html += '<div><strong>Minulý Top Set:</strong> ' + TOS.esc(lastTop.perfText) + (!isTime && lastTop.e1rm ? ' (1RM ' + TOS.fmtCZ(lastTop.e1rm, 1) + '\u00A0kg)' : '') + ' • ' + TOS.formatDateShortCZ(lastTop.date) + '</div>';
       }
       if (lastBack) {
         html += '<div><strong>Minulý Back-off:</strong> ' + TOS.esc(lastBack.perfText) + ' • ' + TOS.formatDateShortCZ(lastBack.date) + '</div>';
       }
       if (bestPR) {
-        html += '<div style="color:var(--gold)"><strong>PR:</strong> ' + TOS.esc(bestPR.perfText) + (!isTime && bestPR.e1rm ? ' | 1RM ' + bestPR.e1rm + ' kg' : '') + '</div>';
+        html += '<div style="color:var(--gold)"><strong>PR:</strong> ' + TOS.esc(bestPR.perfText) + (!isTime && bestPR.e1rm ? ' | 1RM ' + TOS.fmtCZ(bestPR.e1rm, 1) + '\u00A0kg' : '') + '</div>';
       }
       html += '</div>';
     }
@@ -540,23 +540,23 @@
         const w = Math.max(0, TOS.toNum(wIn.value));
         const r = Math.max(0, TOS.toNum(rIn.value));
         if (isTime) {
-          calcEl.textContent = 'Výdrž: ' + Math.round(r) + ' s' + (w > 0 ? (' • Přídavná zátěž: +' + w + ' kg') : ' • Vlastní váha');
+          calcEl.textContent = 'Výdrž: ' + Math.round(r) + '\u00A0s' + (w > 0 ? (' • Přídavná zátěž: +' + TOS.fmtCZ(w, 2) + '\u00A0kg') : ' • Vlastní váha');
         } else if (isBwNamed && bw > 0 && w > 0) {
           const effW = TOS.round1(bw + w);
-          calcEl.textContent = 'Efektivně (BW ' + bw + ' + ' + w + ' kg = ' + effW + ' kg) • 1RM: ' + TOS.calcE1RM(effW, r) + ' kg';
+          calcEl.textContent = 'Efektivně (BW ' + TOS.fmtCZ(bw, 1) + ' + ' + TOS.fmtCZ(w, 2) + '\u00A0kg = ' + TOS.fmtCZ(effW, 1) + '\u00A0kg) • 1RM: ' + TOS.fmtCZ(TOS.calcE1RM(effW, r), 1) + '\u00A0kg';
         } else if (w <= 0) {
-          calcEl.textContent = 'Vlastní váha × ' + r + ' opakování' + (isBwNamed && bw > 0 ? (' (BW ' + bw + ' kg → 1RM ~' + TOS.calcE1RM(bw, r) + ' kg)') : '');
+          calcEl.textContent = 'Vlastní váha × ' + r + ' opakování' + (isBwNamed && bw > 0 ? (' (BW ' + TOS.fmtCZ(bw, 1) + '\u00A0kg → 1RM ~' + TOS.fmtCZ(TOS.calcE1RM(bw, r), 1) + '\u00A0kg)') : '');
         } else {
-          calcEl.textContent = 'Odhad 1RM: ' + TOS.calcE1RM(w, r) + ' kg  •  Tonáž série: ' + TOS.calcTonnage(w, r) + ' kg';
+          calcEl.textContent = 'Odhad 1RM: ' + TOS.fmtCZ(TOS.calcE1RM(w, r), 1) + '\u00A0kg  •  Tonáž série: ' + TOS.fmtCZ(TOS.calcTonnage(w, r), 2) + '\u00A0kg';
         }
         if (plateEl && !isTime) {
           const p = TOS.calcBarbellPlates(w, 20);
           if (w <= 20) {
-            plateEl.textContent = 'Kotouče / strana (20 kg osa): pouze prázdná osa';
+            plateEl.textContent = 'Kotouče / strana (20\u00A0kg osa): pouze prázdná osa';
           } else {
-            const parts = p.plates.map(function (it) { return it.count + '×' + it.weight + ' kg'; }).join(' + ');
-            plateEl.innerHTML = '<strong>Kotouče / strana (20 kg osa):</strong> ' + (parts || '—') +
-              (p.remainder > 0 ? (' (+ zbytek ' + p.remainder + ' kg)') : '');
+            const parts = p.plates.map(function (it) { return it.count + '×' + TOS.fmtCZ(it.weight, 2) + '\u00A0kg'; }).join(' + ');
+            plateEl.innerHTML = '<strong>Kotouče / strana (20\u00A0kg osa):</strong> ' + (parts || '—') +
+              (p.remainder > 0 ? (' (+ zbytek ' + TOS.fmtCZ(p.remainder, 2) + '\u00A0kg)') : '');
           }
         } else if (plateEl && isTime) {
           plateEl.style.display = 'none';
@@ -859,7 +859,7 @@
               stepBtns[0].dataset.stepW = String(-effStep);
               stepBtns[1].dataset.stepW = String(effStep);
             }
-            TOS.toast(val > 0 ? ('Krok zátěže: ' + String(val).replace('.', ',') + ' kg') : 'Krok zátěže: Auto');
+            TOS.toast(val > 0 ? ('Krok zátěže: ' + TOS.fmtCZ(val, 2) + '\u00A0kg') : 'Krok zátěže: Auto');
           });
         });
       }
@@ -1394,10 +1394,10 @@
           shiftItems.map(function (s) {
             const badges = [];
             if (s.weightUp) {
-              const dStr = String(s.deltaWeight).replace('.', ',');
-              const pStr = String(s.prevWeight).replace('.', ',');
-              const wStr = String(s.weight).replace('.', ',');
-              badges.push('<span class="prog-arrow prog-weight">↑ +' + dStr + ' kg (' + pStr + ' → ' + wStr + ' kg)</span>');
+              const dStr = TOS.fmtCZ(s.deltaWeight, 2);
+              const pStr = TOS.fmtCZ(s.prevWeight, 2);
+              const wStr = TOS.fmtCZ(s.weight, 2);
+              badges.push('<span class="prog-arrow prog-weight">↑ +' + dStr + '\u00A0kg (' + pStr + ' → ' + wStr + '\u00A0kg)</span>');
             }
             if (s.repsUp) {
               const unit = s.isTime ? ' s' : ' op.';
@@ -1439,7 +1439,7 @@
               grp.sets.map(function (s) {
                 const isTop = s.setType === 'Top Set';
                 const unit = s.isTime ? ' s' : ' op.';
-                const wArr = s.weightUp ? ('<span class="prog-arrow prog-weight">↑ +' + String(s.deltaWeight).replace('.', ',') + ' kg</span>') : '';
+                const wArr = s.weightUp ? ('<span class="prog-arrow prog-weight">↑ +' + TOS.fmtCZ(s.deltaWeight, 2) + '\u00A0kg</span>') : '';
                 const rArr = s.repsUp ? ('<span class="prog-arrow prog-reps">↑ +' + s.deltaReps + unit + '</span>') : '';
                 let prBadge = '';
                 if (s.isPR) {
@@ -1457,7 +1457,7 @@
                     '<span>' + TOS.esc(s.perfText) + '</span>' +
                     wArr + rArr + prBadge +
                   '</div>' +
-                  (!s.isTime && s.e1rm > 0 ? '<span class="muted" style="white-space:nowrap;flex-shrink:0">1RM\u00A0' + s.e1rm + '</span>' : '') +
+                  (!s.isTime && s.e1rm > 0 ? '<span class="muted" style="white-space:nowrap;flex-shrink:0">1RM\u00A0' + TOS.fmtCZ(s.e1rm, 1) + '</span>' : '') +
                 '</div>';
               }).join('') +
             '</div>';
@@ -1534,7 +1534,7 @@
         '</div>' +
         '<div style="margin-top:3px" class="tabular">Efektivní série (RIR ≤ 2): <strong>' + effectiveSetsCount + '/' + sessionLogs.length + '</strong>' +
           (avgDeltaE1rmPct !== null
-            ? (' • Prům. Δ 1RM (' + comparedTopCount + ' cv.): <strong style="color:' + (avgDeltaE1rmPct >= 0 ? 'var(--green)' : 'var(--text-muted)') + '">' + (avgDeltaE1rmPct >= 0 ? '+' : '') + String(avgDeltaE1rmPct).replace('.', ',') + ' %</strong>')
+            ? (' • Prům. Δ 1RM (' + comparedTopCount + ' cv.): <strong style="color:' + (avgDeltaE1rmPct >= 0 ? 'var(--green)' : 'var(--text-muted)') + '">' + (avgDeltaE1rmPct >= 0 ? '+' : '') + TOS.fmtCZ(avgDeltaE1rmPct, 1) + '\u00A0%</strong>')
             : ' • <span class="muted">Δ 1RM: první srovnání Top Setů</span>') +
         '</div>' +
       '</div>' +
