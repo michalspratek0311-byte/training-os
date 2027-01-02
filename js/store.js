@@ -433,6 +433,8 @@
         extraExercisesDate: todayISO(),
         completedEarlyCards: {}, // { [cardKey]: number | true } denní cíleně ukončené/přeskočené cviky (timestamp nebo starší boolean)
         completedEarlyDate: todayISO(),
+        finishedPhasesToday: {}, // { [phaseCode]: true } denně potvrzené dokončené fáze
+        finishedPhasesDate: todayISO(),
         dailySplitOverrides: {}, // { [phaseCode]: splitId } jednorázové denní přepnutí splitu
         dailySplitOverridesDate: todayISO(),
         supersetOverrides: {}, // { 'F3:F3_03+F3_04': true | false }
@@ -701,6 +703,9 @@
     if (!normalized.ui.completedEarlyCards || typeof normalized.ui.completedEarlyCards !== 'object') {
       normalized.ui.completedEarlyCards = {};
     }
+    if (!normalized.ui.finishedPhasesToday || typeof normalized.ui.finishedPhasesToday !== 'object') {
+      normalized.ui.finishedPhasesToday = {};
+    }
     if (!normalized.ui.dailySplitOverrides || typeof normalized.ui.dailySplitOverrides !== 'object') {
       normalized.ui.dailySplitOverrides = {};
     }
@@ -770,6 +775,10 @@
     if (normalized.ui.completedEarlyDate !== today) {
       normalized.ui.completedEarlyCards = {};
       normalized.ui.completedEarlyDate = today;
+    }
+    if (normalized.ui.finishedPhasesDate !== today) {
+      normalized.ui.finishedPhasesToday = {};
+      normalized.ui.finishedPhasesDate = today;
     }
     if (normalized.ui.dailySplitOverridesDate !== today) {
       normalized.ui.dailySplitOverrides = {};
@@ -1647,6 +1656,10 @@
         this.state.ui.completedEarlyCards = {};
         this.state.ui.completedEarlyDate = today;
       }
+      if (this.state.ui.finishedPhasesDate !== today) {
+        this.state.ui.finishedPhasesToday = {};
+        this.state.ui.finishedPhasesDate = today;
+      }
       if (this.state.ui.dailySplitOverridesDate !== today) {
         this.state.ui.dailySplitOverrides = {};
         this.state.ui.dailySplitOverridesDate = today;
@@ -1679,6 +1692,30 @@
         this.state.ui.completedEarlyCards[cardKey] = Date.now();
       } else {
         delete this.state.ui.completedEarlyCards[cardKey];
+      }
+      this.save({ uiOnly: true });
+    },
+
+    isPhaseFinishedToday: function (phaseCode) {
+      const ph = String(phaseCode || '').trim().toUpperCase();
+      if (!ph) return false;
+      const ui = this.state && this.state.ui;
+      if (!ui || ui.finishedPhasesDate !== todayISO()) return false;
+      return Boolean(ui.finishedPhasesToday && ui.finishedPhasesToday[ph]);
+    },
+
+    setPhaseFinishedToday: function (phaseCode, flag) {
+      const ph = String(phaseCode || '').trim().toUpperCase();
+      if (!ph) return;
+      const today = todayISO();
+      if (!this.state.ui.finishedPhasesToday || typeof this.state.ui.finishedPhasesToday !== 'object' || this.state.ui.finishedPhasesDate !== today) {
+        this.state.ui.finishedPhasesToday = {};
+      }
+      this.state.ui.finishedPhasesDate = today;
+      if (flag) {
+        this.state.ui.finishedPhasesToday[ph] = true;
+      } else {
+        delete this.state.ui.finishedPhasesToday[ph];
       }
       this.save({ uiOnly: true });
     },
@@ -3454,7 +3491,12 @@
      * Hybridní stav regenerace (Upper vs. Lower/CNS) + týdenní frekvence (bezpečné přes přelom roku!)
      * Zohledňuje silové tréninky, VO2max F4/Z5+ i dlouhé excentrické aktivity (běh, skialp, turistika ≥ 60 min nebo Load ≥ 65).
      */
-    getRecoveryStatus: function () {
+    getRecoveryStatus: function (opts) {
+      const self = this;
+      const o = opts && typeof opts === 'object' ? opts : {};
+      const exclPhase = o.excludeTodayPhase ? String(o.excludeTodayPhase).trim().toUpperCase() : '';
+      const exclSplit = o.excludeTodaySplit ? String(o.excludeTodaySplit).trim().toLowerCase() : '';
+      const exclIsStrength = exclPhase === 'F1' || exclPhase === 'F3' || exclPhase === 'F6';
       const logs = this.getEnrichedLogs();
       const activities = this.state.data.activityLogs || [];
       const today = todayISO();
@@ -3469,6 +3511,16 @@
       logs.forEach(function (l) {
         if (!l.date || l.date > today) return;
         const sp = String(l.split || '');
+        if (!lastAny || l.date >= lastAny.date) lastAny = l;
+        if (l.date === today && (exclSplit || exclIsStrength)) {
+          const spNorm = sp.trim().toLowerCase();
+          const matchBySplit = !!(exclSplit && spNorm && spNorm === exclSplit);
+          const matchByPhase = !!(exclIsStrength && (
+            (spNorm && self.doesLogMatchPhase && self.doesLogMatchPhase(l, exclPhase)) ||
+            (!spNorm && l.slotId && String(l.slotId).toUpperCase().indexOf(exclPhase + '_') === 0)
+          ));
+          if (matchBySplit || matchByPhase) return;
+        }
         if ((sp === 'Upper' || sp.indexOf('Full Body') !== -1) && l.date > lastUpperDate) {
           lastUpperDate = l.date;
         }
@@ -3476,7 +3528,6 @@
           lastLowerDate = l.date;
           lastLowerSource = sp;
         }
-        if (!lastAny || l.date >= lastAny.date) lastAny = l;
       });
 
       activities.forEach(function (a) {
@@ -3546,10 +3597,18 @@
     /**
      * Kontextová připravenost (Nohy vs. Vršek) pro konkrétní fázi F1–F7.
      */
-    getContextualReadinessHint: function (phaseCode) {
+    getContextualReadinessHint: function (phaseCode, opts) {
       const ph = String(phaseCode || '').trim().toUpperCase();
       if (!ph) return null;
-      const rec = this.getRecoveryStatus();
+      const o = opts && typeof opts === 'object' ? opts : {};
+      if (o.isAllDone || this.isPhaseFinishedToday(ph)) return null;
+      const isStrengthPhase = ph === 'F1' || ph === 'F3' || ph === 'F6';
+      const activeSplit = isStrengthPhase
+        ? (o.excludeTodaySplit || (this.getActiveSplitLogName ? this.getActiveSplitLogName(ph) : ''))
+        : '';
+      const rec = isStrengthPhase
+        ? this.getRecoveryStatus({ excludeTodayPhase: ph, excludeTodaySplit: activeSplit })
+        : this.getRecoveryStatus();
       const upper = (rec && rec.upper) || { days: null, source: '' };
       const lower = (rec && rec.lower) || { days: null, source: '' };
       const hasUpper = upper.days !== null && upper.days !== undefined;
@@ -3601,7 +3660,7 @@
         if (hasLower && lower.days <= 1) {
           return {
             level: 'amber',
-            text: 'Nohy zatížené ' + (lower.days === 0 ? 'dnes' : 'včera') + ' — zvaž zkrácený protokol nebo posun F4 o den.'
+            text: 'Nohy zatížené ' + (lower.days === 0 ? 'dnes' : 'včera') + (lower.source ? (' (' + lower.source + ')') : '') + ' — zvaž zkrácený protokol nebo posun F4 o den.'
           };
         }
         if (hasUpper && upper.days === 1) {

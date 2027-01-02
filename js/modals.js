@@ -1320,7 +1320,7 @@
   }
 
   function openWorkoutSummaryModal(opts) {
-    const o = opts || {};
+    const o = (typeof opts === 'string') ? { date: opts, mode: 'history' } : (opts || {});
     const mode = o.mode === 'history' ? 'history' : 'finish';
     const targetDate = o.date || TOS.todayISO();
     const enriched = TOS.getEnrichedLogs();
@@ -1555,6 +1555,12 @@
         const finBtn = bodyEl.querySelector('#btn-finish-next');
         if (finBtn) {
           finBtn.addEventListener('click', function () {
+            if (o.phaseCode && typeof TOS.setPhaseFinishedToday === 'function') {
+              TOS.setPhaseFinishedToday(o.phaseCode, true);
+            }
+            if (TOS._workoutUI) {
+              TOS._workoutUI.doneDrawerOpen = false;
+            }
             TOS.state.ui.currentPhaseIdx = nextIdx;
             TOS.save({ uiOnly: true });
             TOS.closeModal();

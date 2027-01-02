@@ -1056,13 +1056,20 @@
         if (drawerExpanded) {
           html += '<div class="done-drawer-body">';
           if (isAllDone) {
+            const isFinishedToday = !!(TOS.isPhaseFinishedToday && TOS.isPhaseFinishedToday(phaseCode));
+            const completeDurMin = todayLogs.length > 0 ? TOS.getSessionDurationMin(model.today, !isFinishedToday) : 0;
+            const completeSubTxt = todayLogs.length + ' sér.' +
+              (model.todayTonnage > 0 ? (' • ' + Math.round(model.todayTonnage).toLocaleString('cs-CZ') + '\u00A0kg') : '') +
+              (completeDurMin > 0 ? (' • ⏱\u00A0' + completeDurMin + '\u00A0min') : '');
             html +=
-              '<div class="workout-complete-card">' +
+              '<div class="workout-complete-card' + (isFinishedToday ? ' is-saved' : '') + '">' +
                 '<div style="min-width:0">' +
-                  '<div style="font-weight:800;font-size:14.5px;color:#34d399">Trénink kompletní (' + model.doneDrawerExCount + '/' + model.totalExCount + ')</div>' +
-                  '<div class="small muted tabular">' + todayLogs.length + ' sér.' + (model.todayTonnage > 0 ? (' • ' + Math.round(model.todayTonnage).toLocaleString('cs-CZ') + '\u00A0kg') : '') + '</div>' +
+                  '<div class="workout-complete-title">' + (isFinishedToday ? '✓ Trénink uložen' : 'Trénink kompletní') + ' (' + model.doneDrawerExCount + '/' + model.totalExCount + ')</div>' +
+                  '<div class="small muted tabular">' + completeSubTxt + '</div>' +
                 '</div>' +
-                '<button type="button" class="btn btn-green btn-sm workout-complete-btn" data-finish-workout-cta="1">✓ Dokončit trénink</button>' +
+                (isFinishedToday
+                  ? '<button type="button" class="btn btn-sm btn-ghost workout-summary-btn" data-open-today-summary="1">Souhrn</button>'
+                  : '<button type="button" class="btn btn-green btn-sm workout-complete-btn" data-finish-workout-cta="1">✓ Dokončit trénink</button>') +
               '</div>';
           }
           model.doneUnits.forEach(function (u) {
@@ -1434,7 +1441,8 @@
     );
   }
 
-  function renderCnsReadinessCardHtml(phaseCode) {
+  function renderCnsReadinessCardHtml(phaseCode, opts) {
+    const o = opts && typeof opts === 'object' ? opts : {};
     const w = TOS.state.data.latestWellness;
     const rd = TOS.state.ui.readiness || 'full';
     const isManual = !!TOS.state.ui.readinessManualOverride;
@@ -1444,7 +1452,10 @@
     const wHrvDate = w ? (w.hrvDate || w.date || '') : '';
     const wHrvAge = wHrvDate ? TOS.daysBetween(wHrvDate, todayIso) : null;
     const canAutoFromW = !!(w && w.cnsStatus && (wHrvAge === null || (wHrvAge >= 0 && wHrvAge <= 2)));
-    const ctxHint = (phaseCode && TOS.getContextualReadinessHint) ? TOS.getContextualReadinessHint(phaseCode) : null;
+    const suppressHint = !!(o.isAllDone || (phaseCode && TOS.isPhaseFinishedToday && TOS.isPhaseFinishedToday(phaseCode)));
+    const ctxHint = (!suppressHint && phaseCode && TOS.getContextualReadinessHint)
+      ? TOS.getContextualReadinessHint(phaseCode, { isAllDone: !!o.isAllDone, excludeTodaySplit: o.activeSplitName || '' })
+      : null;
     const ctxHintHtml = ctxHint
       ? ('<div class="cns-context-hint cns-ctx-' + ctxHint.level + '">' + TOS.esc(ctxHint.text) + '</div>')
       : '';
@@ -1772,7 +1783,9 @@
       '</div>';
 
     // 2b. Sjednocená 2čipová lišta stavu (CNS + McGill Big 3) + případně rozbalená karta CNS
-    html += renderCnsReadinessCardHtml(phaseCode);
+    const isStrengthAllDone = !!(strengthModel && strengthModel.items.length > 0 && strengthModel.doneUnits.length > 0 && strengthModel.activeUnits.length === 0 && strengthModel.todoUnits.length === 0);
+    const activeSplitName = splitKey ? ((TOS.getActiveSplitLogName && TOS.getActiveSplitLogName(phaseCode)) || splitKey) : '';
+    html += renderCnsReadinessCardHtml(phaseCode, { isAllDone: isStrengthAllDone, activeSplitName: activeSplitName });
 
     // 3. Obsah podle typu fáze
     if (splitKey) {
@@ -1931,6 +1944,19 @@
     container.querySelectorAll('[data-finish-workout-cta]').forEach(function (btn) {
       btn.addEventListener('click', function () {
         TOS.openFinishWorkoutModal(phaseCode, splitKey, idx);
+      });
+    });
+
+    container.querySelectorAll('[data-open-today-summary]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        if (typeof TOS.openWorkoutSummaryModal === 'function') {
+          TOS.openWorkoutSummaryModal({
+            date: TOS.todayISO(),
+            mode: 'history',
+            phaseCode: phaseCode,
+            splitKey: splitKey
+          });
+        }
       });
     });
 

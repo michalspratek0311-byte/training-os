@@ -2396,8 +2396,25 @@ details[open] > summary::before {
   border: 1px solid rgba(16, 185, 129, 0.5);
   background: rgba(16, 185, 129, 0.12);
 }
+.workout-complete-title {
+  font-weight: 800;
+  font-size: 14.5px;
+  color: #34d399;
+}
 .workout-complete-btn {
   min-height: 40px;
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+.workout-complete-card.is-saved {
+  border-color: rgba(16, 185, 129, 0.28);
+  background: rgba(16, 185, 129, 0.05);
+}
+.workout-complete-card.is-saved .workout-complete-title {
+  color: #6ee7b7;
+}
+.workout-summary-btn {
+  min-height: 36px;
   flex: 0 0 auto;
   white-space: nowrap;
 }
