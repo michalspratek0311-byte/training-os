@@ -2320,7 +2320,119 @@ details[open] > summary::before {
   background: rgba(16, 185, 129, 0.1);
 }
 
+/* ===== Dynamické 3zónové řazení & šuplík Odcvičeno dnes ===== */
+.done-drawer {
+  margin: 10px 0 8px;
+  scroll-margin-top: 68px;
+}
+.done-drawer-toggle {
+  width: 100%;
+  min-height: 42px;
+  padding: 8px 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid rgba(16, 185, 129, 0.4);
+  background: rgba(16, 185, 129, 0.08);
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  text-align: left;
+  transition: background-color 0.25s ease, border-color 0.25s ease, box-shadow 0.25s ease;
+}
+.done-drawer-toggle:active {
+  transform: scale(0.99);
+}
+.done-drawer-title {
+  color: #34d399;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.done-drawer-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+  white-space: nowrap;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+.done-drawer-chev {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+.done-drawer-toggle.just-updated {
+  animation: doneDrawerPulse 1.2s ease-out;
+}
+@keyframes doneDrawerPulse {
+  0% {
+    background: rgba(16, 185, 129, 0.28);
+    border-color: rgba(52, 211, 153, 0.9);
+    box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.25);
+  }
+  100% {
+    background: rgba(16, 185, 129, 0.08);
+    border-color: rgba(16, 185, 129, 0.4);
+    box-shadow: 0 0 0 0 rgba(16, 185, 129, 0);
+  }
+}
+.done-drawer-body {
+  margin-top: 8px;
+}
+.workout-complete-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  margin-bottom: 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid rgba(16, 185, 129, 0.5);
+  background: rgba(16, 185, 129, 0.12);
+}
+.workout-complete-btn {
+  min-height: 40px;
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+.workout-zone {
+  scroll-margin-top: 68px;
+}
+.workout-zone-label {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 11px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.75px;
+  margin: 12px 0 8px 2px;
+  color: var(--text-muted);
+}
+.workout-zone-label.zone-active {
+  color: #60a5fa;
+}
+.workout-zone-label.zone-active::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+  flex: 0 0 auto;
+}
+.workout-zone-label.zone-todo {
+  color: var(--text-muted);
+}
+
 @media (prefers-reduced-motion: reduce) {
   #boot-splash { transition: none; }
   #boot-splash .boot-bar { display: none; }
+  .done-drawer-toggle.just-updated { animation: none; }
 }

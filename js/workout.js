@@ -14,6 +14,7 @@
     phaseContextOpen: false
   };
   let resetScrollNextRender = false;
+  let donePulseTimer = null;
   let f7ModeSwitchArmed = '';
   let f7ModeSwitchArmTimer = null;
   const RIR_CYCLE = { '1': '0', '0': '2', '2': '3', '3': '1' };
@@ -649,7 +650,55 @@
     return html;
   }
 
-  function renderStrengthPhase(idx, phaseCode, splitKey) {
+  /* ==================== DYNAMICKÉ 3ZÓNOVÉ ŘAZENÍ (ODCVIČENO / PRÁVĚ CVIČÍM / ZBÝVÁ) ==================== */
+
+  function getLogActivityTs(log, orderIdx) {
+    if (!log) return orderIdx + 1;
+    if (typeof log.loggedAt === 'number' && isFinite(log.loggedAt) && log.loggedAt > 0) {
+      return log.loggedAt;
+    }
+    if (log.timestamp) {
+      const parsed = Date.parse(log.timestamp);
+      if (!isNaN(parsed) && parsed > 0) return parsed;
+    }
+    if (log.rowNumber && Number(log.rowNumber) > 0) {
+      return Number(log.rowNumber);
+    }
+    return orderIdx + 1;
+  }
+
+  function lookupUnitZone(zoneMap, info) {
+    if (!zoneMap || !info) return null;
+    if (info.unitKey && zoneMap.byUnitKey && zoneMap.byUnitKey[info.unitKey]) {
+      return zoneMap.byUnitKey[info.unitKey];
+    }
+    if (info.cardKey && zoneMap.byCardKey && zoneMap.byCardKey[info.cardKey]) {
+      return zoneMap.byCardKey[info.cardKey];
+    }
+    if (info.slotId && zoneMap.bySlotId && zoneMap.bySlotId[info.slotId]) {
+      return zoneMap.bySlotId[info.slotId];
+    }
+    if (info.exerciseId && zoneMap.byExId && zoneMap.byExId[info.exerciseId]) {
+      return zoneMap.byExId[info.exerciseId];
+    }
+    return null;
+  }
+
+  TOS.recordStrengthZoneAction = function (phaseCode, info) {
+    if (!phaseCode || !info || !TOS._workoutUI) return;
+    const last = TOS._workoutUI._lastUnitZones;
+    const found = (last && last.phaseCode === phaseCode) ? lookupUnitZone(last.map, info) : null;
+    TOS._workoutUI._pendingTransition = {
+      phaseCode: phaseCode,
+      unitKey: found ? found.unitKey : '',
+      cardKey: info.cardKey || '',
+      slotId: info.slotId || '',
+      exerciseId: info.exerciseId || '',
+      prevZone: found ? found.zone : 'todo'
+    };
+  };
+
+  function buildStrengthPhaseModel(phaseCode, splitKey) {
     const today = TOS.todayISO();
     const readiness = TOS.state.ui.readiness;
     const activeGym = TOS.getActiveGym();
@@ -661,44 +710,63 @@
     });
     const otherSplitCount = todayAllLogs.length - todayLogs.length;
 
+    const logOrderMap = new Map();
+    todayLogs.forEach(function (l, i) { logOrderMap.set(l.id, i); });
+
     const planSlots = TOS.getPlanSlotsForPhase(phaseCode);
     const useSlots = planSlots.length > 0;
+    const splitMeta = useSlots && TOS.getPhaseSplitMeta
+      ? TOS.getPhaseSplitMeta(phaseCode, activeGym ? activeGym.id : '')
+      : null;
 
-    let html = '';
+    const items = [];
+    let totalPlannedSets = 0;
 
-    // Autoregulace & bezpečnostní tipy pro VŠECHNY silové fáze
-    if (readiness === 'high') {
-      html += '<div class="setup-box" style="margin-bottom:10px;border-left-color:var(--red)"><strong>Autoregulace (Únava):</strong> Zvaž redukci objemu — odjeď pouze <strong>Top Sety (vynech Back-off)</strong> a drž <strong>RIR +1 až 2</strong>.' +
-        (phaseCode === 'F6' ? ' U RDL uber 5–10 % nebo nahraď 45° Back Extension.' : '') + '</div>';
-    } else if (readiness === 'mild') {
-      html += '<div class="setup-box" style="margin-bottom:10px;border-left-color:var(--gold)"><strong>Autoregulace (Mírná únava):</strong> Hlídáš kvalitu techniky a RIR 1–2 u vícekloubových cviků.' +
-        (phaseCode === 'F6' ? ' Při únavě zadního řetězce po F4/F5 uber 5 % u RDL.' : '') + '</div>';
+    function createModelItem(ex, slot, opts) {
+      const o = opts || {};
+      const gymName = ex.resistanceType === 'Volna_Vaha' ? '' : (ex.gymName || (activeGym ? activeGym.name : ''));
+      const mKey = TOS.computeMachineKey(ex.resistanceType, gymName, ex.name);
+      const cardKey = (slot ? slot.slotId + '__' : '') + (ex.id || mKey);
+      const targetSets = TOS.resolveEffectiveTargetSets(slot || null, ex, readiness);
+      const todaySets = o.todaySets || [];
+      const doneSets = todaySets.length;
+      const isEarlyDone = targetSets > 0 && doneSets < targetSets && TOS.isCardCompletedEarly(cardKey);
+      const isItemDone = (targetSets === 0) || doneSets >= targetSets || isEarlyDone;
+      const hasAnySet = doneSets > 0;
+      const maxSetTs = todaySets.reduce(function (mx, s) {
+        const ts = getLogActivityTs(s, logOrderMap.has(s.id) ? logOrderMap.get(s.id) : 0);
+        return Math.max(mx, ts);
+      }, 0);
+      const earlyTs = isEarlyDone ? TOS.getCardCompletedEarlyAt(cardKey) : 0;
+      const lastActivityTs = Math.max(maxSetTs, earlyTs);
+      const tonnage = todaySets.reduce(function (sum, s) { return sum + (s.tonnage || 0); }, 0);
+      totalPlannedSets += (targetSets === 0 || isEarlyDone) ? doneSets : targetSets;
+
+      return {
+        origIdx: items.length,
+        ex: ex,
+        slot: slot || null,
+        variantsCount: o.variantsCount || 0,
+        supersetInfo: o.supersetInfo || null,
+        isExtra: !!o.isExtra,
+        todaySets: todaySets,
+        mKey: mKey,
+        cardKey: cardKey,
+        targetSets: targetSets,
+        doneSets: doneSets,
+        isEarlyDone: isEarlyDone,
+        isItemDone: isItemDone,
+        hasAnySet: hasAnySet,
+        lastActivityTs: lastActivityTs,
+        tonnage: tonnage
+      };
     }
-
-    // Průběh tréninku je sloučen přímo do horní lišty fáze (phase-header-bar)
-    if (todayLogs.length === 0 && otherSplitCount > 0) {
-      html += '<div class="small muted" style="margin-bottom:8px">Dnes máš zapsáno ' + otherSplitCount + ' sérií v jiném splitu (zobrazují se v příslušné fázi).</div>';
-    }
-
-    // Fáze A: Obecná příprava dne (RAMP, 6–8 min)
-    html += renderPhaseACardHtml(phaseCode);
-
-    const hideDone = !!(TOS._workoutUI && TOS._workoutUI.hideDoneCards);
-    let totalCardCount = 0;
-    let visibleCardCount = 0;
-    let doneCardCount = 0;
 
     if (useSlots) {
-      // ===== REŽIM TRÉNINKOVÝCH SLOTŮ (Plan_Sloty / trainingSplits) =====
-      const splitMeta = TOS.getPhaseSplitMeta ? TOS.getPhaseSplitMeta(phaseCode, activeGym ? activeGym.id : '') : null;
-      const gymOvBadge = (splitMeta && splitMeta.hasGymOverrides && activeGym)
-        ? (' <span class="badge badge-blue" style="margin-left:4px;font-size:10px;padding:1px 6px">Fitko: ' + TOS.esc(activeGym.name) + '</span>')
-        : '';
-      html += '<div class="section-label">Tréninkové sloty (' + planSlots.length + ') • Řazeno podle pořadí' + gymOvBadge + '</div>';
       const claimedLogIds = new Set();
       const supersetMap = TOS.getSupersetMapForPhase(phaseCode, planSlots);
 
-      planSlots.forEach(function (slot, slotIdx) {
+      planSlots.forEach(function (slot) {
         const activeExId = TOS.getActiveExerciseIdForSlot(slot);
         const variants = TOS.getSlotVariants(slot);
         const ex = TOS.getCatalogById(activeExId) || variants[0] || {
@@ -726,25 +794,11 @@
           return false;
         });
 
-        const gymName = ex.resistanceType === 'Volna_Vaha' ? '' : (ex.gymName || (activeGym ? activeGym.name : ''));
-        const mKey = TOS.computeMachineKey(ex.resistanceType, gymName, ex.name);
-        const cardKey = slot.slotId + '__' + (ex.id || mKey);
-        const targetSets = TOS.resolveEffectiveTargetSets(slot, ex, readiness);
-        const doneSets = slotTodaySets.length;
-        const isDone = targetSets === 0 || doneSets >= targetSets || (doneSets < targetSets && TOS.isCardCompletedEarly(cardKey));
-        const isExpanded = !!(TOS._workoutUI.expandedInlineExIds[cardKey] || TOS._workoutUI.expandedDoneCards[cardKey]);
-        totalCardCount++;
-        if (isDone) doneCardCount++;
-        if (hideDone && isDone && !isExpanded) return;
-        visibleCardCount++;
-
-        html += renderExerciseCardHtml(ex, {
-          slot: slot,
+        items.push(createModelItem(ex, slot, {
           variantsCount: variants.length,
-          todaySets: slotTodaySets,
           supersetInfo: supersetMap[slot.slotId] || null,
-          phaseCode: phaseCode
-        });
+          todaySets: slotTodaySets
+        }));
       });
 
       // Ad-hoc přidané cviky mimo sloty + dnešní série mimo sloty
@@ -764,32 +818,22 @@
         }
       });
 
-      if (extraCards.length > 0) {
-        let extraHtml = '';
-        extraCards.forEach(function (ex) {
-          const gymName = ex.resistanceType === 'Volna_Vaha' ? '' : (ex.gymName || (activeGym ? activeGym.name : ''));
-          const mKey = TOS.computeMachineKey(ex.resistanceType, gymName, ex.name);
-          const exSets = todayLogs.filter(function (l) {
-            return !claimedLogIds.has(l.id) && (l.exerciseId === ex.id || l.machineKey === mKey);
-          });
-          const cardKey = ex.id || mKey;
-          const targetSets = TOS.resolveEffectiveTargetSets(null, ex, readiness);
-          const doneSets = exSets.length;
-          const isDone = targetSets === 0 || doneSets >= targetSets || (doneSets < targetSets && TOS.isCardCompletedEarly(cardKey));
-          const isExpanded = !!(TOS._workoutUI.expandedInlineExIds[cardKey] || TOS._workoutUI.expandedDoneCards[cardKey]);
-          totalCardCount++;
-          if (isDone) doneCardCount++;
-          if (hideDone && isDone && !isExpanded) return;
-          visibleCardCount++;
-          extraHtml += renderExerciseCardHtml(ex, { todaySets: exSets, isExtra: true });
+      extraCards.forEach(function (ex) {
+        const gymName = ex.resistanceType === 'Volna_Vaha' ? '' : (ex.gymName || (activeGym ? activeGym.name : ''));
+        const mKey = TOS.computeMachineKey(ex.resistanceType, gymName, ex.name);
+        const exSets = todayLogs.filter(function (l) {
+          if (claimedLogIds.has(l.id)) return false;
+          if (l.exerciseId === ex.id || l.machineKey === mKey) {
+            claimedLogIds.add(l.id);
+            return true;
+          }
+          return false;
         });
-        if (extraHtml) {
-          html += '<div class="section-label">Další přidané cviky (' + extraCards.length + ')</div>' + extraHtml;
-        }
-      }
+        items.push(createModelItem(ex, null, { todaySets: exSets, isExtra: true }));
+      });
     } else {
-      // ===== PŮVODNÍ FALLBACK (pokud Plan_Sloty není v API/cache) =====
-      let exercises = TOS.getExercisesForSplit(splitKey);
+      // Fallback (pokud Plan_Sloty není v API/cache)
+      const exercises = TOS.getExercisesForSplit(splitKey).slice();
       const extras = (TOS.state.ui.extraExercisesByPhase && TOS.state.ui.extraExercisesByPhase[phaseCode]) || [];
       extras.forEach(function (exId) {
         if (!exercises.some(function (e) { return e.id === exId; })) {
@@ -804,51 +848,266 @@
         }
       });
 
-      if (exercises.length === 0) {
+      exercises.forEach(function (ex) {
+        const gymName = ex.resistanceType === 'Volna_Vaha' ? '' : (ex.gymName || (activeGym ? activeGym.name : ''));
+        const mKey = TOS.computeMachineKey(ex.resistanceType, gymName, ex.name);
+        const exTodaySets = todayLogs.filter(function (l) { return l.exerciseId === ex.id || l.machineKey === mKey; });
+        items.push(createModelItem(ex, null, { todaySets: exTodaySets }));
+      });
+    }
+
+    // Seskupení do atomických jednotek (nikdy neroztrhávat spárované supersérie A1 + A2)
+    const units = [];
+    for (let i = 0; i < items.length; i++) {
+      const cur = items[i];
+      const next = i + 1 < items.length ? items[i + 1] : null;
+      if (
+        cur.slot &&
+        cur.supersetInfo &&
+        cur.supersetInfo.role === 'A1' &&
+        next &&
+        next.slot &&
+        next.slot.slotId === cur.supersetInfo.partnerSlotId
+      ) {
+        units.push({
+          unitKey: 'ss:' + cur.slot.slotId + '+' + next.slot.slotId,
+          items: [cur, next],
+          isSuperset: true,
+          origIdx: cur.origIdx
+        });
+        i++;
+      } else {
+        units.push({
+          unitKey: cur.slot ? ('slot:' + cur.slot.slotId) : ('ex:' + cur.cardKey),
+          items: [cur],
+          isSuperset: false,
+          origIdx: cur.origIdx
+        });
+      }
+    }
+
+    const doneUnits = [];
+    const activeUnits = [];
+    const todoUnits = [];
+    const zoneMap = { byCardKey: {}, bySlotId: {}, byExId: {}, byUnitKey: {} };
+
+    units.forEach(function (u) {
+      const allDone = u.items.every(function (it) { return it.isItemDone; });
+      const anyStarted = u.items.some(function (it) { return it.hasAnySet || it.isItemDone; });
+      u.zone = allDone ? 'done' : (anyStarted ? 'active' : 'todo');
+      u.unitLastTs = u.items.reduce(function (mx, it) { return Math.max(mx, it.lastActivityTs); }, 0);
+      u.tonnage = u.items.reduce(function (sum, it) { return sum + it.tonnage; }, 0);
+      u.setsCount = u.items.reduce(function (sum, it) { return sum + it.doneSets; }, 0);
+
+      const ref = { unitKey: u.unitKey, zone: u.zone };
+      zoneMap.byUnitKey[u.unitKey] = ref;
+      u.items.forEach(function (it) {
+        if (it.cardKey) zoneMap.byCardKey[it.cardKey] = ref;
+        if (it.slot && it.slot.slotId) zoneMap.bySlotId[it.slot.slotId] = ref;
+        if (it.ex && it.ex.id) zoneMap.byExId[it.ex.id] = ref;
+      });
+
+      if (u.zone === 'done') doneUnits.push(u);
+      else if (u.zone === 'active') activeUnits.push(u);
+      else todoUnits.push(u);
+    });
+
+    // Odcvičeno: chronologicky vzestupně; Právě cvičím: poslední aktivita sestupně; Zbývá: šablonové pořadí
+    doneUnits.sort(function (a, b) {
+      return (a.unitLastTs - b.unitLastTs) || (a.origIdx - b.origIdx);
+    });
+    activeUnits.sort(function (a, b) {
+      return (b.unitLastTs - a.unitLastTs) || (a.origIdx - b.origIdx);
+    });
+
+    const todayTonnage = todayLogs.reduce(function (acc, l) { return acc + (l.tonnage || 0); }, 0);
+    const todayUniquePRs = new Set(todayLogs.filter(function (l) { return l.isPR; }).map(function (l) { return l.machineKey; })).size;
+    const totalExCount = items.length;
+    const doneIndividualCount = items.filter(function (it) { return it.isItemDone; }).length;
+    const doneDrawerExCount = doneUnits.reduce(function (s, u) { return s + u.items.length; }, 0);
+    const activeExCount = activeUnits.reduce(function (s, u) { return s + u.items.length; }, 0);
+    const todoExCount = todoUnits.reduce(function (s, u) { return s + u.items.length; }, 0);
+    const doneDrawerTonnage = doneUnits.reduce(function (s, u) { return s + u.tonnage; }, 0);
+    const doneDrawerSets = doneUnits.reduce(function (s, u) { return s + u.setsCount; }, 0);
+
+    return {
+      today: today,
+      readiness: readiness,
+      activeGym: activeGym,
+      todayLogs: todayLogs,
+      otherSplitCount: otherSplitCount,
+      planSlots: planSlots,
+      useSlots: useSlots,
+      splitMeta: splitMeta,
+      items: items,
+      units: units,
+      doneUnits: doneUnits,
+      activeUnits: activeUnits,
+      todoUnits: todoUnits,
+      zoneMap: zoneMap,
+      totalExCount: totalExCount,
+      doneIndividualCount: doneIndividualCount,
+      doneDrawerExCount: doneDrawerExCount,
+      activeExCount: activeExCount,
+      todoExCount: todoExCount,
+      doneDrawerTonnage: doneDrawerTonnage,
+      doneDrawerSets: doneDrawerSets,
+      totalPlannedSets: totalPlannedSets,
+      todayTonnage: todayTonnage,
+      todayUniquePRs: todayUniquePRs
+    };
+  }
+
+  function renderStrengthItemCard(it, phaseCode) {
+    return renderExerciseCardHtml(it.ex, {
+      slot: it.slot,
+      variantsCount: it.variantsCount,
+      todaySets: it.todaySets,
+      supersetInfo: it.supersetInfo,
+      phaseCode: phaseCode,
+      isExtra: it.isExtra
+    });
+  }
+
+  function renderStrengthPhase(idx, phaseCode, splitKey, prebuiltModel) {
+    const model = prebuiltModel || buildStrengthPhaseModel(phaseCode, splitKey);
+    const readiness = model.readiness;
+    const activeGym = model.activeGym;
+    const todayLogs = model.todayLogs;
+    const otherSplitCount = model.otherSplitCount;
+
+    if (TOS._workoutUI) {
+      TOS._workoutUI._lastUnitZones = { phaseCode: phaseCode, map: model.zoneMap };
+    }
+
+    let html = '';
+
+    // Autoregulace & bezpečnostní tipy pro VŠECHNY silové fáze
+    if (readiness === 'high') {
+      html += '<div class="setup-box" style="margin-bottom:10px;border-left-color:var(--red)"><strong>Autoregulace (Únava):</strong> Zvaž redukci objemu — odjeď pouze <strong>Top Sety (vynech Back-off)</strong> a drž <strong>RIR +1 až 2</strong>.' +
+        (phaseCode === 'F6' ? ' U RDL uber 5–10 % nebo nahraď 45° Back Extension.' : '') + '</div>';
+    } else if (readiness === 'mild') {
+      html += '<div class="setup-box" style="margin-bottom:10px;border-left-color:var(--gold)"><strong>Autoregulace (Mírná únava):</strong> Hlídáš kvalitu techniky a RIR 1–2 u vícekloubových cviků.' +
+        (phaseCode === 'F6' ? ' Při únavě zadního řetězce po F4/F5 uber 5 % u RDL.' : '') + '</div>';
+    }
+
+    // Průběh tréninku je sloučen přímo do horní lišty fáze (phase-header-bar)
+    if (todayLogs.length === 0 && otherSplitCount > 0) {
+      html += '<div class="small muted" style="margin-bottom:8px">Dnes máš zapsáno ' + otherSplitCount + ' sérií v jiném splitu (zobrazují se v příslušné fázi).</div>';
+    }
+
+    // Fáze A: Obecná příprava dne (RAMP, 6–8 min)
+    html += renderPhaseACardHtml(phaseCode);
+
+    const gymOvBadge = (model.splitMeta && model.splitMeta.hasGymOverrides && activeGym)
+      ? (' <span class="badge badge-blue" style="margin-left:4px;font-size:10px;padding:1px 6px">Fitko: ' + TOS.esc(activeGym.name) + '</span>')
+      : '';
+    const isEditBypass = !!(TOS._workoutUI && (TOS._workoutUI.editSplitMode || TOS._workoutUI.editMode));
+    let isAllDone = false;
+
+    if (isEditBypass) {
+      // Defenzivní obejití 3 zón v editačním režimu: přesné šablonové pořadí
+      if (model.useSlots) {
+        const slotItems = model.items.filter(function (it) { return !it.isExtra; });
+        const extraItems = model.items.filter(function (it) { return it.isExtra; });
+        html += '<div class="section-label">Tréninkové sloty (' + slotItems.length + ') • Řazeno podle pořadí' + gymOvBadge + '</div>';
+        slotItems.forEach(function (it) { html += renderStrengthItemCard(it, phaseCode); });
+        if (extraItems.length > 0) {
+          html += '<div class="section-label">Další přidané cviky (' + extraItems.length + ')</div>';
+          extraItems.forEach(function (it) { html += renderStrengthItemCard(it, phaseCode); });
+        }
+      } else if (model.items.length === 0) {
         html +=
           '<div class="card">' +
             '<p class="muted small" style="margin:0">V katalogu zatím nejsou cviky pro split <strong>' + TOS.esc(splitKey) + '</strong>' +
             (activeGym && String(activeGym.name || '').trim() ? (' ve fitku <strong>' + TOS.esc(String(activeGym.name || '').trim()) + '</strong>') : '') + '. Zkus kliknout na ikonu synchronizace vpravo nahoře nebo přepni posilovnu.</p>' +
           '</div>';
       } else {
-        let exHtml = '';
-        exercises.forEach(function (ex) {
-          const gymName = ex.resistanceType === 'Volna_Vaha' ? '' : (ex.gymName || (activeGym ? activeGym.name : ''));
-          const mKey = TOS.computeMachineKey(ex.resistanceType, gymName, ex.name);
-          const exTodaySets = todayLogs.filter(function (l) { return l.exerciseId === ex.id || l.machineKey === mKey; });
-          const cardKey = ex.id || mKey;
-          const targetSets = TOS.resolveEffectiveTargetSets(null, ex, readiness);
-          const doneSets = exTodaySets.length;
-          const isDone = targetSets === 0 || doneSets >= targetSets || (doneSets < targetSets && TOS.isCardCompletedEarly(cardKey));
-          const isExpanded = !!(TOS._workoutUI.expandedInlineExIds[cardKey] || TOS._workoutUI.expandedDoneCards[cardKey]);
-          totalCardCount++;
-          if (isDone) doneCardCount++;
-          if (hideDone && isDone && !isExpanded) return;
-          visibleCardCount++;
-          exHtml += renderExerciseCardHtml(ex, { todaySets: exTodaySets });
-        });
-        if (exHtml) {
-          html += '<div class="section-label">Cviky (' + exercises.length + ') • Řazeno podle priority CNS</div>' + exHtml;
-        }
+        html += '<div class="section-label">Cviky (' + model.items.length + ') • Řazeno podle priority CNS</div>';
+        model.items.forEach(function (it) { html += renderStrengthItemCard(it, phaseCode); });
       }
-    }
-
-    if (hideDone && visibleCardCount === 0 && totalCardCount > 0) {
+    } else if (!model.useSlots && model.items.length === 0) {
       html +=
-        '<div class="card" style="text-align:center;padding:16px 14px">' +
-          '<div style="font-weight:700;font-size:15px;margin-bottom:4px">Všechny cviky hotové (' + doneCardCount + '/' + totalCardCount + ')</div>' +
-          '<p class="small muted" style="margin:0 0 12px">Hotové karty jsou teď skryté pro přehlednost.</p>' +
-          '<div class="row" style="justify-content:center;gap:8px;flex-wrap:wrap">' +
-            '<button type="button" class="btn btn-sm btn-ghost" data-show-done-cards="1">Zobrazit hotové</button>' +
-            (todayLogs.length > 0 ? '<button type="button" class="btn btn-sm btn-green" data-finish-from-filter="1">✓ Dokončit trénink</button>' : '') +
-          '</div>' +
+        '<div class="card">' +
+          '<p class="muted small" style="margin:0">V katalogu zatím nejsou cviky pro split <strong>' + TOS.esc(splitKey) + '</strong>' +
+          (activeGym && String(activeGym.name || '').trim() ? (' ve fitku <strong>' + TOS.esc(String(activeGym.name || '').trim()) + '</strong>') : '') + '. Zkus kliknout na ikonu synchronizace vpravo nahoře nebo přepni posilovnu.</p>' +
         '</div>';
+    } else {
+      isAllDone = model.items.length > 0 && model.doneUnits.length > 0 && model.activeUnits.length === 0 && model.todoUnits.length === 0;
+      const drawerExpanded = isAllDone || !!(TOS._workoutUI && TOS._workoutUI.doneDrawerOpen);
+
+      // Zóna 1 — Sbalený 1řádkový šuplík ✓ Odcvičeno dnes
+      if (model.doneUnits.length > 0) {
+        let rightMeta = '';
+        if (model.doneDrawerTonnage > 0) {
+          rightMeta = Math.round(model.doneDrawerTonnage).toLocaleString('cs-CZ') + '\u00A0kg';
+        } else if (model.doneDrawerSets > 0) {
+          rightMeta = model.doneDrawerSets + '\u00A0sér.';
+        }
+        html +=
+          '<div id="workout-done-drawer" class="done-drawer">' +
+            '<button type="button" class="done-drawer-toggle" data-toggle-done-drawer="1" aria-expanded="' + (drawerExpanded ? 'true' : 'false') + '" data-all-done="' + (isAllDone ? '1' : '0') + '">' +
+              '<span class="done-drawer-title">✓ Odcvičeno dnes <span class="tabular">(' + model.doneDrawerExCount + '/' + model.totalExCount + ')</span></span>' +
+              '<span class="done-drawer-meta tabular">' +
+                (rightMeta ? '<span>' + rightMeta + '</span>' : '') +
+                '<span class="done-drawer-chev">' + (drawerExpanded ? '▴' : '▾') + '</span>' +
+              '</span>' +
+            '</button>';
+        if (drawerExpanded) {
+          html += '<div class="done-drawer-body">';
+          if (isAllDone) {
+            html +=
+              '<div class="workout-complete-card">' +
+                '<div style="min-width:0">' +
+                  '<div style="font-weight:800;font-size:14.5px;color:#34d399">Trénink kompletní (' + model.doneDrawerExCount + '/' + model.totalExCount + ')</div>' +
+                  '<div class="small muted tabular">' + todayLogs.length + ' sér.' + (model.todayTonnage > 0 ? (' • ' + Math.round(model.todayTonnage).toLocaleString('cs-CZ') + '\u00A0kg') : '') + '</div>' +
+                '</div>' +
+                '<button type="button" class="btn btn-green btn-sm workout-complete-btn" data-finish-workout-cta="1">✓ Dokončit trénink</button>' +
+              '</div>';
+          }
+          model.doneUnits.forEach(function (u) {
+            u.items.forEach(function (it) { html += renderStrengthItemCard(it, phaseCode); });
+          });
+          html += '</div>';
+        }
+        html += '</div>';
+      }
+
+      // Zóna 2 — Právě cvičím
+      if (model.activeUnits.length > 0) {
+        html +=
+          '<div id="workout-active-zone" class="workout-zone workout-zone-active">' +
+            '<div class="workout-zone-label zone-active">Právě cvičím • ' + model.activeExCount + '</div>';
+        model.activeUnits.forEach(function (u) {
+          u.items.forEach(function (it) { html += renderStrengthItemCard(it, phaseCode); });
+        });
+        html += '</div>';
+      }
+
+      // Zóna 3 — Zbývá
+      if (model.todoUnits.length > 0) {
+        const hasUpperZone = model.doneUnits.length > 0 || model.activeUnits.length > 0;
+        html += '<div id="workout-todo-zone" class="workout-zone workout-zone-todo">';
+        if (!hasUpperZone) {
+          if (model.useSlots) {
+            html += '<div class="section-label">Tréninkové sloty (' + model.planSlots.length + ') • Řazeno podle pořadí' + gymOvBadge + '</div>';
+          } else {
+            html += '<div class="section-label">Cviky (' + model.items.length + ') • Řazeno podle priority CNS</div>';
+          }
+        } else {
+          html += '<div class="workout-zone-label zone-todo">Zbývá • ' + model.todoExCount + gymOvBadge + '</div>';
+        }
+        model.todoUnits.forEach(function (u) {
+          u.items.forEach(function (it) { html += renderStrengthItemCard(it, phaseCode); });
+        });
+        html += '</div>';
+      }
     }
 
     html += '<button type="button" id="btn-add-extra-ex" class="btn btn-ghost btn-block" style="margin-bottom:10px">+ Přidat další cvik / alternativu do dneška</button>';
 
-    if (todayLogs.length > 0) {
-      html += '<button type="button" id="btn-finish-workout" class="btn btn-green btn-block" style="margin-bottom:12px">✓ Dokončit trénink (' + phaseCode + ')</button>';
+    if (todayLogs.length > 0 && !isAllDone) {
+      html += '<button type="button" id="btn-finish-workout" class="btn btn-green btn-block" data-finish-workout-cta="1" style="margin-bottom:12px">✓ Dokončit trénink (' + phaseCode + ')</button>';
     }
 
     return html;
@@ -1366,7 +1625,9 @@
     const schedule = TOS.state.data.schedule;
     const idx = Math.max(0, Math.min(schedule.length - 1, TOS.state.ui.currentPhaseIdx || 0));
     if (TOS._workoutUI._lastPhaseIdx !== undefined && TOS._workoutUI._lastPhaseIdx !== idx) {
-      TOS._workoutUI.hideDoneCards = false;
+      TOS._workoutUI.doneDrawerOpen = false;
+      TOS._workoutUI._pendingTransition = null;
+      TOS._workoutUI._scrollToDoneDrawer = false;
     }
     TOS._workoutUI._lastPhaseIdx = idx;
     const phase = schedule[idx] || schedule[0];
@@ -1424,74 +1685,32 @@
 
     // 2. Kompaktní sloučená hlavička fáze + průběh tréninku (u silových fází F1/F3/F6)
     let phaseProgHtml = '';
-    if (splitKey) {
-      const today = TOS.todayISO();
-      const enrichedLogs = TOS.getEnrichedLogs();
-      const todayLogs = enrichedLogs.filter(function (l) {
-        return l.date === today && (TOS.doesLogMatchPhase ? TOS.doesLogMatchPhase(l, phaseCode) : (!l.split || l.split === splitKey));
-      });
-      const planSlots = TOS.getPlanSlotsForPhase(phaseCode);
-      const useSlots = planSlots.length > 0;
-      const splitExercises = useSlots ? [] : TOS.getExercisesForSplit(splitKey);
-      const todayTonnage = todayLogs.reduce(function (acc, l) { return acc + (l.tonnage || 0); }, 0);
-      const todayUniquePRs = new Set(todayLogs.filter(function (l) { return l.isPR; }).map(function (l) { return l.machineKey; })).size;
-      const totalPlannedEx = useSlots ? planSlots.length : splitExercises.length;
-      const setsByKey = {};
-      todayLogs.forEach(function (l) {
-        if (l.slotId) {
-          setsByKey[l.slotId] = (setsByKey[l.slotId] || 0) + 1;
-        } else {
-          const k = l.exerciseId || l.machineKey;
-          setsByKey[k] = (setsByKey[k] || 0) + 1;
-        }
-      });
-      let totalPlannedSets = 0;
-      let doneExCount = 0;
-      if (useSlots) {
-        planSlots.forEach(function (sl) {
-          const activeExId = TOS.getActiveExerciseIdForSlot(sl);
-          const variants = TOS.getSlotVariants(sl);
-          const exId = activeExId || (variants[0] && variants[0].id) || sl.defaultExerciseId || sl.slotId;
-          const exObj = TOS.getCatalogById(exId) || variants[0] || null;
-          const t = TOS.resolveEffectiveTargetSets(sl, exObj, TOS.state.ui.readiness);
-          const ck = sl.slotId + '__' + exId;
-          const doneCnt = (setsByKey[sl.slotId] || 0) > 0
-            ? (setsByKey[sl.slotId] || 0)
-            : (variants.reduce(function (sum, v) { return sum + (setsByKey[v.id] || 0); }, 0) || (setsByKey[activeExId] || 0));
-          const isEarlyDone = t > 0 && doneCnt < t && TOS.isCardCompletedEarly(ck);
-          if (t === 0 || doneCnt >= t || isEarlyDone) doneExCount++;
-          totalPlannedSets += (t === 0 || isEarlyDone) ? doneCnt : t;
-        });
-      } else {
-        const activeGym = TOS.getActiveGym();
-        splitExercises.forEach(function (ex) {
-          const t = TOS.resolveEffectiveTargetSets(null, ex, TOS.state.ui.readiness);
-          const gymName = ex.resistanceType === 'Volna_Vaha' ? '' : (ex.gymName || (activeGym ? activeGym.name : ''));
-          const mKey = TOS.computeMachineKey(ex.resistanceType, gymName, ex.name);
-          const ck = ex.id || mKey;
-          const doneCnt = setsByKey[ex.id] || setsByKey[mKey] || 0;
-          const isEarlyDone = t > 0 && doneCnt < t && TOS.isCardCompletedEarly(ck);
-          if (t === 0 || doneCnt >= t || isEarlyDone) doneExCount++;
-          totalPlannedSets += (t === 0 || isEarlyDone) ? doneCnt : t;
-        });
-      }
+    const strengthModel = splitKey ? buildStrengthPhaseModel(phaseCode, splitKey) : null;
+    if (strengthModel) {
+      const totalPlannedEx = strengthModel.totalExCount;
+      const doneExCount = strengthModel.doneIndividualCount;
+      const totalPlannedSets = strengthModel.totalPlannedSets;
+      const todayLogsCount = strengthModel.todayLogs.length;
+      const todayTonnage = strengthModel.todayTonnage;
+      const todayUniquePRs = strengthModel.todayUniquePRs;
       const progPct = totalPlannedSets > 0
-        ? Math.min(100, Math.round((todayLogs.length / totalPlannedSets) * 100))
+        ? Math.min(100, Math.round((todayLogsCount / totalPlannedSets) * 100))
         : (totalPlannedEx > 0 && doneExCount >= totalPlannedEx ? 100 : 0);
-      const liveDurMin = todayLogs.length > 0 ? TOS.getSessionDurationMin(today, true) : 0;
+      const liveDurMin = todayLogsCount > 0 ? TOS.getSessionDurationMin(strengthModel.today, true) : 0;
 
-      if (totalPlannedEx > 0 || todayLogs.length > 0) {
-        const hideDoneActive = !!(TOS._workoutUI && TOS._workoutUI.hideDoneCards);
-        const doneSummaryHtml = doneExCount > 0
-          ? ('<button type="button" class="done-filter-chip' + (hideDoneActive ? ' active' : '') + '" data-toggle-hide-done="1" aria-pressed="' + (hideDoneActive ? 'true' : 'false') + '" title="' + (hideDoneActive ? 'Zobrazit i hotové cviky' : 'Skrýt hotové cviky') + '">' +
-              doneExCount + '/' + Math.max(doneExCount, totalPlannedEx) + ' hotovo' + (hideDoneActive ? ' • skryto' : ' ▾') +
+      if (totalPlannedEx > 0 || todayLogsCount > 0) {
+        const isAllDoneHdr = totalPlannedEx > 0 && strengthModel.doneUnits.length > 0 && strengthModel.activeUnits.length === 0 && strengthModel.todoUnits.length === 0;
+        const drawerOpen = isAllDoneHdr || !!(TOS._workoutUI && TOS._workoutUI.doneDrawerOpen);
+        const doneSummaryHtml = strengthModel.doneUnits.length > 0
+          ? ('<button type="button" class="done-filter-chip' + (drawerOpen ? ' active' : '') + '" data-toggle-done-drawer-chip="1" aria-expanded="' + (drawerOpen ? 'true' : 'false') + '" title="' + (drawerOpen ? 'Sbalit šuplík odcvičených cviků' : 'Rozbalit šuplík odcvičených cviků') + '">' +
+              doneExCount + '/' + Math.max(doneExCount, totalPlannedEx) + ' hotovo ' + (drawerOpen ? '▴' : '▾') +
             '</button>')
           : ('<span class="muted">' + doneExCount + '/' + Math.max(doneExCount, totalPlannedEx) + ' hotovo</span>');
         phaseProgHtml =
           '<div class="row-between small tabular" style="margin-top:6px;margin-bottom:4px;gap:8px;flex-wrap:wrap">' +
             '<div class="row" style="gap:6px;flex-wrap:wrap">' +
               doneSummaryHtml +
-              '<span class="muted">' + todayLogs.length + (totalPlannedSets > 0 ? ('/' + totalPlannedSets) : '') + ' sér.' + (liveDurMin > 0 ? (' • ⏱ ' + liveDurMin + ' min') : '') + '</span>' +
+              '<span class="muted">' + todayLogsCount + (totalPlannedSets > 0 ? ('/' + totalPlannedSets) : '') + ' sér.' + (liveDurMin > 0 ? (' • ⏱ ' + liveDurMin + ' min') : '') + '</span>' +
             '</div>' +
             '<span style="color:var(--green);font-weight:700">' + Math.round(todayTonnage).toLocaleString('cs-CZ') + ' kg' + (todayUniquePRs > 0 ? (' • ' + todayUniquePRs + ' PR') : '') + '</span>' +
           '</div>' +
@@ -1557,7 +1776,7 @@
 
     // 3. Obsah podle typu fáze
     if (splitKey) {
-      html += renderStrengthPhase(idx, phaseCode, splitKey);
+      html += renderStrengthPhase(idx, phaseCode, splitKey, strengthModel);
     } else if (idx === 1) {
       html += renderF2Phase();
     } else if (idx === 3) {
@@ -1580,6 +1799,43 @@
       window.scrollTo({ top: 0, behavior: 'instant' });
     } else if (prevScrollY > 0) {
       window.scrollTo({ top: prevScrollY, behavior: 'instant' });
+    }
+
+    // Plynulý scroll a vizuální impulz při přechodech mezi 3 zónami
+    if (TOS._workoutUI._scrollToDoneDrawer) {
+      TOS._workoutUI._scrollToDoneDrawer = false;
+      const drawerEl = container.querySelector('#workout-done-drawer');
+      if (drawerEl && typeof drawerEl.scrollIntoView === 'function') {
+        requestAnimationFrame(function () {
+          drawerEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        });
+      }
+    }
+    if (TOS._workoutUI._pendingTransition && strengthModel && TOS._workoutUI._pendingTransition.phaseCode === phaseCode) {
+      const tr = TOS._workoutUI._pendingTransition;
+      TOS._workoutUI._pendingTransition = null;
+      const afterRef = lookupUnitZone(strengthModel.zoneMap, tr);
+      const newZone = afterRef ? afterRef.zone : '';
+      if (tr.prevZone === 'todo' && newZone === 'active') {
+        const activeZoneEl = container.querySelector('#workout-active-zone');
+        if (activeZoneEl && typeof activeZoneEl.scrollIntoView === 'function') {
+          requestAnimationFrame(function () {
+            activeZoneEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          });
+        }
+      } else if (tr.prevZone !== 'done' && newZone === 'done') {
+        const drawerToggleEl = container.querySelector('.done-drawer-toggle');
+        if (drawerToggleEl) {
+          drawerToggleEl.classList.remove('just-updated');
+          void drawerToggleEl.offsetWidth;
+          drawerToggleEl.classList.add('just-updated');
+          if (donePulseTimer) clearTimeout(donePulseTimer);
+          donePulseTimer = setTimeout(function () {
+            drawerToggleEl.classList.remove('just-updated');
+            donePulseTimer = null;
+          }, 1250);
+        }
+      }
     }
 
     function updateInlinePlatesHint(row) {
@@ -1672,12 +1928,11 @@
       });
     });
 
-    const finishBtn = container.querySelector('#btn-finish-workout');
-    if (finishBtn) {
-      finishBtn.addEventListener('click', function () {
+    container.querySelectorAll('[data-finish-workout-cta]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
         TOS.openFinishWorkoutModal(phaseCode, splitKey, idx);
       });
-    }
+    });
 
     function nextNonSkippedPhaseIdx(startIdx) {
       const sk = TOS.getSkippedPhasesThisWeek();
@@ -1694,7 +1949,9 @@
     if (sugBtn && suggestion) {
       sugBtn.addEventListener('click', function () {
         TOS.state.ui.currentPhaseIdx = suggestion.nextPhaseIdx;
-        TOS._workoutUI.hideDoneCards = false;
+        TOS._workoutUI.doneDrawerOpen = false;
+        TOS._workoutUI._pendingTransition = null;
+        TOS._workoutUI._scrollToDoneDrawer = false;
         TOS.save({ uiOnly: true });
         resetScrollNextRender = true;
         renderWorkout(container);
@@ -1705,7 +1962,9 @@
     if (overdueBtn && suggestion && suggestion.overdueStrengthPhase) {
       overdueBtn.addEventListener('click', function () {
         TOS.state.ui.currentPhaseIdx = suggestion.overdueStrengthPhase.phaseIdx;
-        TOS._workoutUI.hideDoneCards = false;
+        TOS._workoutUI.doneDrawerOpen = false;
+        TOS._workoutUI._pendingTransition = null;
+        TOS._workoutUI._scrollToDoneDrawer = false;
         TOS.save({ uiOnly: true });
         resetScrollNextRender = true;
         renderWorkout(container);
@@ -1719,6 +1978,9 @@
         const curIdx = idx;
         TOS.skipPhaseThisWeek(curCode);
         TOS.state.ui.currentPhaseIdx = nextNonSkippedPhaseIdx(curIdx);
+        TOS._workoutUI.doneDrawerOpen = false;
+        TOS._workoutUI._pendingTransition = null;
+        TOS._workoutUI._scrollToDoneDrawer = false;
         TOS.save({ uiOnly: true });
         resetScrollNextRender = true;
         renderWorkout(container);
@@ -1748,7 +2010,9 @@
         const nextIdx = parseInt(btn.dataset.phaseIdx, 10);
         if (nextIdx === idx) return;
         TOS.state.ui.currentPhaseIdx = nextIdx;
-        TOS._workoutUI.hideDoneCards = false;
+        TOS._workoutUI.doneDrawerOpen = false;
+        TOS._workoutUI._pendingTransition = null;
+        TOS._workoutUI._scrollToDoneDrawer = false;
         TOS.save({ uiOnly: true });
         resetScrollNextRender = true;
         renderWorkout(container);
@@ -1782,24 +2046,23 @@
       });
     });
 
-    const toggleHideDoneBtn = container.querySelector('[data-toggle-hide-done]');
-    if (toggleHideDoneBtn) {
-      toggleHideDoneBtn.addEventListener('click', function () {
-        TOS._workoutUI.hideDoneCards = !TOS._workoutUI.hideDoneCards;
+    const toggleDoneDrawerBtn = container.querySelector('[data-toggle-done-drawer]');
+    if (toggleDoneDrawerBtn) {
+      toggleDoneDrawerBtn.addEventListener('click', function () {
+        if (toggleDoneDrawerBtn.dataset.allDone === '1') return;
+        TOS._workoutUI.doneDrawerOpen = !TOS._workoutUI.doneDrawerOpen;
         renderWorkout(container);
       });
     }
-    const showDoneCardsBtn = container.querySelector('[data-show-done-cards]');
-    if (showDoneCardsBtn) {
-      showDoneCardsBtn.addEventListener('click', function () {
-        TOS._workoutUI.hideDoneCards = false;
+    const toggleDoneDrawerChip = container.querySelector('[data-toggle-done-drawer-chip]');
+    if (toggleDoneDrawerChip) {
+      toggleDoneDrawerChip.addEventListener('click', function () {
+        const nextOpen = !TOS._workoutUI.doneDrawerOpen;
+        TOS._workoutUI.doneDrawerOpen = nextOpen;
+        if (nextOpen) {
+          TOS._workoutUI._scrollToDoneDrawer = true;
+        }
         renderWorkout(container);
-      });
-    }
-    const finishFromFilterBtn = container.querySelector('[data-finish-from-filter]');
-    if (finishFromFilterBtn) {
-      finishFromFilterBtn.addEventListener('click', function () {
-        TOS.openFinishWorkoutModal(phaseCode, splitKey, idx);
       });
     }
 
@@ -2012,6 +2275,8 @@
           ? (activeGym ? activeGym.id : '')
           : (ex.gymId || (activeGym ? activeGym.id : ''));
         const splitForSet = (TOS.getActiveSplitLogName && TOS.getActiveSplitLogName(phaseCode)) || splitKey || ex.split || 'Upper';
+        const dpCardKey = (slotId ? slotId + '__' : '') + (ex.id || '');
+        TOS.recordStrengthZoneAction(phaseCode, { cardKey: dpCardKey, slotId: slotId, exerciseId: ex.id });
         const savedRec = TOS.logSet({
           date: TOS.todayISO(),
           gymId: gymId,
@@ -2223,6 +2488,7 @@
       btn.addEventListener('click', function () {
         const ck = btn.dataset.finishEarly;
         if (!ck) return;
+        TOS.recordStrengthZoneAction(phaseCode, { cardKey: ck, slotId: btn.dataset.slotId || '' });
         TOS.setCardCompletedEarly(ck, true);
         delete TOS._workoutUI.expandedDoneCards[ck];
         delete TOS._workoutUI.expandedInlineExIds[ck];
@@ -2360,6 +2626,7 @@
           ? (activeGym ? activeGym.id : '')
           : (ex.gymId || (activeGym ? activeGym.id : ''));
         const splitForSet = (TOS.getActiveSplitLogName && TOS.getActiveSplitLogName(phaseCode)) || splitKey || ex.split || 'Upper';
+        TOS.recordStrengthZoneAction(phaseCode, { cardKey: cardKey, slotId: slotId, exerciseId: ex.id });
 
         if (cardKey && TOS._workoutUI.expandedInlineExIds[cardKey]) {
           delete TOS._workoutUI.expandedInlineExIds[cardKey];
@@ -2477,6 +2744,9 @@
     if (f4ToZ2) {
       f4ToZ2.addEventListener('click', function () {
         TOS.state.ui.currentPhaseIdx = 1;
+        TOS._workoutUI.doneDrawerOpen = false;
+        TOS._workoutUI._pendingTransition = null;
+        TOS._workoutUI._scrollToDoneDrawer = false;
         TOS.save({ uiOnly: true });
         renderWorkout(container);
         TOS.toast('Přepnuto na F2 Zóna 2');

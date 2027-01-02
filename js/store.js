@@ -431,7 +431,7 @@
         activeSlotChoicesDate: todayISO(),
         extraExercisesByPhase: {}, // { 'F1': ['EX_12'], ... } denní ad-hoc cviky
         extraExercisesDate: todayISO(),
-        completedEarlyCards: {}, // { [cardKey]: true } denní cíleně ukončené/přeskočené cviky
+        completedEarlyCards: {}, // { [cardKey]: number | true } denní cíleně ukončené/přeskočené cviky (timestamp nebo starší boolean)
         completedEarlyDate: todayISO(),
         dailySplitOverrides: {}, // { [phaseCode]: splitId } jednorázové denní přepnutí splitu
         dailySplitOverridesDate: todayISO(),
@@ -1533,9 +1533,12 @@
       drafts: {},
       expandedInlineExIds: {},
       expandedDoneCards: {},
-      hideDoneCards: false,
+      doneDrawerOpen: false,
       f7Mode: 'full',
-      expandedHistCards: {}
+      expandedHistCards: {},
+      _lastUnitZones: null,
+      _pendingTransition: null,
+      _scrollToDoneDrawer: false
     },
 
     // Konstanty (jediný zdroj pravdy)
@@ -1654,7 +1657,15 @@
       if (!cardKey) return false;
       const ui = this.state && this.state.ui;
       if (!ui || ui.completedEarlyDate !== todayISO()) return false;
-      return !!(ui.completedEarlyCards && ui.completedEarlyCards[cardKey] === true);
+      return Boolean(ui.completedEarlyCards && ui.completedEarlyCards[cardKey]);
+    },
+
+    getCardCompletedEarlyAt: function (cardKey) {
+      if (!cardKey) return 0;
+      const ui = this.state && this.state.ui;
+      if (!ui || ui.completedEarlyDate !== todayISO()) return 0;
+      const v = ui.completedEarlyCards && ui.completedEarlyCards[cardKey];
+      return (typeof v === 'number' && isFinite(v) && v > 0) ? v : 0;
     },
 
     setCardCompletedEarly: function (cardKey, flag) {
@@ -1665,7 +1676,7 @@
       }
       this.state.ui.completedEarlyDate = today;
       if (flag) {
-        this.state.ui.completedEarlyCards[cardKey] = true;
+        this.state.ui.completedEarlyCards[cardKey] = Date.now();
       } else {
         delete this.state.ui.completedEarlyCards[cardKey];
       }
@@ -3741,6 +3752,7 @@
       const readiness = payload.readiness || this.state.ui.readiness || 'full';
 
       const slotId = String(payload.slotId || '').trim();
+      const nowMs = Date.now();
 
       const record = {
         id: id,
@@ -3764,7 +3776,8 @@
         e1rm: e1rm,
         tonnage: tonnage,
         setupNote: setupNote,
-        readiness: readiness
+        readiness: readiness,
+        loggedAt: nowMs
       };
 
       this.state.data.strengthLogs.push(record);
@@ -3775,7 +3788,6 @@
         if (!this.state.ui.sessionTimes || typeof this.state.ui.sessionTimes !== 'object') {
           this.state.ui.sessionTimes = {};
         }
-        const nowMs = Date.now();
         const stEntry = this.state.ui.sessionTimes[todayStr];
         if (!stEntry || !stEntry.firstAt) {
           this.state.ui.sessionTimes[todayStr] = { firstAt: nowMs, lastAt: nowMs };

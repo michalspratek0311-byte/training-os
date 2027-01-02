@@ -762,6 +762,9 @@
         } else {
           const phaseCode = TOS.phaseIdxToCode(TOS.state.ui.currentPhaseIdx);
           const splitKey = (TOS.getActiveSplitLogName && TOS.getActiveSplitLogName(phaseCode)) || TOS.phaseIdxToSplitKey(TOS.state.ui.currentPhaseIdx) || exercise.split || 'Upper';
+          if (typeof TOS.recordStrengthZoneAction === 'function') {
+            TOS.recordStrengthZoneAction(phaseCode, { cardKey: cardKey, slotId: o.slotId || '', exerciseId: exercise.id });
+          }
           if (TOS._workoutUI.expandedInlineExIds[cardKey]) delete TOS._workoutUI.expandedInlineExIds[cardKey];
           if (TOS._workoutUI.expandedDoneCards[cardKey]) delete TOS._workoutUI.expandedDoneCards[cardKey];
           if (TOS._workoutUI.drafts[cardKey]) delete TOS._workoutUI.drafts[cardKey];
@@ -814,6 +817,9 @@
       const skipTodayBtn = bodyEl.querySelector('#m-skip-today');
       if (skipTodayBtn && canSkipToday) {
         skipTodayBtn.addEventListener('click', function () {
+          if (typeof TOS.recordStrengthZoneAction === 'function') {
+            TOS.recordStrengthZoneAction(TOS.phaseIdxToCode(TOS.state.ui.currentPhaseIdx), { cardKey: cardKey, slotId: o.slotId || '', exerciseId: exercise.id });
+          }
           TOS.setCardCompletedEarly(cardKey, true);
           delete TOS._workoutUI.expandedDoneCards[cardKey];
           delete TOS._workoutUI.expandedInlineExIds[cardKey];
