@@ -1543,6 +1543,7 @@
       expandedInlineExIds: {},
       expandedDoneCards: {},
       doneDrawerOpen: false,
+      doneDrawerClosedOnAllDone: false,
       f7Mode: 'full',
       expandedHistCards: {},
       _lastUnitZones: null,
@@ -1875,6 +1876,7 @@
 
       const step = this.getWeightStepForExercise(ex, prevW);
       const stepLbl = String(step).replace('.', ',');
+      const fmtW = function (v) { return String(v).replace('.', ','); };
 
       if (isTimeBased) {
         if (readiness === 'high' || readiness === 'mild') {
@@ -1884,7 +1886,7 @@
             reps: prevR,
             rir: holdRir,
             mode: 'maintain',
-            label: (prevW > 0 ? ('+' + prevW + ' kg × ') : '') + prevR + ' s (udržet)'
+            label: (prevW > 0 ? ('+' + fmtW(prevW) + ' kg × ') : '') + prevR + ' s (udržet)'
           };
         }
         if (prevR >= maxReps && maxReps > minReps) {
@@ -1894,7 +1896,7 @@
             reps: minReps,
             rir: targetRir,
             mode: 'weight',
-            label: '+' + nextW + ' kg × ' + minReps + ' s (+' + stepLbl + ' kg)'
+            label: '+' + fmtW(nextW) + ' kg × ' + minReps + ' s (+' + stepLbl + ' kg)'
           };
         }
         const nextSec = prevR + 5;
@@ -1903,7 +1905,7 @@
           reps: nextSec,
           rir: targetRir,
           mode: 'time',
-          label: (prevW > 0 ? ('+' + prevW + ' kg × ') : '') + nextSec + ' s (+5 s)'
+          label: (prevW > 0 ? ('+' + fmtW(prevW) + ' kg × ') : '') + nextSec + ' s (+5 s)'
         };
       }
 
@@ -1916,7 +1918,7 @@
             reps: autoReps,
             rir: '2',
             mode: 'maintain',
-            label: 'Autoregulace ' + reducedW + ' kg × ' + autoReps + ' (−5 %, RIR 2)'
+            label: 'Autoregulace ' + fmtW(reducedW) + ' kg × ' + autoReps + ' (−5 %, RIR 2)'
           };
         }
         const autoBwReps = Math.max(minReps, prevR - 2);
@@ -1926,7 +1928,7 @@
           rir: '2',
           mode: 'maintain',
           label: prevW > 0
-            ? ('Autoregulace ' + prevW + ' kg × ' + autoBwReps + ' (RIR 2)')
+            ? ('Autoregulace ' + fmtW(prevW) + ' kg × ' + autoBwReps + ' (RIR 2)')
             : ('Autoregulace BW × ' + autoBwReps + ' (RIR 2)')
         };
       }
@@ -1937,7 +1939,7 @@
           reps: prevR,
           rir: targetRir,
           mode: 'maintain',
-          label: (prevW > 0 ? (prevW + ' kg × ') : 'BW × ') + prevR + ' (upevnit RIR ' + targetRir + ')'
+          label: (prevW > 0 ? (fmtW(prevW) + ' kg × ') : 'BW × ') + prevR + ' (upevnit RIR ' + targetRir + ')'
         };
       }
 
@@ -1968,7 +1970,7 @@
           reps: minReps,
           rir: targetRir,
           mode: 'weight',
-          label: nextW + ' kg × ' + minReps + ' (+' + stepLbl + ' kg)'
+          label: fmtW(nextW) + ' kg × ' + minReps + ' (+' + stepLbl + ' kg)'
         };
       }
 
@@ -1978,7 +1980,7 @@
         reps: nextR,
         rir: targetRir,
         mode: 'reps',
-        label: prevW + ' kg × ' + nextR + ' (+1 op.)'
+        label: fmtW(prevW) + ' kg × ' + nextR + ' (+1 op.)'
       };
     },
 
@@ -3675,6 +3677,82 @@
     },
 
     /**
+     * Vrací true, pokud jsou všechny sloty/cviky dané fáze pro dnešek kompletní (nebo je aktivita zapsaná).
+     */
+    isPhaseAllSlotsDoneToday: function (phaseCode) {
+      const ph = String(phaseCode || '').trim().toUpperCase();
+      if (!/^F[1-7]$/.test(ph)) return false;
+      const today = todayISO();
+      const isStrength = ph === 'F1' || ph === 'F3' || ph === 'F6';
+      if (!isStrength) {
+        return (this.state.data.activityLogs || []).some(function (a) {
+          if (!a || a.date !== today) return false;
+          const t = String(a.type || '').toLowerCase();
+          if (t.indexOf('big3') !== -1) return false;
+          if (isExtraActivity(a)) return false;
+          const aPh = String(a.phase || '').toUpperCase();
+          if (aPh === ph) return true;
+          if (ph === 'F2' && t.indexOf('z2') !== -1) return true;
+          if (ph === 'F4' && t.indexOf('vo2') !== -1) return true;
+          if (ph === 'F5' && t.indexOf('flush') !== -1) return true;
+          if (ph === 'F7' && t.indexOf('kompenz') !== -1) return true;
+          return false;
+        });
+      }
+      const readiness = (this.state.ui && this.state.ui.readiness) || 'full';
+      const self = this;
+      const todayLogs = (this.state.data.strengthLogs || []).filter(function (l) {
+        return l && l.date === today && (self.doesLogMatchPhase ? self.doesLogMatchPhase(l, ph) : false);
+      });
+      if (!todayLogs.length) return false;
+      const planSlots = this.getPlanSlotsForPhase ? this.getPlanSlotsForPhase(ph) : [];
+      const activeGym = this.getActiveGym ? this.getActiveGym() : null;
+      if (planSlots.length > 0) {
+        const claimed = new Set();
+        return planSlots.every(function (slot) {
+          const activeExId = self.getActiveExerciseIdForSlot ? self.getActiveExerciseIdForSlot(slot) : '';
+          const variants = self.getSlotVariants ? self.getSlotVariants(slot) : [];
+          const ex = (self.getCatalogById && self.getCatalogById(activeExId)) || variants[0] || {
+            id: activeExId || slot.defaultExerciseId || slot.slotId,
+            name: slot.slotName || slot.slotId,
+            resistanceType: 'Stroj/Kladka'
+          };
+          const variantIds = new Set(variants.map(function (v) { return v.id; }));
+          if (ex.id) variantIds.add(ex.id);
+          let doneSets = 0;
+          todayLogs.forEach(function (l) {
+            if (claimed.has(l.id)) return;
+            if (l.slotId) {
+              if (l.slotId === slot.slotId) {
+                claimed.add(l.id);
+                doneSets++;
+              }
+            } else if (l.exerciseId && variantIds.has(l.exerciseId)) {
+              claimed.add(l.id);
+              doneSets++;
+            }
+          });
+          const gymName = ex.resistanceType === 'Volna_Vaha' ? '' : (ex.gymName || (activeGym ? activeGym.name : ''));
+          const mKey = computeMachineKey(ex.resistanceType, gymName, ex.name);
+          const cardKey = slot.slotId + '__' + (ex.id || mKey);
+          const targetSets = self.resolveEffectiveTargetSets(slot, ex, readiness);
+          return targetSets === 0 || doneSets >= targetSets || self.isCardCompletedEarly(cardKey);
+        });
+      }
+      const splitKey = ph === 'F1' ? 'Full Body (A)' : (ph === 'F3' ? 'Upper' : 'Full Body (B)');
+      const exercises = this.getExercisesForSplit ? this.getExercisesForSplit(splitKey) : [];
+      if (!exercises.length) return false;
+      return exercises.every(function (ex) {
+        const gymName = ex.resistanceType === 'Volna_Vaha' ? '' : (ex.gymName || (activeGym ? activeGym.name : ''));
+        const mKey = computeMachineKey(ex.resistanceType, gymName, ex.name);
+        const doneSets = todayLogs.filter(function (l) { return l.exerciseId === ex.id || l.machineKey === mKey; }).length;
+        const cardKey = ex.id || mKey;
+        const targetSets = self.resolveEffectiveTargetSets(null, ex, readiness);
+        return targetSets === 0 || doneSets >= targetSets || self.isCardCompletedEarly(cardKey);
+      });
+    },
+
+    /**
      * Chytrý návrh další fáze (F1–F7) podle posledního zapsaného tréninku (síla nebo aktivita)
      */
     getSuggestedNextPhase: function () {
@@ -3722,8 +3800,12 @@
 
       if (!latest) return null;
       const daysAgo = daysBetween(latest.date, today);
-      let nextIdx = latest.date === today ? latest.phaseIdx : ((latest.phaseIdx + 1) % 7);
-      if (latest.date !== today) {
+      const latestCode = 'F' + (latest.phaseIdx + 1);
+      const isLatestDoneToday = latest.date === today && (this.isPhaseFinishedToday(latestCode) || this.isPhaseAllSlotsDoneToday(latestCode));
+      let nextIdx = (latest.date === today && !isLatestDoneToday)
+        ? latest.phaseIdx
+        : ((latest.phaseIdx + 1) % 7);
+      if (latest.date !== today || isLatestDoneToday) {
         const skippedSet = this.getSkippedPhasesThisWeek();
         let tries = 0;
         while (tries < 7 && skippedSet.has('F' + (nextIdx + 1))) {
@@ -3762,6 +3844,7 @@
         lastPhaseIdx: latest.phaseIdx,
         lastLabel: latest.label,
         nextPhaseIdx: nextIdx,
+        isLatestDoneToday: isLatestDoneToday,
         overdueStrengthPhase: overdueStrengthPhase,
         daysSinceStrength: daysSinceStrength
       };

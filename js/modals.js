@@ -1504,8 +1504,8 @@
       nextIdx = (curPhaseIdx + 1) % (schedule.length || 7);
       nextPhase = schedule[nextIdx];
       actionsHtml =
-        '<button type="button" id="btn-finish-next" class="btn btn-green btn-block" style="margin-bottom:8px">Přepnout na ' + TOS.esc(nextPhase ? nextPhase.phase : ('F' + (nextIdx + 1))) + ' & synchronizovat</button>' +
-        '<button type="button" id="btn-sum-close" class="btn btn-ghost btn-block">Zavřít bez přepnutí fáze</button>';
+        '<button type="button" id="btn-finish-next" class="btn btn-green btn-block" style="margin-bottom:8px">Uložit a přepnout na ' + TOS.esc(nextPhase ? nextPhase.phase : ('F' + (nextIdx + 1))) + '</button>' +
+        '<button type="button" id="btn-finish-stay" class="btn btn-ghost btn-block">Uložit a zůstat na ' + TOS.esc(o.phaseCode || ('F' + (curPhaseIdx + 1))) + '</button>';
     } else {
       const allDates = Array.from(new Set(enriched.map(function (l) { return l.date; }).filter(Boolean))).sort();
       const pos = allDates.indexOf(targetDate);
@@ -1552,6 +1552,15 @@
         window.TOSBodyMap.bindBodyMapInteractions(bodyEl, summaryHeat, 'bm-summary-detail');
       }
       if (mode === 'finish') {
+        const triggerBgSync = function () {
+          if (navigator.onLine && TOS.state.settings.apiUrl && TOS.state.settings.apiToken) {
+            TOS.syncAll(true).then(function (res) {
+              if (res && !res.ok && !res.offline && !res.busy) {
+                TOS.toast('Uloženo, ale synchronizace selhala: ' + (res.error || 'zkus Sync'), 3500);
+              }
+            });
+          }
+        };
         const finBtn = bodyEl.querySelector('#btn-finish-next');
         if (finBtn) {
           finBtn.addEventListener('click', function () {
@@ -1560,24 +1569,27 @@
             }
             if (TOS._workoutUI) {
               TOS._workoutUI.doneDrawerOpen = false;
+              TOS._workoutUI.doneDrawerClosedOnAllDone = false;
             }
             TOS.state.ui.currentPhaseIdx = nextIdx;
             TOS.save({ uiOnly: true });
             TOS.closeModal();
             TOS.renderActiveTab();
             TOS.toast('Přepnuto na ' + (nextPhase ? nextPhase.phase : ('F' + (nextIdx + 1))));
-            if (navigator.onLine && TOS.state.settings.apiUrl && TOS.state.settings.apiToken) {
-              TOS.syncAll(true).then(function (res) {
-                if (res && !res.ok && !res.offline && !res.busy) {
-                  TOS.toast('Přepnuto, ale synchronizace selhala: ' + (res.error || 'zkus Sync'), 3500);
-                }
-              });
-            }
+            triggerBgSync();
           });
         }
-        const closeFinBtn = bodyEl.querySelector('#btn-sum-close');
-        if (closeFinBtn) {
-          closeFinBtn.addEventListener('click', function () { TOS.closeModal(); });
+        const stayBtn = bodyEl.querySelector('#btn-finish-stay');
+        if (stayBtn) {
+          stayBtn.addEventListener('click', function () {
+            if (o.phaseCode && typeof TOS.setPhaseFinishedToday === 'function') {
+              TOS.setPhaseFinishedToday(o.phaseCode, true);
+            }
+            TOS.closeModal();
+            TOS.renderActiveTab();
+            TOS.toast('Trénink ' + (o.phaseCode || '') + ' uložen ✓');
+            triggerBgSync();
+          });
         }
       } else {
         const prevBtn = bodyEl.querySelector('#btn-sum-prev');

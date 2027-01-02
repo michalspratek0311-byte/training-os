@@ -368,8 +368,9 @@
       if (exTodaySets.length > 0) {
         const sumParts = exTodaySets.map(function (s) {
           const tag = s.setType === 'Top Set' ? 'Top' : 'BO';
-          const kgTxt = s.weight <= 0 ? 'BW' : ((s.usesBW || s.isTime) ? ('+' + s.weight) : String(s.weight));
-          return tag + ' ' + kgTxt + (s.weight > 0 ? ' kg' : '') + ' × ' + s.reps + (s.isTime ? ' s' : '');
+          const wFmt = String(s.weight).replace('.', ',');
+          const kgTxt = s.weight <= 0 ? 'BW' : ((s.usesBW || s.isTime) ? ('+' + wFmt) : wFmt);
+          return tag + ' ' + kgTxt + (s.weight > 0 ? '\u00A0kg' : '') + ' × ' + s.reps + (s.isTime ? '\u00A0s' : '');
         });
         html += '<div class="ex-done-summary small muted tabular" data-toggle-done-card="' + TOS.esc(cardKey) + '">✓ ' + TOS.esc(sumParts.join('  •  ')) + (isEarlyDone ? ' <span class="muted" style="font-weight:500">• ukončeno</span>' : '') + '</div>';
       } else if (isOptionalSkippedByFatigue) {
@@ -991,19 +992,24 @@
         (phaseCode === 'F6' ? ' Při únavě zadního řetězce po F4/F5 uber 5 % u RDL.' : '') + '</div>';
     }
 
+    const isEditBypass = !!(TOS._workoutUI && (TOS._workoutUI.editSplitMode || TOS._workoutUI.editMode));
+    let isAllDone = !isEditBypass && (model.useSlots || model.items.length > 0) &&
+      model.items.length > 0 && model.doneUnits.length > 0 && model.activeUnits.length === 0 && model.todoUnits.length === 0;
+    const isFinishedToday = !!(TOS.isPhaseFinishedToday && TOS.isPhaseFinishedToday(phaseCode));
+
     // Průběh tréninku je sloučen přímo do horní lišty fáze (phase-header-bar)
     if (todayLogs.length === 0 && otherSplitCount > 0) {
-      html += '<div class="small muted" style="margin-bottom:8px">Dnes máš zapsáno ' + otherSplitCount + ' sérií v jiném splitu (zobrazují se v příslušné fázi).</div>';
+      html += '<div class="small muted" style="font-size:11.5px;margin-bottom:6px">Dnes máš zapsáno ' + otherSplitCount + ' sérií v jiném splitu (zobrazují se v příslušné fázi).</div>';
     }
 
-    // Fáze A: Obecná příprava dne (RAMP, 6–8 min)
-    html += renderPhaseACardHtml(phaseCode);
+    // Fáze A: Obecná příprava dne (RAMP, 6–8 min) — na již kompletním/uloženém tréninku ji skryjeme
+    if (!isAllDone && !isFinishedToday) {
+      html += renderPhaseACardHtml(phaseCode);
+    }
 
     const gymOvBadge = (model.splitMeta && model.splitMeta.hasGymOverrides && activeGym)
       ? (' <span class="badge badge-blue" style="margin-left:4px;font-size:10px;padding:1px 6px">Fitko: ' + TOS.esc(activeGym.name) + '</span>')
       : '';
-    const isEditBypass = !!(TOS._workoutUI && (TOS._workoutUI.editSplitMode || TOS._workoutUI.editMode));
-    let isAllDone = false;
 
     if (isEditBypass) {
       // Defenzivní obejití 3 zón v editačním režimu: přesné šablonové pořadí
@@ -1034,7 +1040,27 @@
         '</div>';
     } else {
       isAllDone = model.items.length > 0 && model.doneUnits.length > 0 && model.activeUnits.length === 0 && model.todoUnits.length === 0;
-      const drawerExpanded = isAllDone || !!(TOS._workoutUI && TOS._workoutUI.doneDrawerOpen);
+      const drawerExpanded = isAllDone
+        ? !(TOS._workoutUI && TOS._workoutUI.doneDrawerClosedOnAllDone)
+        : !!(TOS._workoutUI && TOS._workoutUI.doneDrawerOpen);
+
+      // Pokud je vše hotovo, karta souhrnu / uložení sedí NAD šuplíkem, aby obrazovka nebyla prázdná ani po sbalení karet
+      if (isAllDone) {
+        const completeDurMin = todayLogs.length > 0 ? TOS.getSessionDurationMin(model.today, !isFinishedToday) : 0;
+        const completeSubTxt = todayLogs.length + ' sér.' +
+          (model.todayTonnage > 0 ? (' • ' + Math.round(model.todayTonnage).toLocaleString('cs-CZ') + '\u00A0kg') : '') +
+          (completeDurMin > 0 ? (' • ⏱\u00A0' + completeDurMin + '\u00A0min') : '');
+        html +=
+          '<div class="workout-complete-card' + (isFinishedToday ? ' is-saved' : '') + '" style="margin-top:8px">' +
+            '<div style="min-width:0">' +
+              '<div class="workout-complete-title">' + (isFinishedToday ? '✓ Trénink uložen' : 'Trénink kompletní') + ' (' + model.doneDrawerExCount + '/' + model.totalExCount + ')</div>' +
+              '<div class="small muted tabular">' + completeSubTxt + '</div>' +
+            '</div>' +
+            (isFinishedToday
+              ? '<button type="button" class="btn btn-sm btn-ghost workout-summary-btn" data-open-today-summary="1">Souhrn</button>'
+              : '<button type="button" class="btn btn-green btn-sm workout-complete-btn" data-finish-workout-cta="1">✓ Dokončit trénink</button>') +
+          '</div>';
+      }
 
       // Zóna 1 — Sbalený 1řádkový šuplík ✓ Odcvičeno dnes
       if (model.doneUnits.length > 0) {
@@ -1055,23 +1081,6 @@
             '</button>';
         if (drawerExpanded) {
           html += '<div class="done-drawer-body">';
-          if (isAllDone) {
-            const isFinishedToday = !!(TOS.isPhaseFinishedToday && TOS.isPhaseFinishedToday(phaseCode));
-            const completeDurMin = todayLogs.length > 0 ? TOS.getSessionDurationMin(model.today, !isFinishedToday) : 0;
-            const completeSubTxt = todayLogs.length + ' sér.' +
-              (model.todayTonnage > 0 ? (' • ' + Math.round(model.todayTonnage).toLocaleString('cs-CZ') + '\u00A0kg') : '') +
-              (completeDurMin > 0 ? (' • ⏱\u00A0' + completeDurMin + '\u00A0min') : '');
-            html +=
-              '<div class="workout-complete-card' + (isFinishedToday ? ' is-saved' : '') + '">' +
-                '<div style="min-width:0">' +
-                  '<div class="workout-complete-title">' + (isFinishedToday ? '✓ Trénink uložen' : 'Trénink kompletní') + ' (' + model.doneDrawerExCount + '/' + model.totalExCount + ')</div>' +
-                  '<div class="small muted tabular">' + completeSubTxt + '</div>' +
-                '</div>' +
-                (isFinishedToday
-                  ? '<button type="button" class="btn btn-sm btn-ghost workout-summary-btn" data-open-today-summary="1">Souhrn</button>'
-                  : '<button type="button" class="btn btn-green btn-sm workout-complete-btn" data-finish-workout-cta="1">✓ Dokončit trénink</button>') +
-              '</div>';
-          }
           model.doneUnits.forEach(function (u) {
             u.items.forEach(function (it) { html += renderStrengthItemCard(it, phaseCode); });
           });
@@ -1492,7 +1501,7 @@
           (hasIcuCreds ? '<button type="button" class="status-pill-sync" id="btn-cns-quick-intervals" title="Stáhnout data z Intervals.icu">↻</button>' : '') +
         '</div>';
       const stripHtml = '<div class="status-strip">' + cnsPill + big3PillHtml + '</div>';
-      if (isCollapsed) return stripHtml + (ctxHint && ctxHint.level === 'amber' ? ctxHintHtml : '');
+      if (isCollapsed) return stripHtml;
       return stripHtml +
         '<div class="card cns-card" style="padding:10px 12px">' +
           '<div class="row-between" style="gap:8px">' +
@@ -1549,7 +1558,7 @@
       '</div>';
 
     const statusStripHtml = '<div class="status-strip">' + cnsPillHtml + big3PillHtml + '</div>';
-    if (isCollapsed) return statusStripHtml + (ctxHint && ctxHint.level === 'amber' ? ctxHintHtml : '');
+    if (isCollapsed) return statusStripHtml;
 
     let plateauCount = 0;
     const seenPlateauKeys = new Set();
@@ -1637,6 +1646,7 @@
     const idx = Math.max(0, Math.min(schedule.length - 1, TOS.state.ui.currentPhaseIdx || 0));
     if (TOS._workoutUI._lastPhaseIdx !== undefined && TOS._workoutUI._lastPhaseIdx !== idx) {
       TOS._workoutUI.doneDrawerOpen = false;
+      TOS._workoutUI.doneDrawerClosedOnAllDone = false;
       TOS._workoutUI._pendingTransition = null;
       TOS._workoutUI._scrollToDoneDrawer = false;
     }
@@ -1651,13 +1661,16 @@
     let html = '';
 
     // Chytrý návrh dnešní fáze (pokud uživatel kouká na jinou, než která logicky následuje po posledním tréninku)
-    if (suggestion && suggestion.nextPhaseIdx !== idx && suggestion.daysAgo !== null && suggestion.daysAgo <= 7) {
+    const hideSugForFinishedCurrent = !!(suggestion && suggestion.daysAgo === 0 && suggestion.isLatestDoneToday && idx === suggestion.lastPhaseIdx);
+    if (suggestion && !hideSugForFinishedCurrent && suggestion.nextPhaseIdx !== idx && suggestion.daysAgo !== null && suggestion.daysAgo <= 7) {
       const sugPhase = schedule[suggestion.nextPhaseIdx];
       if (sugPhase) {
-        const whenTxt = suggestion.daysAgo === 0 ? 'dnes' : (suggestion.daysAgo === 1 ? 'včera' : ('před ' + suggestion.daysAgo + ' dny'));
+        const sugPrefix = (suggestion.daysAgo === 0 && suggestion.isLatestDoneToday)
+          ? ('Dnes splněno: <strong>' + TOS.esc(suggestion.lastLabel) + '</strong>')
+          : ('Naposledy: <strong>' + TOS.esc(suggestion.lastLabel) + '</strong> (' + (suggestion.daysAgo === 0 ? 'dnes' : (suggestion.daysAgo === 1 ? 'včera' : ('před ' + suggestion.daysAgo + ' dny'))) + ')');
         html +=
           '<div class="suggest-banner">' +
-            '<span style="min-width:0;flex:1 1 180px">Naposledy: <strong>' + TOS.esc(suggestion.lastLabel) + '</strong> (' + whenTxt + ') → na řadě <strong>F' + (suggestion.nextPhaseIdx + 1) + '</strong></span>' +
+            '<span style="min-width:0;flex:1 1 180px">' + sugPrefix + ' → na řadě <strong>F' + (suggestion.nextPhaseIdx + 1) + '</strong></span>' +
             '<div class="row" style="gap:6px;flex-shrink:0">' +
               '<button type="button" class="btn btn-sm btn-primary" id="btn-accept-sug">Přepnout</button>' +
             '</div>' +
@@ -1711,9 +1724,11 @@
 
       if (totalPlannedEx > 0 || todayLogsCount > 0) {
         const isAllDoneHdr = totalPlannedEx > 0 && strengthModel.doneUnits.length > 0 && strengthModel.activeUnits.length === 0 && strengthModel.todoUnits.length === 0;
-        const drawerOpen = isAllDoneHdr || !!(TOS._workoutUI && TOS._workoutUI.doneDrawerOpen);
+        const drawerOpen = isAllDoneHdr
+          ? !(TOS._workoutUI && TOS._workoutUI.doneDrawerClosedOnAllDone)
+          : !!(TOS._workoutUI && TOS._workoutUI.doneDrawerOpen);
         const doneSummaryHtml = strengthModel.doneUnits.length > 0
-          ? ('<button type="button" class="done-filter-chip' + (drawerOpen ? ' active' : '') + '" data-toggle-done-drawer-chip="1" aria-expanded="' + (drawerOpen ? 'true' : 'false') + '" title="' + (drawerOpen ? 'Sbalit šuplík odcvičených cviků' : 'Rozbalit šuplík odcvičených cviků') + '">' +
+          ? ('<button type="button" class="done-filter-chip' + (drawerOpen ? ' active' : '') + '" data-toggle-done-drawer-chip="1" data-all-done="' + (isAllDoneHdr ? '1' : '0') + '" aria-expanded="' + (drawerOpen ? 'true' : 'false') + '" title="' + (drawerOpen ? 'Sbalit šuplík odcvičených cviků' : 'Rozbalit šuplík odcvičených cviků') + '">' +
               doneExCount + '/' + Math.max(doneExCount, totalPlannedEx) + ' hotovo ' + (drawerOpen ? '▴' : '▾') +
             '</button>')
           : ('<span class="muted">' + doneExCount + '/' + Math.max(doneExCount, totalPlannedEx) + ' hotovo</span>');
@@ -1976,6 +1991,7 @@
       sugBtn.addEventListener('click', function () {
         TOS.state.ui.currentPhaseIdx = suggestion.nextPhaseIdx;
         TOS._workoutUI.doneDrawerOpen = false;
+        TOS._workoutUI.doneDrawerClosedOnAllDone = false;
         TOS._workoutUI._pendingTransition = null;
         TOS._workoutUI._scrollToDoneDrawer = false;
         TOS.save({ uiOnly: true });
@@ -1989,6 +2005,7 @@
       overdueBtn.addEventListener('click', function () {
         TOS.state.ui.currentPhaseIdx = suggestion.overdueStrengthPhase.phaseIdx;
         TOS._workoutUI.doneDrawerOpen = false;
+        TOS._workoutUI.doneDrawerClosedOnAllDone = false;
         TOS._workoutUI._pendingTransition = null;
         TOS._workoutUI._scrollToDoneDrawer = false;
         TOS.save({ uiOnly: true });
@@ -2005,6 +2022,7 @@
         TOS.skipPhaseThisWeek(curCode);
         TOS.state.ui.currentPhaseIdx = nextNonSkippedPhaseIdx(curIdx);
         TOS._workoutUI.doneDrawerOpen = false;
+        TOS._workoutUI.doneDrawerClosedOnAllDone = false;
         TOS._workoutUI._pendingTransition = null;
         TOS._workoutUI._scrollToDoneDrawer = false;
         TOS.save({ uiOnly: true });
@@ -2037,6 +2055,7 @@
         if (nextIdx === idx) return;
         TOS.state.ui.currentPhaseIdx = nextIdx;
         TOS._workoutUI.doneDrawerOpen = false;
+        TOS._workoutUI.doneDrawerClosedOnAllDone = false;
         TOS._workoutUI._pendingTransition = null;
         TOS._workoutUI._scrollToDoneDrawer = false;
         TOS.save({ uiOnly: true });
@@ -2075,18 +2094,25 @@
     const toggleDoneDrawerBtn = container.querySelector('[data-toggle-done-drawer]');
     if (toggleDoneDrawerBtn) {
       toggleDoneDrawerBtn.addEventListener('click', function () {
-        if (toggleDoneDrawerBtn.dataset.allDone === '1') return;
-        TOS._workoutUI.doneDrawerOpen = !TOS._workoutUI.doneDrawerOpen;
+        if (toggleDoneDrawerBtn.dataset.allDone === '1') {
+          TOS._workoutUI.doneDrawerClosedOnAllDone = !TOS._workoutUI.doneDrawerClosedOnAllDone;
+        } else {
+          TOS._workoutUI.doneDrawerOpen = !TOS._workoutUI.doneDrawerOpen;
+        }
         renderWorkout(container);
       });
     }
     const toggleDoneDrawerChip = container.querySelector('[data-toggle-done-drawer-chip]');
     if (toggleDoneDrawerChip) {
       toggleDoneDrawerChip.addEventListener('click', function () {
-        const nextOpen = !TOS._workoutUI.doneDrawerOpen;
-        TOS._workoutUI.doneDrawerOpen = nextOpen;
-        if (nextOpen) {
-          TOS._workoutUI._scrollToDoneDrawer = true;
+        if (toggleDoneDrawerChip.dataset.allDone === '1') {
+          const nextClosed = !TOS._workoutUI.doneDrawerClosedOnAllDone;
+          TOS._workoutUI.doneDrawerClosedOnAllDone = nextClosed;
+          if (!nextClosed) TOS._workoutUI._scrollToDoneDrawer = true;
+        } else {
+          const nextOpen = !TOS._workoutUI.doneDrawerOpen;
+          TOS._workoutUI.doneDrawerOpen = nextOpen;
+          if (nextOpen) TOS._workoutUI._scrollToDoneDrawer = true;
         }
         renderWorkout(container);
       });
@@ -2771,6 +2797,7 @@
       f4ToZ2.addEventListener('click', function () {
         TOS.state.ui.currentPhaseIdx = 1;
         TOS._workoutUI.doneDrawerOpen = false;
+        TOS._workoutUI.doneDrawerClosedOnAllDone = false;
         TOS._workoutUI._pendingTransition = null;
         TOS._workoutUI._scrollToDoneDrawer = false;
         TOS.save({ uiOnly: true });

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'training-os-v2.1.47';
+const CACHE_NAME = 'training-os-v2.1.48';
 const ASSETS = [
   './',
   './index.html',
@@ -53,6 +53,8 @@ self.addEventListener('fetch', function (event) {
   const url = new URL(req.url);
   // API volání (script.google.com apod.) nikdy necachovat v SW
   if (url.origin !== self.location.origin) return;
+  // Samotný sw.js nikdy neobsluhovat z cache-first větve
+  if (url.pathname.endsWith('/sw.js')) return;
 
   // Cache-First pro kód (HTML/JS/CSS): bleskový <50ms start i na slabém LTE v posilovně;
   // aktualizace zajištěny zvedáním CACHE_NAME a periodickým reg.update() v index.html
